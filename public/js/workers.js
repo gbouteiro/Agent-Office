@@ -7,13 +7,23 @@ import { loadGLTF } from './assets.js';
 const MINI = {
   scale: 1.65, head: 'head', headCenter: [0, .16, .0], headR: .19,
   arms: ['arm-left', 'arm-right'], raise: { bone: 'arm-right', axis: 'x', angle: -2.6 },
-  clips: { sit: 'sit', idle: 'idle', walk: 'walk', cheer: 'emote-yes', interact: 'interact-right' },
+  clips: {
+    sit: 'sit', idle: 'idle', walk: 'walk', cheer: 'emote-yes', interact: 'interact-right',
+    // usadas nas salas (ginásio, sala de jogos, biblioteca)
+    run: 'sprint', punch: 'attack-melee-right', punchL: 'attack-melee-left', swing: 'attack-melee-right',
+    hold: 'holding-both', jump: 'jump', crouch: 'crouch', drive: 'drive', pick: 'pick-up', wave: 'interact-left',
+  },
   sitOffset: new THREE.Vector3(0, .28, .02), labelStand: 1.3, labelSit: 1.3,
 };
 const HUMAN = {
   scale: .3, head: 'Head', headCenter: [0, .3, .1], headR: .34,
   arms: ['LowerArmL', 'LowerArmR'], raise: { bone: 'UpperArmR', axis: 'y', angle: -2.6 },
-  clips: { sit: 'HumanArmature|Man_Sitting', idle: 'HumanArmature|Man_Idle', walk: 'HumanArmature|Man_Walk', cheer: 'HumanArmature|Man_Clapping', interact: 'HumanArmature|Man_Standing' },
+  clips: {
+    sit: 'HumanArmature|Man_Sitting', idle: 'HumanArmature|Man_Idle', walk: 'HumanArmature|Man_Walk', cheer: 'HumanArmature|Man_Clapping', interact: 'HumanArmature|Man_Standing',
+    run: 'HumanArmature|Man_Run', punch: 'HumanArmature|Man_Punch', punchL: 'HumanArmature|Man_Punch', swing: 'HumanArmature|Man_SwordSlash',
+    hold: 'HumanArmature|Man_Standing', jump: 'HumanArmature|Man_Jump', crouch: 'HumanArmature|Man_Sitting', drive: 'HumanArmature|Man_Sitting',
+    pick: 'HumanArmature|Man_Standing', wave: 'HumanArmature|Man_Standing',
+  },
   sitOffset: new THREE.Vector3(0, .02, .05), labelStand: 1.62, labelSit: 1.42,
 };
 // estagiários à volta da secretária (coordenadas da secretária)
@@ -237,11 +247,11 @@ export class Worker {
   goalFor(project, station, spot) {
     const st = project.status;
     // salas (arquivo, reuniões): o lugar é decidido pelo escritório
-    if (spot?.force) return { pos: spot.pos.clone(), face: spot.face, mode: spot.mode };
+    if (spot?.force) return { pos: spot.pos.clone(), face: spot.face, mode: spot.mode, act: spot.act };
     if (Date.now() < this.flashUntil) return { pos: station.standPos.clone(), face: .35, mode: 'cheer' };
     if (st === 'working' || st === 'idle') return { pos: station.chairPos.clone(), face: Math.PI, mode: 'sit' };
     if (st === 'done') return { pos: station.standPos.clone(), face: .35, mode: 'cheer' };
-    return { pos: (spot?.pos || station.standPos).clone(), face: spot?.face ?? 0, mode: spot?.mode || 'stand' };
+    return { pos: (spot?.pos || station.standPos).clone(), face: spot?.face ?? 0, mode: spot?.mode || 'stand', act: spot?.act };
   }
 
   // decide para onde vai e o que faz conforme o estado do projeto
@@ -263,6 +273,7 @@ export class Worker {
     if (moved) this.interns.forEach((it, i) => this.placeIntern(it, i));
     this.setInterns(Math.min(3, project.subagents || 0));
     if (!changed) return;
+    if (!this.placed && this.spawn) { this.placed = true; this.group.position.copy(this.spawn); this.spawn = null; this.planPath(goal.pos); return; }
     if (!this.placed) { this.teleport(); return; }
     this.planPath(goal.pos);
   }
@@ -297,6 +308,7 @@ export class Worker {
     this.model.position.set(0, 0, 0);
     if (this.mode === 'walk') this.play('walk', instant ? 0 : .25);
     else if (this.mode === 'sit') { this.model.position.copy(k.sitOffset); this.play('sit', instant ? 0 : .35); }
+    else if (this.mode === 'act') { if (this.target.act?.sit) this.model.position.copy(k.sitOffset); this.play(this.target.act?.clip || 'idle', instant ? 0 : .3); }
     else this.play('idle', instant ? 0 : .3);
   }
 
@@ -318,6 +330,7 @@ export class Worker {
     if (p.attention === 'permission') b = ['attn', '✋ Precisa de ti'];
     else if (p.lastError) b = ['err', `! Erro em ${p.lastError.tool}`];
     else if (p.attention === 'reply') b = ['reply', '💬 À tua espera'];
+    else if (p.stale) { const d = Math.floor((Date.now() - p.lastActivity) / 86400_000); b = ['stale', `💤 Parado há ${d} dias`]; }
     else if (days !== null && days <= 3 && p.status !== 'done') b = ['due', days < 0 ? '⏰ Prazo passou' : days === 0 ? '⏰ Prazo é hoje' : `⏰ Faltam ${days} dia${days > 1 ? 's' : ''}`];
     badge.hidden = !b;
     if (b) { badge.className = 'badge ' + b[0]; badge.textContent = b[1]; }
@@ -377,6 +390,12 @@ export class Worker {
     if (this.mode === 'cheer') this.play(this.t % 6 < 2.2 ? 'cheer' : 'idle', .25);
     else if (this.mode === 'interact') this.play(this.t % 7 < 2.4 ? 'interact' : 'idle', .3);
     else if (this.mode === 'chat') this.play((this.t + (this.id.length % 3)) % 5 < 1.6 ? 'interact' : 'idle', .3);
+    else if (this.mode === 'act') {
+      // act = { clip, rest, period, on, sync, phase }: em ciclo (period) ou contínuo; sync usa o relógio comum (pingue-pongue)
+      const a = this.target.act || {};
+      const tt = a.sync ? performance.now() / 1000 + (a.phase || 0) * a.period : this.t;
+      this.play(a.period ? (tt % a.period < a.on ? a.clip : (a.rest || 'idle')) : a.clip, .15);
+    }
     // repõe a cabeça e os braços antes da animação: os ajustes abaixo são por frame e não se acumulam
     // (sem isto, ossos que a animação não mexe ficavam a rodar sem parar)
     if (this.rest) for (const [b, q] of this.rest) b.quaternion.copy(q);
@@ -402,7 +421,7 @@ export class Worker {
     // abana a cabeça depois de um erro
     if (p?.lastError && this.bones[this.kit.head] && this.t % 4 < 1.2) this.bones[this.kit.head].rotation.y += Math.sin(this.t * 14) * .3;
     // altura do balão acompanha a pose
-    this.label.position.y = this.mode === 'sit' ? this.kit.labelSit : this.kit.labelStand;
+    this.label.position.y = this.mode === 'sit' || (this.mode === 'act' && this.target.act?.sit) ? this.kit.labelSit : this.kit.labelStand;
   }
 
   setSelected(on) { this.labelEl.classList.toggle('selected', on); }
