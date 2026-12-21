@@ -1,0 +1,15 @@
+{
+  "id": "sistema-solar-vr-planeamento",
+  "name": "Sistema solar na palma da mão — planeamento",
+  "description": "Trabalho IEU de interação VR/AR em A-Frame. Contexto de museu de ciência, gestos de mão pela webcam.",
+  "nextStep": "Submeter tema e URL do repositório no Moodle",
+  "deadline": "12 jan 2027",
+  "tasks": [
+    { "title": "Escolher tema", "status": "completed" },
+    { "title": "Escrever PLANO.md", "status": "in_progress", "activeForm": "A escrever o PLANO.md" },
+    { "title": "Criar repositório no GitHub", "status": "pending" }
+  ],
+  "notes": ["Trabalho em par, fases alternadas"],
+  "links": [{ "label": "Repositório", "url": "https://github.com/exemplo/repositorio" }],
+  "updatedAt": "2026-12-20T23:00:00Z"
+}

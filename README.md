@@ -1,0 +1,94 @@
+# Escritório Claude
+
+Um escritório 3D low-poly que corre no teu computador. Cada projeto em que o Claude está a trabalhar ganha uma secretária e um trabalhador, que mostra o progresso, a tarefa atual e a lista de tarefas.
+
+- **Projetos do Claude Code:** lidos automaticamente das sessões em `~/.claude` (a cada 30 s e sempre que carregas em *Sincronizar*).
+- **Projetos de chats:** chegam como ficheiros `.json` criados pela skill *adicionar-ao-escritorio* (ver `docs/formato-importacao.md`).
+
+## Arrancar
+
+Precisas do [Node.js](https://nodejs.org) 18 ou mais recente. Não há nada para instalar com o npm.
+
+- **Windows:** duplo clique em `iniciar.bat`
+- **macOS / Linux:** `./iniciar.sh`
+- ou, em qualquer sistema: `node server.js` e abre <http://localhost:4321>
+
+O servidor só aceita ligações deste computador (`127.0.0.1`).
+
+## O que os trabalhadores fazem
+
+| Estado | Quando | No escritório |
+|---|---|---|
+| A trabalhar | sessão do Claude Code ativa nos últimos 4 min, ou tarefa em curso recente | sentado a escrever, ecrã com código |
+| Em pausa | há tarefas por acabar mas nada a acontecer | vai para a zona do café/sofá |
+| Concluído | todas as tarefas feitas | de pé ao lado da secretária a celebrar |
+| Sem tarefas | sessão sem lista de tarefas | sentado, ecrã desligado |
+
+As tarefas vêm das listas que o Claude Code cria durante uma sessão (TodoWrite / TaskCreate). Para cada projeto (pasta de trabalho) é usada a sessão mais recente que tem lista de tarefas.
+
+## Avisos e reações
+
+- **✋ Precisa de ti:** o Claude Code pediu uma autorização (ou está a correr um comando demorado). O trabalhador levanta a mão e o anel da secretária pisca.
+- **💬 À tua espera:** a sessão acabou a resposta há pouco.
+- **! Erro:** um comando falhou; o trabalhador abana a cabeça.
+- **Tarefa concluída:** o trabalhador levanta-se e celebra.
+- **Subagentes:** quando o Claude Code delega trabalho, aparecem estagiários à volta da secretária.
+- **Prazos:** a 3 dias ou menos, o balão avisa e o trabalhador escreve mais depressa. Os prazos também aparecem no quadro.
+- **Notificações e som:** botões 🔔 e 🔊 na barra de cima. As notificações do browser só aparecem quando a página não está à vista.
+
+Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fazer (“A editar server.js”, “A correr npm test”). Dos comandos só aparecem as duas primeiras palavras, para não mostrar caminhos nem tokens.
+
+## Organizar
+
+- **Zonas / salas:** em *Detalhes* dá uma zona ao projeto (ex.: “Mestrado”, “Pessoal”). Cada zona tem o seu grupo de secretárias.
+- **Tirar projetos:** passa o rato por cima de um cartão da lista e carrega no ×. Projetos de chats são removidos. Os do Claude Code ficam só escondidos: as sessões não são apagadas, e voltas a mostrá-los em “mostrar escondidos”.
+- **Sessões curtas:** projetos do Claude Code com menos de 10 minutos de atividade (ajustável nas Definições; 0 desliga) ficam fora do escritório, a não ser que tenham tarefas ou estejam ativos agora.
+- **Arrastar:** agarra um trabalhador e larga-o noutra secretária (de qualquer zona). Se estiver ocupada, trocam.
+- **Modo foco:** no painel do projeto; os outros ficam quase invisíveis e a câmara aproxima-se.
+- **Abrir no VS Code:** botão no painel (o browser pede confirmação antes de abrir).
+- **Linha temporal, tokens e ficheiros mais editados:** separador *Detalhes*. Os tokens são lidos das sessões que o Claude Code já guarda: não há pedidos extra nem custos.
+
+## Personalizar
+
+Clica num trabalhador (ou no cartão da lista) → separador **Personalizar**: nome, função, personagem (12 Kenney Mini Characters ou a personagem “Cores”, onde escolhes pele, cabelo, camisola e calças), acessório (headphones, óculos, boné, caneca, gravata) e cor de destaque. Fica guardado em `data/office.json`.
+
+No separador **Personalizar** também escolhes o objeto da secretária (automático pelo tema do projeto: planeta, router, cartas, livros; troféu quando está tudo feito). Há ainda capacete espacial, gorro e coroa nos acessórios.
+
+No separador **Detalhes** podes mudar o nome do projeto, a zona, o prazo, escondê-lo do escritório ou remover projetos de chats.
+
+## Adicionar um chat
+
+1. Num chat do Claude pede *“adiciona isto ao escritório”* (com a skill *adicionar-ao-escritorio* ativa).
+2. Se a pasta do escritório estiver ligada ao Claude (app de desktop → **Adicionar pasta**), o ficheiro vai direto para `inbox/` e aparece sozinho.
+3. Senão, o Claude envia-te o `.json`: larga-o em cima da página ou usa **Importar chat**.
+
+Para atualizar, pede outra vez no mesmo chat: o mesmo `id` atualiza o projeto existente.
+
+## Cena 3DGS (opcional)
+
+Se tiveres uma captura Gaussian Splatting de um espaço real (`.spz`, `.ply`, `.splat`, `.ksplat`), copia-a para `public/scenes/` e indica-a em **Definições**. Podes ajustar escala, rotação, virá-la (muitas capturas vêm de pernas para o ar) e esconder o escritório low-poly. A renderização usa a biblioteca [Spark](https://sparkjs.dev).
+
+## Definições
+
+Modo demonstração (projetos fictícios, para mostrar o escritório sem expor as tuas sessões), ciclo dia/noite, pasta do Claude Code (se não estiver em `~/.claude`), janela de dias para considerar um projeto ativo (14 por omissão), intervalo de sincronização e balões ligados/desligados.
+
+## Diagnóstico
+
+Se as tarefas não aparecerem, abre <http://localhost:4321/api/diagnostico>. Mostra só que tipos de entradas e ferramentas existem nas sessões (sem o conteúdo das conversas), para se perceber o formato.
+
+## Estrutura
+
+```
+server.js            servidor local (sem dependências)
+public/              página, código 3D, modelos, fontes, bibliotecas
+inbox/               ficheiros .json de chats a importar
+data/office.json     personalizações e projetos de chats (criado ao arrancar)
+docs/                formato de importação e exemplo
+```
+
+## Créditos
+
+- Mobiliário: [Kenney — Furniture Kit](https://kenney.nl/assets/furniture-kit), CC0
+- Personagens: [Kenney — Mini Characters](https://kenney.nl/assets/mini-characters), CC0; personagem “Cores” de [Quaternius](https://quaternius.com), CC0
+- [three.js](https://threejs.org) (MIT) e [Spark](https://sparkjs.dev) (MIT)
+- Fontes Space Grotesk e JetBrains Mono (SIL OFL 1.1)

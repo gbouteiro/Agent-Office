@@ -1,0 +1,132 @@
+# Agent-Office (Escritório Claude) — contexto para o Claude Code
+
+Lê isto antes de mexer no projeto. Escreve sempre em **português europeu** (código pode ter nomes em inglês; textos da interface, comentários e mensagens ao utilizador em pt-PT).
+
+## O que é
+
+Website **local** que mostra um escritório 3D low-poly. Cada projeto em que o Claude trabalha tem uma secretária e um trabalhador (personagem 3D) que mostra o estado, o progresso, a tarefa atual e reage a eventos (pedido de autorização, erro, tarefa concluída, subagentes).
+
+- Fonte principal: **sessões do Claude Code** em `~/.claude/projects/**.jsonl` (lidas automaticamente).
+- Fonte secundária: **projetos vindos de chats da app Claude**, como ficheiros `.json` largados em `inbox/` (criados pela skill `adicionar-ao-escritorio` na app Claude), ou importados pela interface.
+- Repositório: https://github.com/gbouteiro/Agent-Office
+
+## Regras do dono (Gonçalo)
+
+1. **Custo zero.** Nada de APIs pagas, serviços externos, contas ou chaves. Tudo corre no PC dele. O contador de tokens só lê o que o Claude Code já guarda nas sessões.
+2. **Pede aprovação antes** de qualquer coisa fora do projeto: mexer em `~/.claude` (escrever), configuração do Claude Code (hooks), Git remoto (push, criar repos), arrancar com o Windows, lançar programas a partir do servidor, publicar.
+3. **Nunca escrever em `~/.claude`.** O escritório só lê.
+4. Sem dependências npm no servidor (Node ≥ 18 puro). As bibliotecas do browser estão copiadas em `public/vendor` (funciona offline).
+5. Privacidade: dos comandos `Bash` só se mostram as duas primeiras palavras (sem caminhos, `=`, `:`, aspas). Prompts aparecem cortados. O servidor só escuta em `127.0.0.1` e recusa pedidos de outras origens.
+
+## Como correr
+
+- Windows: `iniciar.bat` (abre o browser em http://localhost:4321). Ou `node server.js`.
+- Variáveis: `PORT`, `HOST`, `CLAUDE_CONFIG_DIR` (para apontar para outra pasta do Claude Code).
+- **Mudanças em `server.js` exigem reiniciar o servidor**; mudanças em `public/` só precisam de F5.
+- Diagnóstico do formato das sessões (sem conteúdo das conversas): http://localhost:4321/api/diagnostico
+
+### Testar sem as sessões reais
+
+- **Modo demonstração** (Definições → "Modo demonstração"): projetos fictícios que mudam de estado a cada 30 s.
+- **Sessões falsas:** `python tools/gerar-sessoes-teste.py C:\temp\fakeclaude` e depois arrancar com
+  `set CLAUDE_CONFIG_DIR=C:\temp\fakeclaude && node server.js` (cmd) — gera 5 projetos com tarefas, pedido pendente, subagente, erro e tokens.
+
+## Estrutura
+
+```
+server.js                 servidor HTTP + leitura das sessões + inbox + API (sem dependências)
+iniciar.bat / iniciar.sh  arranque
+data/office.json          personalizações, zonas, prazos, projetos de chats (NÃO vai para o Git)
+inbox/                    .json de chats a importar → movidos para inbox/processados/
+docs/                     formato-importacao.md, exemplo-chat.json, proximos-passos.md
+tools/                    gerar-sessoes-teste.py
+public/
+  index.html              interface (barra, lista "Equipa", painel do projeto, diálogos)
+  css/app.css             estilos (fontes Space Grotesk + JetBrains Mono locais)
+  js/main.js              cena three.js, estado, UI, zonas/lugares, arrastar, foco, notificações, dia/noite
+  js/office.js            construção da sala, zonas, secretárias, quadro, ecrãs, objetos temáticos, céu
+  js/workers.js           personagens: modelos, cores, acessórios, animações, reações, estagiários
+  js/assets.js            carregamento/cache de GLB (Meshopt) e escala do mobiliário
+  models/                 Kenney Furniture Kit + Kenney Mini Characters + Quaternius (todos CC0)
+  vendor/                 three.js r187 (+ addons), Spark (3DGS)
+  scenes/                 capturas 3DGS opcionais (.spz/.ply)
+```
+
+### API (servidor)
+
+| Rota | Função |
+|---|---|
+| `GET /api/state` | estado completo (projetos já com estado calculado, definições, opções) |
+| `GET /api/events` | SSE com o estado sempre que muda |
+| `POST /api/sync` | força a leitura das sessões e da inbox |
+| `POST /api/import` | importa projeto(s) de chat (JSON) |
+| `PUT /api/workers/:id` | aparência do trabalhador (`{reset:true}` repõe) |
+| `PUT /api/projects/:id` | `displayName`, `hidden`, `keep`, `zone`, `deadline`, `tasks` (só chats) |
+| `DELETE /api/projects/:id` | remove projeto de chat / esconde projeto do Claude Code |
+| `PUT /api/seats` | `{seats:[{id,zone,seat}]}` — usado ao arrastar |
+| `PUT /api/settings` | definições |
+| `GET /api/diagnostico` | tipos de linha, ferramentas e campos `toolUseResult` por projeto |
+
+### Como os dados são interpretados (server.js)
+
+- Uma sessão = um `.jsonl`. Projetos agrupados por `cwd`. Só entram sessões com atividade nos últimos `activeDays` (14).
+- **Tarefas:** reconstruídas de `TodoWrite` (`input.todos`), `TaskCreate`/`TaskUpdate` (incluindo o id em "Task #N" no resultado), `toolUseResult.newTodos` e `toolUseResult.task`; prevalecem `~/.claude/tasks/<sessionId>/*.json` ou `~/.claude/todos/<sessionId>*.json` se existirem. Usa-se a sessão mais recente que tem tarefas.
+  **Na app desktop (Code)** a lista de tarefas é `mcp__ccd_turn__update_plan`: `items` substitui a lista, `advance` conclui o passo em curso e começa o seguinte, `done:[n]`/`start:n` (1-based); o último passo fica `in_progress` e a app dá-o como concluído quando o turno acaba (o servidor deduz isso: prompt seguinte ou fim da sessão em texto). É isto que as sessões reais do Gonçalo usam (confirmado a 2026-12-21).
+- **Estado:** `working` (sessão com atividade < 4 min, ou tarefa em curso recente), `done` (todas feitas), `paused` (tarefas por acabar), `idle` (sem tarefas).
+- **Atenção:** `permission` = há `tool_use` sem `tool_result` há > 15 s e < 2 h (inclui comandos longos — é uma dedução); `reply` = a última coisa foi texto do assistente e a sessão está "ao vivo".
+- **Subagentes:** `tool_use` de `Task`/`Agent` pendentes. **Erros:** `tool_result.is_error` nos últimos 10 min.
+- **Sessões curtas:** projetos do Claude Code com < `minMinutes` (10) de atividade, sem tarefas e sem estar ativos, ficam escondidos (`short: true`); o utilizador pode repô-los (`keep`).
+- O servidor vigia `~/.claude/projects` (fs.watch recursivo) e `inbox/`, e sincroniza também a cada 30 s.
+
+### Detalhes do cliente a não partir
+
+- **Ossos ajustados à mão** (typing, mão no ar, abanar a cabeça): em `Worker.update` a cabeça e os braços são repostos à pose de repouso (`this.rest`) **antes** de `mixer.update`. Sem isto, ossos que a animação não controla acumulam rotação e as cabeças giram sem parar (bug já corrigido).
+- Acessórios são presos ao osso da cabeça com `bone.attach()` na pose atual.
+- Eixos para levantar o braço: mini `arm-right` eixo x −2.6; humano `UpperArmR` eixo y −2.6.
+- Lugares: `seatOf` (cliente) + `projectsMeta.zone/seat` (servidor). A sala é reconstruída (`office.build(spec)`) só quando muda o número de zonas/lugares.
+- Nomes por omissão dos trabalhadores são atribuídos por ordem de id (estáveis).
+- `localStorage` é usado só para preferências de notificação/som, sempre dentro de try/catch.
+
+## O que já está feito
+
+- Escritório 3D low-poly com paredes, janelas, quadro da equipa (progresso + prazos), copa, sala de estar, plantas, estantes.
+- Trabalhadores animados por estado; balões com tarefa atual/atividade e barra de progresso.
+- Reações: ✋ precisa de ti, 💬 à tua espera, erro (abana a cabeça), celebração ao concluir, estagiários para subagentes, stress com prazos ≤ 3 dias.
+- Notificações do browser + som (opt-in), ciclo dia/noite real, pausas variadas (café, plantas, janela, conversas a dois).
+- Painel do projeto: tarefas, atividade recente, concluídas há pouco, linha temporal (14 dias), tokens, ficheiros mais editados, zona, prazo, abrir no VS Code (`vscode://`), modo foco.
+- Zonas/salas, arrastar trabalhadores entre secretárias (troca se ocupada), tirar/esconder projetos, sessões curtas escondidas.
+- Personalização: 13 personagens, cores, acessórios (headphones, óculos, boné, caneca, gravata, capacete espacial, gorro, coroa), objeto da secretária (automático pelo tema: planeta, router, cartas, livros; troféu quando concluído).
+- Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
+
+## Próximo trabalho: novas divisões (aprovado pelo Gonçalo — todas)
+
+Ideia geral: deixar de ser uma sala única e passar a **corredor com portas e salas à volta**, navegação por clique no nome da sala (câmara voa até lá) e/ou mini-mapa. **Cada divisão só aparece se tiver alguém lá dentro.** Ordem sugerida:
+
+1. **Arquivo / sala dos concluídos** — projetos concluídos há mais de X dias saem da zona de trabalho; troféus na prateleira.
+2. **Sala de reuniões** — projeto com subagentes: trabalhador + estagiários sentados à mesa; TV com nº de subagentes.
+3. **Sala de servidores** — um bastidor por comando em execução; vermelho quando falha.
+4. **Biblioteca** — quando a ação atual é ler ficheiros / pesquisar na web, o trabalhador vai às estantes.
+5. **Receção / caixa de correio** — chats importados entram pela porta e passam pela receção.
+6. **Sala de aula / zona do mestrado** — quadro de giz com prazos das cadeiras, calendário.
+7. **Zona de entrevistas** — mesa a dois e quadro branco (preparação LeetCode / ofertas).
+8. **Terraço / varanda** — céu real; à noite os que estão em pausa vão ver as estrelas.
+9. **Sala de jogos** — projetos parados há muitos dias (lembrete visual).
+10. **Ginásio pequeno** — pausas longas.
+11. **Copa maior** — máquina de café a contar as sessões de hoje.
+
+Mobiliário disponível: o Kenney Furniture Kit completo (CC0) tem mais peças do que as copiadas; podem acrescentar-se GLB em `public/models/furniture/` (pacote npm usado: `cortico-world-coo-room-3d`, pasta `web/models`). Personagens extra: pacote `@netforge/asset-library-files` (`library/lowpoly`). Confirmar a licença CC0 de cada ficheiro novo e manter os créditos no README.
+
+## Pendentes que precisam de aprovação explícita (ver docs/proximos-passos.md)
+
+1. Integração com Git (branch, commits de hoje, alterações por fazer).
+2. Botão para abrir a pasta no Explorador (o servidor lança um programa).
+3. Hooks do Claude Code em `~/.claude/settings.json` para avisos instantâneos.
+4. Arrancar com o Windows.
+5. Publicar no GitHub com GIF no README (o modo demonstração serve para as capturas).
+6. Captura 3DGS real (app gratuita Scaniverse) para usar como cena.
+
+## Ideias menores em aberto
+
+- "💬 À tua espera" desaparece ao fim de ~4 min sem atividade; o Gonçalo pode preferir que fique até ele responder (com limite de horas) — perguntar.
+- Botões de personagem mostram "M·A", "F·B"…; miniaturas renderizadas seriam mais claras.
+- Balões sobrepõem-se quando há muitos trabalhadores próximos.

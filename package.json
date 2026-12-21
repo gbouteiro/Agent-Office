@@ -1,0 +1,9 @@
+{
+  "name": "escritorio-claude",
+  "version": "1.0.0",
+  "description": "Escritório 3D local onde cada projeto do Claude Code (e de chats importados) tem um trabalhador, com progresso e tarefas.",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": { "start": "node server.js" }
+}

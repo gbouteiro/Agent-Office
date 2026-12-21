@@ -1,0 +1,5 @@
+Pasta de entrada de projetos vindos de chats do Claude.
+
+Qualquer ficheiro .json que apareça aqui é importado para o escritório em poucos segundos
+e depois movido para "processados". O formato está em docs/formato-importacao.md.
+Se um ficheiro tiver o mesmo "id" (ou nome) de um projeto já importado, atualiza-o.

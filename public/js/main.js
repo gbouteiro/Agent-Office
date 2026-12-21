@@ -1,0 +1,760 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { preloadFurniture, loadGLTF } from './assets.js';
+import { Office, decorFor } from './office.js';
+import { Worker, defaultWorker, MODEL_LABELS, ACCESSORY_LABELS, DECOR_LABELS, STATUS_COLORS, STATUS_LABELS } from './workers.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const api = async (method, url, body) => {
+  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('escritorio.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('escritorio.' + k, JSON.stringify(v)); } catch { /* sem armazenamento */ } },
+};
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3200); }
+function ago(ts) {
+  if (!ts) return '—';
+  const s = Math.max(0, (Date.now() - ts) / 1000);
+  if (s < 45) return 'agora mesmo'; if (s < 3600) return `há ${Math.round(s / 60)} min`;
+  if (s < 86400) return `há ${Math.round(s / 3600)} h`; return `há ${Math.round(s / 86400)} d`;
+}
+const fmtTokens = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : String(n);
+
+// ------------------------------------------------------------------ cena
+const stage = $('#stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+stage.appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(innerWidth, innerHeight);
+Object.assign(labelRenderer.domElement.style, { position: 'absolute', inset: '0', pointerEvents: 'none' });
+stage.appendChild(labelRenderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#2a2622');
+scene.fog = new THREE.Fog('#2a2622', 34, 70);
+const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, .1, 200);
+camera.position.set(9, 11.5, 15);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = .08;
+controls.maxPolarAngle = Math.PI * .44; controls.minPolarAngle = Math.PI * .12;
+controls.minDistance = 4; controls.maxDistance = 42;
+controls.screenSpacePanning = false;
+
+const hemi = new THREE.HemisphereLight('#fff1dc', '#5a4636', 1.2);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight('#ffe2bd', 2.3);
+sun.position.set(-8, 14, 9); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0004; sun.shadow.normalBias = .02;
+scene.add(sun, sun.target);
+const fill = new THREE.DirectionalLight('#b8c8ff', .5); fill.position.set(10, 6, -6); scene.add(fill);
+
+const office = new Office(scene);
+
+// ------------------------------------------------------- dia e noite
+const WARM = new THREE.Color('#ffd2a0'), NOON = new THREE.Color('#fff4e2'), NIGHT = new THREE.Color('#9fb2ff');
+function applyDayNight() {
+  const now = new Date();
+  const hour = state?.settings.dayNight === false ? 20.5 : now.getHours() + now.getMinutes() / 60;
+  const d = office.setTime(hour);
+  sun.intensity = .55 + 1.95 * d;
+  sun.color.copy(d > .5 ? WARM.clone().lerp(NOON, (d - .5) * 2) : NIGHT.clone().lerp(WARM, d * 2));
+  hemi.intensity = .6 + .7 * d;
+  renderer.toneMappingExposure = .95 + .12 * d;
+}
+setInterval(applyDayNight, 60_000);
+
+// ------------------------------------------------------------- estado
+let state = null;
+let models = [];
+const workers = new Map();     // id -> Worker
+const seatOf = new Map();      // id -> { zone, seat }
+let stationByKey = new Map();
+let selected = null, focusId = null;
+let showHidden = false;
+let specKey = '';
+const seenCompletion = new Map(), prevAttention = new Map(), prevError = new Map();
+let firstApply = true;
+
+// aparência por omissão estável: os nomes não mudam quando aparecem projetos novos
+let defaults = new Map(), defaultsKey = '';
+function look(p) {
+  const ids = state.projects.map((x) => x.id).sort();
+  const key = ids.join('|');
+  if (key !== defaultsKey) {
+    defaultsKey = key; defaults = new Map(); const taken = new Set();
+    for (const id of ids) { const d = defaultWorker(id, models, taken); taken.add(d.name); defaults.set(id, d); }
+  }
+  return { ...(defaults.get(p.id) || defaultWorker(p.id, models)), ...(p.worker || {}) };
+}
+const visibleProjects = () => state ? state.projects.filter((p) => !p.hidden && !p.short) : [];
+const evenUp = (n) => Math.ceil(n / 2) * 2;
+
+function fitShadowAndCamera(first) {
+  const b = office.bounds;
+  const cx = (b.xMin + b.xMax) / 2, cz = (b.zMin + b.zMax) / 2;
+  const span = Math.max(b.xMax - b.xMin, b.zMax - b.zMin);
+  const sc = sun.shadow.camera; const half = span * .75;
+  sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = 1; sc.far = 70; sc.updateProjectionMatrix();
+  sun.target.position.set(cx, 0, cz); sun.position.set(cx - 8, 14, cz + 9);
+  if (first) {
+    controls.target.set(cx - 1.4, 0, cz + .4);
+    const dist = span * 1.05 + 5;
+    camera.position.set(cx + dist * .42, dist * .72, cz + dist * .78);
+  }
+}
+
+// lugares: cada projeto tem uma zona e um lugar estáveis
+function assignSeats(vis) {
+  const zones = new Map();
+  for (const p of vis) {
+    const z = p.zone || '';
+    if (!zones.has(z)) zones.set(z, []);
+    zones.get(z).push(p);
+  }
+  const names = [...zones.keys()].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b, 'pt')));
+  const single = names.length <= 1;
+  for (const id of [...seatOf.keys()]) if (!vis.find((p) => p.id === id)) seatOf.delete(id);
+  const spec = [];
+  for (const z of names) {
+    const list = zones.get(z);
+    const used = new Set();
+    const pending = [];
+    for (const p of list) {
+      const prev = seatOf.get(p.id);
+      const want = Number.isInteger(p.seat) ? p.seat : prev && prev.zone === z ? prev.seat : null;
+      if (want !== null && !used.has(want)) { used.add(want); seatOf.set(p.id, { zone: z, seat: want }); } else pending.push(p);
+    }
+    for (const p of pending) { let s = 0; while (used.has(s)) s++; used.add(s); seatOf.set(p.id, { zone: z, seat: s }); }
+    const maxSeat = Math.max(-1, ...[...used]);
+    spec.push({ zone: z, seats: Math.max(single ? 4 : 2, evenUp(list.length + 1), evenUp(maxSeat + 1)) });
+  }
+  if (!spec.length) spec.push({ zone: '', seats: 4 });
+  return spec;
+}
+
+// pausas variadas: café, plantas, janela e conversas a dois
+function breakSpots(pausedIds) {
+  const spots = office.loungeSpots;
+  const cycle = Math.floor(Date.now() / 35_000);
+  const pairs = spots.filter((s) => s.kind === 'conversa');
+  const singles = spots.filter((s) => s.kind !== 'conversa');
+  const rot = (arr, k) => arr.map((_, i) => arr[(i + k) % arr.length]);
+  const out = new Map();
+  const ids = rot(pausedIds, cycle % Math.max(1, pausedIds.length));
+  let i = 0;
+  const nPairs = cycle % 2 === 0 ? Math.min(Math.floor(ids.length / 2), pairs.length / 2) : Math.min(ids.length >= 3 ? 1 : 0, pairs.length / 2);
+  for (let k = 0; k < nPairs * 2; k++) out.set(ids[i++], pairs[k]);
+  const sg = rot(singles, cycle % singles.length);
+  for (let k = 0; i < ids.length; k++) out.set(ids[i++], sg[k % sg.length]);
+  return out;
+}
+
+let applyQueue = Promise.resolve();
+function applyState(st) { applyQueue = applyQueue.then(() => doApply(st)).catch((e) => console.error(e)); return applyQueue; }
+async function doApply(st) {
+  const first = !state;
+  state = st;
+  const vis = visibleProjects();
+  const spec = assignSeats(vis);
+  const key = JSON.stringify(spec);
+  if (key !== specKey) {
+    specKey = key;
+    office.build(spec);
+    stationByKey = new Map(office.stations.map((s) => [s.key, s]));
+    fitShadowAndCamera(first);
+    for (const w of workers.values()) { w.placed = false; w._internsN = -1; for (const it of w.interns) { it.group.parent?.remove(it.group); it.tag?.remove(); } w.interns = []; if (w.mug) w.mug.parent?.remove(w.mug); }
+    applyDayNight();
+  }
+  for (const [id, w] of workers) if (!vis.find((p) => p.id === id)) { w.dispose(); workers.delete(id); }
+  const paused = vis.filter((p) => p.status === 'paused').map((p) => p.id);
+  const spots = breakSpots(paused);
+  const pending = [];
+  for (const p of vis) {
+    let w = workers.get(p.id);
+    const lk = look(p);
+    if (!w) {
+      w = new Worker(p, lk); w.onClick = (id) => select(id);
+      workers.set(p.id, w); scene.add(w.group);
+    } else if (JSON.stringify(w.look) !== JSON.stringify(lk)) {
+      w.ready = w.setLook(lk);
+    }
+    const s = seatOf.get(p.id); const station = stationByKey.get(`${s.zone}#${s.seat}`);
+    const decor = lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p));
+    station.setDecor(decor, lk.accent || lk.shirt);
+    pending.push(w.ready.then(() => w.setState(p, station, spots.get(p.id))));
+    reactTo(p, w);
+  }
+  for (const s of office.stations) if (![...seatOf.values()].some((v) => `${v.zone}#${v.seat}` === s.key)) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); }
+  await Promise.all(pending);
+  firstApply = false;
+  office.drawBoard(vis);
+  renderTop(); renderRoster();
+  if (selected) { if (st.projects.find((p) => p.id === selected)) renderDrawer(); else closeDrawer(); }
+  document.body.classList.toggle('labels-off', !st.settings.showLabels);
+  applyFocus();
+  loadSplatScene(st.settings);
+}
+// reavalia as pausas de tempos a tempos para que andem pelo escritório
+setInterval(() => { if (state) applyState(state); }, 35_000);
+
+// ------------------------------------------------ reações e notificações
+let notifyOn = store.get('notify', false), soundOn = store.get('sound', false);
+function chime(kind) {
+  if (!soundOn) return;
+  try {
+    const ctx = chime.ctx || (chime.ctx = new AudioContext());
+    const notes = kind === 'done' ? [660, 880, 1320] : kind === 'error' ? [330, 247] : [523, 659];
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(); const t = ctx.currentTime + i * .13;
+      o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.12, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .5);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + .55);
+    });
+  } catch { /* sem som */ }
+}
+function notify(title, body, kind, id) {
+  toast(`${title} — ${body}`);
+  chime(kind);
+  if (notifyOn && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    try { const n = new Notification(title, { body, tag: id + kind }); n.onclick = () => { window.focus(); select(id); }; } catch { /* ignorado */ }
+  }
+}
+function reactTo(p, w) {
+  const name = (w.look?.name || 'Alguém') + ' · ' + p.displayName;
+  const newest = p.completions?.[0]?.ts || 0;
+  if (!seenCompletion.has(p.id)) seenCompletion.set(p.id, newest);
+  else if (newest > seenCompletion.get(p.id)) {
+    seenCompletion.set(p.id, newest);
+    w.ready.then(() => w.celebrate());
+    notify(name, `Tarefa concluída: ${p.completions[0].title}`, 'done', p.id);
+  }
+  const att = p.attention || '';
+  if (!firstApply && att && att !== prevAttention.get(p.id)) {
+    if (att === 'permission') notify(name, 'O Claude Code está à espera de autorização (ou de um comando longo).', 'attn', p.id);
+    else if (att === 'reply') notify(name, 'Terminou e está à tua espera.', 'reply', p.id);
+  }
+  prevAttention.set(p.id, att);
+  const err = p.lastError?.ts || 0;
+  if (!firstApply && err && err !== prevError.get(p.id)) notify(name, `Um comando falhou (${p.lastError.tool}).`, 'error', p.id);
+  prevError.set(p.id, err);
+}
+function renderAlertButtons() {
+  $('#btn-notify').classList.toggle('on', notifyOn); $('#btn-notify').title = notifyOn ? 'Notificações ligadas' : 'Ligar notificações do browser';
+  $('#btn-sound').classList.toggle('on', soundOn); $('#btn-sound').title = soundOn ? 'Som ligado' : 'Ligar som';
+}
+$('#btn-notify').addEventListener('click', async () => {
+  if (!notifyOn && 'Notification' in window && Notification.permission !== 'granted') {
+    const r = await Notification.requestPermission().catch(() => 'denied');
+    if (r !== 'granted') { toast('O browser não deu permissão para notificações. Os avisos continuam a aparecer aqui.'); }
+  }
+  notifyOn = !notifyOn; store.set('notify', notifyOn); renderAlertButtons();
+  toast(notifyOn ? 'Notificações ligadas (aparecem quando esta página não está à vista)' : 'Notificações desligadas');
+});
+$('#btn-sound').addEventListener('click', () => { soundOn = !soundOn; store.set('sound', soundOn); renderAlertButtons(); if (soundOn) chime('done'); });
+renderAlertButtons();
+
+// --------------------------------------------------- cena 3DGS opcional
+let splat = null; let splatKey = '';
+async function loadSplatScene(s) {
+  const key = `${s.sceneFile}|${s.sceneScale}|${s.sceneRotY}|${s.sceneFlip}`;
+  office.lowpoly.visible = !(s.sceneFile && s.hideLowPoly);
+  if (key === splatKey) return; splatKey = key;
+  if (splat) { scene.remove(splat); splat.dispose?.(); splat = null; }
+  if (!s.sceneFile) return;
+  try {
+    const { SplatMesh, SparkRenderer } = await import('@sparkjsdev/spark');
+    if (!loadSplatScene.spark) { loadSplatScene.spark = new SparkRenderer({ renderer }); scene.add(loadSplatScene.spark); }
+    splat = new SplatMesh({ url: '/' + s.sceneFile });
+    splat.scale.setScalar(s.sceneScale || 1);
+    splat.rotation.set(s.sceneFlip ? Math.PI : 0, THREE.MathUtils.degToRad(s.sceneRotY || 0), 0);
+    scene.add(splat);
+    toast('Cena 3DGS carregada');
+  } catch (e) { console.error(e); toast('Não consegui abrir a cena 3DGS: ' + e.message); }
+}
+
+// ----------------------------------------------------------- interface
+function renderTop() {
+  const vis = visibleProjects();
+  const c = { working: 0, paused: 0, done: 0, idle: 0 }; let td = 0, tt = 0, att = 0;
+  for (const p of vis) { c[p.status]++; td += p.progress.done; tt += p.progress.total; if (p.attention === 'permission') att++; }
+  $('#stats').innerHTML = [
+    `<li><b>${vis.length}</b> projetos</li>`,
+    `<li><span class="dot" style="background:${STATUS_COLORS.working}"></span><b>${c.working}</b> a trabalhar</li>`,
+    `<li><span class="dot" style="background:${STATUS_COLORS.paused}"></span><b>${c.paused}</b> em pausa</li>`,
+    `<li><b>${td}/${tt}</b> tarefas</li>`,
+    att ? `<li class="attn"><b>${att}</b> à tua espera</li>` : '',
+  ].join('');
+  $('#brand-sub').textContent = state.sync.demo ? 'modo demonstração (dados fictícios)' : state.sync.ok ? `${state.projects.filter((p) => p.source === 'claude-code').length} do Claude Code · ${state.projects.filter((p) => p.source === 'chat').length} de chats` : 'Claude Code não encontrado';
+  updateSyncBadge();
+}
+function updateSyncBadge(busy) {
+  const el = $('#sync-state');
+  el.className = 'sync-state ' + (busy ? 'busy' : state?.sync.ok ? 'ok' : 'err');
+  el.querySelector('span').textContent = busy ? 'a sincronizar…' : state?.sync.demo ? 'demonstração' : state?.sync.ok ? `sincronizado ${ago(state.sync.at)}` : 'sem Claude Code';
+  el.title = state?.sync.error || state?.sync.root || '';
+}
+setInterval(() => updateSyncBadge(), 5000);
+
+function initials(n) { return n.split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase(); }
+
+// minutos de atividade por dia (para a linha temporal)
+function dayBuckets(p, days) {
+  const out = new Array(days).fill(0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  for (const [a, b] of p.timeline || []) {
+    const idx = days - 1 - Math.floor((today.getTime() + 86400_000 - 1 - a) / 86400_000);
+    const start = new Date(a); start.setHours(0, 0, 0, 0);
+    const i = days - 1 - Math.round((today - start) / 86400_000);
+    if (i >= 0 && i < days) out[i] += Math.max(5, Math.min(8 * 60, (b - a) / 60_000));
+    void idx;
+  }
+  return out;
+}
+function sparkline(p, w = 70, h = 16) {
+  const days = 14; const b = dayBuckets(p, days); const max = Math.max(30, ...b);
+  const bw = w / days;
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="Atividade nos últimos 14 dias">${b.map((v, i) => `<rect x="${i * bw + .5}" y="${h - Math.max(v ? 2 : 1, (v / max) * h)}" width="${bw - 1}" height="${Math.max(v ? 2 : 1, (v / max) * h)}" rx="1" fill="${v ? STATUS_COLORS[p.status] : '#e3d8c7'}"/>`).join('')}</svg>`;
+}
+
+function badgesFor(p) {
+  const out = [];
+  if (p.attention === 'permission') out.push('<span class="chip attn">✋ precisa de ti</span>');
+  else if (p.attention === 'reply') out.push('<span class="chip reply">💬 à tua espera</span>');
+  if (p.lastError) out.push('<span class="chip err">! erro</span>');
+  if (p.subagents) out.push(`<span class="chip">${p.subagents} subagente${p.subagents > 1 ? 's' : ''}</span>`);
+  if (p.deadlineTs && p.status !== 'done') {
+    const d = Math.ceil((p.deadlineTs - Date.now()) / 86400_000);
+    out.push(`<span class="chip ${d <= 3 ? 'err' : ''}">⏰ ${d < 0 ? 'prazo passou' : d === 0 ? 'hoje' : d + ' d'}</span>`);
+  }
+  return out.join('');
+}
+
+function renderRoster() {
+  const list = $('#roster-list');
+  const off = (p) => p.hidden || p.short;
+  const ps = state.projects.filter((p) => showHidden || !off(p));
+  const nOff = state.projects.filter(off).length;
+  $('#hidden-count').textContent = nOff ? `(${nOff})` : '';
+  list.innerHTML = ps.map((p) => {
+    const lk = look(p);
+    const b = badgesFor(p);
+    const why = p.hidden ? 'escondido por ti' : p.short ? `pouca atividade (${p.activeMinutes || 0} min)` : '';
+    return `<li class="card ${p.id === selected ? 'selected' : ''} ${off(p) ? 'is-hidden' : ''}" data-id="${esc(p.id)}">
+      ${off(p) ? `<button class="card-act show" data-show="${esc(p.id)}" title="Voltar a pôr no escritório">Mostrar</button>` : `<button class="card-act rm" data-rm="${esc(p.id)}" title="${p.source === 'chat' ? 'Remover este projeto' : 'Tirar do escritório (as sessões do Claude Code não são apagadas)'}" aria-label="Remover do escritório">×</button>`}
+      <div class="av" style="background:${esc(lk.accent || lk.shirt)}">${esc(initials(lk.name))}<i style="background:${STATUS_COLORS[p.status]}"></i></div>
+      <div><h3>${esc(p.displayName)}</h3>
+        <p class="who">${esc(lk.name)} · ${why ? esc(why) : STATUS_LABELS[p.status]}${p.live ? ' · ao vivo' : ''}${p.zone ? ' · ' + esc(p.zone) : ''}</p>
+        ${b ? `<div class="chips-row">${b}</div>` : ''}
+        <div class="bar"><span style="width:${p.progress.pct}%;background:${STATUS_COLORS[p.status]}"></span></div>
+        <div class="row"><span>${p.progress.total ? `${p.progress.done}/${p.progress.total} tarefas` : esc(p.activity || 'sem tarefas')}</span>${sparkline(p)}</div>
+      </div></li>`;
+  }).join('');
+  const empty = !state.projects.length;
+  $('#roster-empty').hidden = !empty;
+  $('#empty-path').textContent = state.sync.ok ? `A ler ${state.sync.root}` : state.sync.error;
+}
+async function removeProject(id) {
+  const p = state.projects.find((x) => x.id === id); if (!p) return;
+  if (p.source === 'chat') {
+    if (!confirm(`Remover "${p.displayName}" do escritório? (o chat em si não é apagado)`)) return;
+    await api('DELETE', `/api/projects/${id}`);
+    toast('Projeto removido');
+  } else {
+    await api('PUT', `/api/projects/${id}`, { hidden: true });
+    toast('Tirado do escritório. As sessões do Claude Code não foram apagadas; podes voltar a mostrá-lo em “escondidos”.');
+  }
+  if (selected === id) closeDrawer();
+}
+$('#roster-list').addEventListener('click', (e) => {
+  const rm = e.target.closest('[data-rm]'); if (rm) { e.stopPropagation(); removeProject(rm.dataset.rm); return; }
+  const sh = e.target.closest('[data-show]'); if (sh) { e.stopPropagation(); api('PUT', `/api/projects/${sh.dataset.show}`, { hidden: false, keep: true }).then(() => toast('De volta ao escritório')); return; }
+  const li = e.target.closest('.card'); if (li) select(li.dataset.id, true);
+});
+$('#show-hidden').addEventListener('change', (e) => { showHidden = e.target.checked; renderRoster(); });
+
+// ------------------------------------------------------------- seleção
+let camGoal = null, camDist = null;
+function select(id, focus) {
+  selected = id;
+  for (const [wid, w] of workers) w.setSelected(wid === id);
+  renderRoster(); renderDrawer(); $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
+  if (focusId && focusId !== id) { focusId = id; applyFocus(); }
+  const w = workers.get(id);
+  if (w && focus !== false) camGoal = w.group.position.clone();
+}
+function closeDrawer() {
+  selected = null; $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true');
+  for (const w of workers.values()) w.setSelected(false);
+  if (focusId) { focusId = null; applyFocus(); }
+  renderRoster();
+}
+$('#drawer-close').addEventListener('click', closeDrawer);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { if (focusId) { focusId = null; applyFocus(); renderDrawer(); } else closeDrawer(); } });
+
+// modo foco: só o projeto escolhido fica à vista
+function applyFocus() {
+  document.body.classList.toggle('focus-mode', !!focusId);
+  for (const [id, w] of workers) w.setOpacity(focusId && id !== focusId ? .15 : 1);
+  for (const w of workers.values()) for (const it of w.interns) it.group.visible = !focusId || w.id === focusId;
+}
+function toggleFocus(id) {
+  focusId = focusId === id ? null : id; applyFocus(); renderDrawer();
+  const w = workers.get(id);
+  if (focusId && w) { camGoal = w.group.position.clone(); camDist = 7; }
+  else camDist = null;
+}
+
+let tab = 'tasks';
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  for (const t of ['tasks', 'custom', 'info']) $('#tab-' + t).hidden = t !== tab;
+  renderDrawer();
+}));
+
+function vscodeUrl(p) { return 'vscode://file/' + encodeURI(String(p).replace(/\\/g, '/').replace(/^\/?/, '')); }
+
+function renderDrawer() {
+  const p = state.projects.find((x) => x.id === selected); if (!p) return;
+  const lk = look(p);
+  renderDrawerHead(p);
+  $('#d-name').textContent = p.displayName;
+  $('#d-meta').textContent = p.source === 'chat' ? `chat · atualizado ${ago(p.lastActivity)}` : `${p.path}${p.branch ? ' · ' + p.branch : ''}`;
+  const pct = p.progress.total ? p.progress.pct : (p.status === 'done' ? 100 : 0);
+  $('#d-ring .val').style.strokeDashoffset = 97.4 * (1 - pct / 100);
+  $('#d-ring .val').style.stroke = STATUS_COLORS[p.status];
+  $('#d-ring span').textContent = p.progress.total ? pct + '%' : '—';
+  $('#d-status').innerHTML = `<i style="background:${STATUS_COLORS[p.status]}"></i>${STATUS_LABELS[p.status]}${p.live ? ' · sessão ativa agora' : ''} <span class="muted">· ${ago(p.lastActivity)}</span>`;
+  $('#d-current').textContent = p.currentTask || p.nextStep || (p.lastPrompt ? '“' + p.lastPrompt + '”' : '');
+  // avisos
+  const notes = [];
+  if (p.attention === 'permission') notes.push(['attn', '<b>À espera de ti.</b> O Claude Code pediu uma autorização ou está a correr um comando demorado. Vai ao terminal ou à app.']);
+  else if (p.attention === 'reply') notes.push(['reply', '<b>Terminou a resposta</b> e está à espera da tua próxima mensagem.']);
+  if (p.lastError) notes.push(['err', `<b>Um comando falhou</b> (${esc(p.lastError.tool)}) ${ago(p.lastError.ts)}.`]);
+  if (p.subagents) notes.push(['info', `${p.subagents} subagente${p.subagents > 1 ? 's' : ''} a trabalhar em paralelo.`]);
+  $('#d-alerts').innerHTML = notes.map(([k, t]) => `<p class="alert ${k}">${t}</p>`).join('');
+  // ações rápidas
+  $('#d-actions').innerHTML = `${p.source === 'claude-code' && p.path && !state.sync.demo ? `<a class="btn small" href="${esc(vscodeUrl(p.path))}" title="Abre a pasta no Visual Studio Code (o browser pede confirmação)">Abrir no VS Code</a>` : ''}
+    <button class="btn small ${focusId === p.id ? 'primary' : ''}" id="d-focus">${focusId === p.id ? 'Sair do modo foco' : 'Modo foco'}</button>`;
+  $('#d-focus').addEventListener('click', () => toggleFocus(p.id));
+  if (tab === 'tasks') renderTasks(p);
+  if (tab === 'custom') renderCustom(p, lk);
+  if (tab === 'info') renderInfo(p);
+}
+
+function renderTasks(p) {
+  const el = $('#tab-tasks');
+  const order = { in_progress: 0, pending: 1, completed: 2 };
+  const editable = p.source === 'chat';
+  let html = '';
+  if (!p.tasks.length) {
+    html += `<p class="hint">${p.source === 'chat' ? 'Este projeto ainda não tem tarefas.' : 'Nenhuma lista de tarefas nas sessões recentes. O que o Claude Code fez aparece em baixo, em “Atividade recente”.'}</p>`;
+  } else {
+    const ts = [...p.tasks].sort((a, b) => order[a.status] - order[b.status]);
+    html += (p.tasksFromSession ? `<p class="hint" style="margin-bottom:8px">Da sessão: ${esc(p.tasksFromSession)}</p>` : '')
+      + `<ul class="tasks ${editable ? 'editable' : ''}">${ts.map((t) => `<li class="${t.status}" data-tid="${esc(t.id)}"><span class="ck"></span><span class="t">${esc(t.title)}${t.status === 'in_progress' && t.activeForm ? `<span class="af">${esc(t.activeForm)}</span>` : ''}</span></li>`).join('')}</ul>`
+      + (editable ? '<p class="hint" style="margin-top:10px">Clica numa tarefa para mudar o estado (por fazer → em curso → feita).</p>' : '');
+  }
+  if (p.actions?.length) {
+    html += `<p class="section-title">Atividade recente</p><ul class="activity">${p.actions.map((a) => `<li class="k-${a.kind}"><span>${esc(a.label)}</span><time>${ago(a.ts)}</time></li>`).join('')}</ul>`;
+  } else if (p.lastPrompt) html += `<p class="section-title">Último pedido</p><p class="note">${esc(p.lastPrompt)}</p>`;
+  if (p.completions?.length) html += `<p class="section-title">Concluídas há pouco</p><ul class="activity">${p.completions.map((c) => `<li class="k-done"><span>${esc(c.title)}</span><time>${ago(c.ts)}</time></li>`).join('')}</ul>`;
+  el.innerHTML = html;
+  if (editable) el.querySelectorAll('.tasks li').forEach((li) => li.addEventListener('click', async () => {
+    const cycle = { pending: 'in_progress', in_progress: 'completed', completed: 'pending' };
+    const tasks = p.tasks.map((t) => t.id === li.dataset.tid ? { ...t, status: cycle[t.status] } : t);
+    await api('PUT', `/api/projects/${p.id}`, { tasks });
+  }));
+}
+
+function timelineSvg(p) {
+  const days = Math.min(30, state.settings.activeDays || 14);
+  const b = dayBuckets(p, days); const max = Math.max(60, ...b);
+  const W = 330, H = 70, bw = W / days;
+  const lbl = (i) => { const d = new Date(); d.setDate(d.getDate() - (days - 1 - i)); return d.toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' }); };
+  return `<svg class="timeline" viewBox="0 0 ${W} ${H + 16}" role="img" aria-label="Minutos de atividade por dia">
+    ${b.map((v, i) => { const h = v ? Math.max(3, (v / max) * H) : 2; return `<rect x="${i * bw + 1}" y="${H - h}" width="${bw - 2}" height="${h}" rx="2" fill="${v ? STATUS_COLORS[p.status] : '#e3d8c7'}"><title>${lbl(i)}: ${Math.round(v)} min</title></rect>`; }).join('')}
+    <text x="0" y="${H + 13}" class="tl-t">${lbl(0)}</text><text x="${W}" y="${H + 13}" text-anchor="end" class="tl-t">hoje</text></svg>`;
+}
+
+function renderInfo(p) {
+  const zones = [...new Set(state.projects.map((x) => x.zone).filter(Boolean))];
+  const tok = p.tokens;
+  const rows = [
+    ['Origem', p.source === 'chat' ? 'Chat do Claude (importado)' : state.sync.demo ? 'Demonstração' : 'Claude Code'],
+    p.path && ['Pasta', `<span class="mono">${esc(p.path)}</span>`],
+    p.branch && ['Branch', esc(p.branch)],
+    p.sessions && ['Sessões', `${p.sessions} nos últimos ${state.settings.activeDays} dias`],
+    ['Última atividade', `${new Date(p.lastActivity).toLocaleString('pt-PT')} (${ago(p.lastActivity)})`],
+    p.sessionTitle && ['Sessão recente', esc(p.sessionTitle)],
+  ].filter(Boolean);
+  $('#tab-info').innerHTML = `
+    ${p.description ? `<p class="section-title">Descrição</p><p class="note">${esc(p.description)}</p>` : ''}
+    ${p.nextStep ? `<p class="section-title">Próximo passo</p><p class="note">${esc(p.nextStep)}</p>` : ''}
+    <p class="section-title">Atividade nos últimos ${Math.min(30, state.settings.activeDays)} dias</p>${timelineSvg(p)}
+    ${tok && (tok.input + tok.output) ? `<p class="section-title">Tokens usados</p>
+      <div class="tokens"><div><b>${fmtTokens(tok.input + tok.cacheWrite)}</b><span>entrada</span></div><div><b>${fmtTokens(tok.output)}</b><span>saída</span></div><div><b>${fmtTokens(tok.cacheRead)}</b><span>da cache</span></div></div>
+      <p class="hint">Contados a partir do que o Claude Code já guarda nas sessões, sem nenhum pedido extra.</p>` : ''}
+    ${p.topFiles?.length ? `<p class="section-title">Ficheiros mais editados</p><ul class="activity">${p.topFiles.map((f) => `<li><span class="mono">${esc(f.file)}</span><time>${f.edits}×</time></li>`).join('')}</ul>` : ''}
+    <p class="section-title">Organização</p>
+    <div class="form-grid">
+      <label>Nome no escritório<input type="text" id="f-dname" value="${esc(p.displayName)}" /></label>
+      <div class="grid2">
+        <label>Zona / sala<input type="text" id="f-zone" list="zones-list" value="${esc(p.zone)}" placeholder="Geral" maxlength="40" />
+          <datalist id="zones-list">${zones.map((z) => `<option value="${esc(z)}">`).join('')}</datalist></label>
+        <label>Prazo<input type="date" id="f-deadline" value="${/^\d{4}-\d{2}-\d{2}$/.test(p.deadline) ? esc(p.deadline) : ''}" /></label>
+      </div>
+      ${p.deadline && !/^\d{4}-\d{2}-\d{2}$/.test(p.deadline) ? `<p class="hint">Prazo vindo do chat: ${esc(p.deadline)}</p>` : ''}
+    </div>
+    <p class="hint" style="margin-top:6px">Também podes arrastar o trabalhador para outra secretária ou zona.</p>
+    <p class="section-title">Dados</p><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    ${p.notes?.length ? `<p class="section-title">Notas</p>${p.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}` : ''}
+    ${p.links?.length || p.chatUrl ? `<p class="section-title">Ligações</p><ul class="link-list">${p.chatUrl ? `<li><a href="${esc(p.chatUrl)}" target="_blank" rel="noopener">Abrir o chat</a></li>` : ''}${(p.links || []).map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul>` : ''}
+    <div class="row-actions" style="margin-top:14px">
+      ${p.hidden || p.short ? '<button class="btn" id="f-show">Mostrar no escritório</button>' : `<button class="btn danger" id="f-rm">${p.source === 'chat' ? 'Remover projeto' : 'Tirar do escritório'}</button>`}
+    </div>`;
+  $('#f-dname').addEventListener('change', (e) => api('PUT', `/api/projects/${p.id}`, { displayName: e.target.value }));
+  $('#f-zone').addEventListener('change', (e) => { seatOf.delete(p.id); api('PUT', `/api/projects/${p.id}`, { zone: e.target.value.trim() }).then(() => toast(e.target.value.trim() ? `Mudou para a zona “${e.target.value.trim()}”` : 'De volta à zona geral')); });
+  $('#f-deadline').addEventListener('change', (e) => api('PUT', `/api/projects/${p.id}`, { deadline: e.target.value }));
+  $('#f-show')?.addEventListener('click', () => api('PUT', `/api/projects/${p.id}`, { hidden: false, keep: true }).then(() => toast('De volta ao escritório')));
+  $('#f-rm')?.addEventListener('click', () => removeProject(p.id));
+}
+
+let saveTimer = null;
+function saveWorker(id, patch) {
+  const p = state.projects.find((x) => x.id === id);
+  p.worker = { ...(p.worker || {}), ...patch };
+  const w = workers.get(id);
+  if (w) { const lk = look(p); w.ready = w.setLook(lk).then(() => w.updateLabel(p)); }
+  if ('decor' in patch || 'accent' in patch) { const s = seatOf.get(id); const st = stationByKey.get(`${s.zone}#${s.seat}`); const lk = look(p); st?.setDecor(lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p)), lk.accent || lk.shirt); }
+  renderRoster(); renderDrawerHead(p);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => api('PUT', `/api/workers/${id}`, p.worker).catch((e) => toast(e.message)), 350);
+}
+function renderDrawerHead(p) { const lk = look(p); $('#d-avatar').style.background = lk.accent || lk.shirt; $('#d-avatar').textContent = initials(lk.name); $('#d-worker').textContent = `${lk.name} · ${lk.role}`; }
+
+function renderCustom(p, lk) {
+  const el = $('#tab-custom');
+  const isHuman = lk.model === 'base_human';
+  el.innerHTML = `<div class="form-grid">
+    <div class="grid2"><label>Nome<input type="text" id="c-name" value="${esc(lk.name)}" maxlength="32" /></label>
+    <label>Função<input type="text" id="c-role" value="${esc(lk.role)}" maxlength="40" /></label></div>
+    <label>Personagem<div class="models">${models.map((m) => `<button type="button" data-m="${m}" class="${m === lk.model ? 'active' : ''}" title="${m}">${MODEL_LABELS[m] || m}</button>`).join('')}</div></label>
+    <label>Acessório<div class="chips">${state.options.accessories.map((a) => `<button type="button" data-a="${a}" class="${a === (lk.accessory || 'nenhum') ? 'active' : ''}">${ACCESSORY_LABELS[a] || a}</button>`).join('')}</div></label>
+    <label>Objeto na secretária<div class="chips">${state.options.decor.map((a) => `<button type="button" data-d="${a}" class="${a === (lk.decor || 'auto') ? 'active' : ''}">${DECOR_LABELS[a] || a}</button>`).join('')}</div></label>
+    ${isHuman ? `<div class="colors">${[['skin', 'Pele'], ['hair', 'Cabelo'], ['shirt', 'Camisola'], ['pants', 'Calças']].map(([k, l]) => `<label class="color"><input type="color" data-c="${k}" value="${lk[k]}" />${l}</label>`).join('')}</div>`
+      : `<div class="colors"><label class="color"><input type="color" data-c="tint" value="${lk.tint || '#ffffff'}" />Tom da roupa</label>
+         <label>Intensidade<input type="range" min="0" max="1" step=".05" id="c-tint" value="${lk.tintAmount || 0}" /></label></div>
+         <p class="hint">As personagens “M/F” têm roupa desenhada; escolhe <b>Cores</b> para mudar pele, cabelo e roupa à mão.</p>`}
+    <label class="color"><input type="color" data-c="accent" value="${lk.accent || '#d9774b'}" />Cor de destaque (acessório, objeto, avatar)</label>
+    <div class="row-actions"><button class="btn ghost" id="c-reset" type="button">Repor aparência original</button></div>
+  </div>`;
+  $('#c-name').addEventListener('input', (e) => saveWorker(p.id, { name: e.target.value || lk.name }));
+  $('#c-role').addEventListener('input', (e) => saveWorker(p.id, { role: e.target.value }));
+  el.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { model: b.dataset.m }); renderCustom(p, look(p)); }));
+  el.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { accessory: b.dataset.a }); renderCustom(p, look(p)); }));
+  el.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { decor: b.dataset.d }); renderCustom(p, look(p)); }));
+  el.querySelectorAll('[data-c]').forEach((i) => i.addEventListener('input', () => {
+    const patch = { [i.dataset.c]: i.value };
+    if (i.dataset.c === 'tint' && !(look(p).tintAmount > 0)) { patch.tintAmount = .6; const r = $('#c-tint'); if (r) r.value = .6; }
+    saveWorker(p.id, patch);
+  }));
+  $('#c-tint')?.addEventListener('input', (e) => saveWorker(p.id, { tintAmount: Number(e.target.value) }));
+  $('#c-reset').addEventListener('click', async () => {
+    p.worker = null; await api('PUT', `/api/workers/${p.id}`, { reset: true });
+    const w = workers.get(p.id); if (w) { w.ready = w.setLook(look(p)); }
+    renderDrawer();
+  });
+}
+
+// -------------------------------------------------------- sincronização
+$('#btn-sync').addEventListener('click', async () => {
+  updateSyncBadge(true);
+  try { await applyState(await api('POST', '/api/sync')); toast('Sincronizado'); } catch (e) { toast(e.message); updateSyncBadge(); }
+});
+
+function connect() {
+  const es = new EventSource('/api/events');
+  let lastRev = -1;
+  es.addEventListener('state', (ev) => {
+    const st = JSON.parse(ev.data);
+    if (st.rev === lastRev && state) { state.sync = st.sync; updateSyncBadge(); return; }
+    lastRev = st.rev; applyState(st);
+  });
+  es.onerror = () => { $('#sync-state').className = 'sync-state err'; $('#sync-state span').textContent = 'servidor desligado'; };
+}
+
+// ---------------------------------------------------------- importação
+const dlgImport = $('#dlg-import');
+$('#btn-import').addEventListener('click', () => { $('#import-msg').textContent = ''; dlgImport.showModal(); });
+async function importText(text) {
+  const msg = $('#import-msg');
+  try {
+    const j = JSON.parse(text);
+    const r = await api('POST', '/api/import', j);
+    msg.className = 'form-msg ok'; msg.textContent = `Adicionado ao escritório (${r.ids.length}).`;
+    toast('Projeto do chat adicionado'); setTimeout(() => select(r.ids[0]), 600);
+    return true;
+  } catch (e) { msg.className = 'form-msg err'; msg.textContent = 'Não consegui importar: ' + e.message; return false; }
+}
+$('#import-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'import') return;
+  e.preventDefault();
+  if (await importText($('#import-text').value)) { $('#import-text').value = ''; setTimeout(() => dlgImport.close(), 700); }
+});
+$('#file-input').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) { $('#import-text').value = await f.text(); } });
+const dz = $('#drop-zone');
+dz.addEventListener('dragover', () => dz.classList.add('over')); dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { if (e.dataTransfer?.types.includes('Files') && !dlgImport.open) { dragDepth++; $('#dropping').hidden = false; } });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#dropping').hidden = true; } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', async (e) => {
+  e.preventDefault(); dragDepth = 0; $('#dropping').hidden = true;
+  if (dlgImport.open) return;
+  const f = e.dataTransfer?.files?.[0]; if (!f) return;
+  if (!/\.json$/i.test(f.name)) return toast('Só ficheiros .json');
+  try { const r = await api('POST', '/api/import', JSON.parse(await f.text())); toast('Projeto do chat adicionado'); setTimeout(() => select(r.ids[0]), 600); }
+  catch (err) { toast('Não consegui importar: ' + err.message); }
+});
+
+// ----------------------------------------------------------- definições
+const dlgSet = $('#dlg-settings'); const sf = $('#settings-form');
+$('#btn-settings').addEventListener('click', () => {
+  const s = state.settings;
+  for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
+  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) sf.elements[k].checked = !!s[k];
+  dlgSet.showModal();
+});
+sf.addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'save') return;
+  const el = sf.elements;
+  try {
+    const wasDemo = state.settings.demo;
+    const st = await api('PUT', '/api/settings', {
+      claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), syncIntervalSec: Number(el.syncIntervalSec.value),
+      showLabels: el.showLabels.checked, sceneFile: el.sceneFile.value, sceneScale: Number(el.sceneScale.value) || 1,
+      sceneRotY: Number(el.sceneRotY.value) || 0, hideLowPoly: el.hideLowPoly.checked, sceneFlip: el.sceneFlip.checked,
+      demo: el.demo.checked, dayNight: el.dayNight.checked,
+    });
+    if (wasDemo !== st.settings.demo) { seatOf.clear(); seenCompletion.clear(); firstApply = true; }
+    await applyState(st); applyDayNight();
+    toast('Definições guardadas');
+  } catch (err) { toast(err.message); }
+});
+
+// ------------------------------------------------- picking e arrastar
+const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+let downAt = null, dragging = null, dropTarget = null;
+const setNdc = (e) => { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); };
+const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) => w.opacity >= 1).map((w) => w.hit), false)[0];
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downAt = [e.clientX, e.clientY];
+  setNdc(e);
+  const h = hitWorker();
+  if (h && e.button === 0) { dragging = { id: h.object.userData.workerId, started: false }; }
+});
+addEventListener('pointermove', (e) => {
+  setNdc(e);
+  if (dragging && downAt) {
+    if (!dragging.started && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 7) {
+      dragging.started = true; controls.enabled = false; document.body.classList.add('dragging');
+      const w = workers.get(dragging.id); if (w) { w.path = []; w.mode = 'stand'; w.applyPose(); }
+    }
+    if (dragging.started) {
+      const pt = new THREE.Vector3(); if (!ray.ray.intersectPlane(floorPlane, pt)) return;
+      const w = workers.get(dragging.id); if (w) { w.group.position.set(pt.x, .25, pt.z); }
+      const st = office.stationNear(pt);
+      if (dropTarget && dropTarget !== st) dropTarget.ring.scale.setScalar(1);
+      dropTarget = st; if (st) st.ring.scale.setScalar(1.35);
+    }
+    return;
+  }
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : '';
+});
+addEventListener('pointerup', async (e) => {
+  const d = dragging; dragging = null;
+  if (d?.started) {
+    controls.enabled = true; document.body.classList.remove('dragging');
+    const w = workers.get(d.id); if (w) w.group.position.y = 0;
+    const target = dropTarget; dropTarget?.ring.scale.setScalar(1); dropTarget = null;
+    if (target && w) {
+      const mine = seatOf.get(d.id);
+      const other = [...seatOf].find(([id, v]) => id !== d.id && v.zone === target.zone && v.seat === target.seat)?.[0];
+      const changes = [{ id: d.id, zone: target.zone, seat: target.seat }];
+      if (other) changes.push({ id: other, zone: mine.zone, seat: mine.seat });
+      for (const c of changes) { seatOf.set(c.id, { zone: c.zone, seat: c.seat }); const p = state.projects.find((x) => x.id === c.id); if (p) { p.zone = c.zone; p.seat = c.seat; } }
+      w.placed = false;
+      await applyState(state);
+      api('PUT', '/api/seats', { seats: changes }).catch((err) => toast(err.message));
+      toast(other ? 'Trocaram de secretária' : target.zone ? `Mudou para a zona “${target.zone}”` : 'Mudou de secretária');
+    } else if (w) { w.placed = false; applyState(state); }
+    downAt = null; return;
+  }
+  if (!downAt || e.target !== renderer.domElement || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) { downAt = null; return; }
+  downAt = null;
+  setNdc(e);
+  const h = hitWorker();
+  if (h) return select(h.object.userData.workerId, false);
+  const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];
+  if (st) {
+    let o = st.object; while (o && !o.name.startsWith('station-')) o = o.parent;
+    const s = office.stations[Number(o?.name.slice(8))];
+    const owner = s && [...seatOf].find(([, v]) => v.zone === s.zone && v.seat === s.seat);
+    if (owner) return select(owner[0], false);
+  }
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); labelRenderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------------------------------------------------------- ciclo
+let lastT = performance.now();
+renderer.setAnimationLoop(() => {
+  const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, .1); lastT = nowT;
+  if (camGoal) {
+    controls.target.lerp(camGoal, Math.min(1, dt * 3));
+    if (camDist) { const off = camera.position.clone().sub(controls.target); const L = off.length(); off.setLength(L + (camDist - L) * Math.min(1, dt * 2.5)); camera.position.copy(controls.target).add(off); }
+    if (controls.target.distanceTo(camGoal) < .02 && (!camDist || Math.abs(camera.position.distanceTo(controls.target) - camDist) < .05)) { camGoal = null; camDist = null; }
+  }
+  controls.update();
+  for (const w of workers.values()) w.update(dt);
+  office.tickScreens(dt);
+  const far = camera.position.distanceTo(controls.target) > 30;
+  for (const w of workers.values()) w.labelEl.classList.toggle('compact', far && w.id !== selected);
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+});
+
+// --------------------------------------------------------------- arranque
+(async () => {
+  try {
+    const st = await api('GET', '/api/state');
+    models = st.options.models;
+    await preloadFurniture((f) => { $('#loading p').textContent = `A montar as secretárias… ${Math.round(f * 100)}%`; });
+    await Promise.all(['mini_male_a', 'base_human'].map((m) => loadGLTF(`/models/characters/${m}.glb`)));
+    await document.fonts.ready;
+    await applyState(st);
+    applyDayNight();
+    connect();
+  } catch (e) {
+    console.error(e);
+    $('#loading p').textContent = 'Não consegui ligar ao servidor local. Está a correr o iniciar.bat?';
+    return;
+  }
+  $('#loading').classList.add('gone');
+  window.__office = { scene, camera, controls, workers, office, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+})();

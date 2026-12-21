@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Escritório Claude</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23d9774b'/><rect x='8' y='12' width='16' height='10' rx='2' fill='%23fff4e6'/><rect x='12' y='22' width='8' height='3' fill='%23fff4e6'/></svg>" />
+  <link rel="stylesheet" href="/css/app.css" />
+  <script type="importmap">
+    { "imports": {
+        "three": "/vendor/three.module.js",
+        "three/addons/": "/vendor/addons/",
+        "@sparkjsdev/spark": "/vendor/spark.module.js"
+    } }
+  </script>
+</head>
+<body>
+  <div id="stage"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>Escritório Claude</h1>
+        <p id="brand-sub">a preparar o escritório…</p>
+      </div>
+    </div>
+    <ul class="stats" id="stats"></ul>
+    <div class="actions">
+      <span class="sync-state" id="sync-state"><i></i><span>—</span></span>
+      <button class="btn icon" id="btn-notify" aria-label="Notificações">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
+      </button>
+      <button class="btn icon" id="btn-sound" aria-label="Som">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4ZM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23Z"/></svg>
+      </button>
+      <button class="btn" id="btn-sync" title="Ler agora as sessões do Claude Code e a pasta inbox">Sincronizar</button>
+      <button class="btn" id="btn-import" title="Importar um projeto (.json) vindo de um chat">Importar chat</button>
+      <button class="btn icon" id="btn-settings" title="Definições" aria-label="Definições">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7.43-2.53.03-.97-.03-.97 2.11-1.65a.5.5 0 0 0 .12-.64l-2-3.46a.5.5 0 0 0-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.38-2.65A.49.49 0 0 0 14 2h-4a.49.49 0 0 0-.49.42l-.38 2.65c-.61.25-1.17.58-1.69.98l-2.49-1a.5.5 0 0 0-.61.22l-2 3.46a.49.49 0 0 0 .12.64L4.57 11l-.03.97.03.97-2.11 1.65a.5.5 0 0 0-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.58 1.69-.98l2.49 1c.22.08.49 0 .61-.22l2-3.46a.5.5 0 0 0-.12-.64l-2.11-1.65Z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <aside class="roster" id="roster">
+    <div class="roster-head">
+      <h2>Equipa</h2>
+      <label class="toggle-hidden"><input type="checkbox" id="show-hidden" /> mostrar escondidos <span id="hidden-count"></span></label>
+    </div>
+    <ol id="roster-list"></ol>
+    <div class="empty" id="roster-empty" hidden>
+      <strong>O escritório está vazio.</strong>
+      <p>Abre um projeto no Claude Code (ou importa um chat) e ele aparece aqui com uma secretária.</p>
+      <p class="muted" id="empty-path"></p>
+    </div>
+  </aside>
+
+  <section class="drawer" id="drawer" aria-hidden="true">
+    <button class="drawer-close" id="drawer-close" aria-label="Fechar">×</button>
+    <header class="drawer-head">
+      <div class="avatar" id="d-avatar"></div>
+      <div class="drawer-title">
+        <p class="eyebrow" id="d-worker"></p>
+        <h2 id="d-name"></h2>
+        <p class="meta" id="d-meta"></p>
+      </div>
+    </header>
+    <div class="progress-row">
+      <div class="ring" id="d-ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" /><circle class="val" cx="18" cy="18" r="15.5" /></svg><span></span></div>
+      <div>
+        <p class="status-line" id="d-status"></p>
+        <p class="current" id="d-current"></p>
+      </div>
+    </div>
+    <div class="d-alerts" id="d-alerts"></div>
+    <div class="d-actions" id="d-actions"></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="tasks" class="active">Tarefas</button>
+      <button role="tab" data-tab="custom">Personalizar</button>
+      <button role="tab" data-tab="info">Detalhes</button>
+    </nav>
+    <div class="tab-body" id="tab-tasks"></div>
+    <div class="tab-body" id="tab-custom" hidden></div>
+    <div class="tab-body" id="tab-info" hidden></div>
+  </section>
+
+  <dialog id="dlg-settings" class="dialog">
+    <form method="dialog" id="settings-form">
+      <h2>Definições</h2>
+      <label>Pasta do Claude Code
+        <input name="claudeDir" placeholder="vazio = ~/.claude" />
+        <small>Onde o Claude Code guarda as sessões (subpasta <code>projects</code>).</small>
+      </label>
+      <div class="grid2">
+        <label>Projetos ativos nos últimos
+          <span class="suffix"><input name="activeDays" type="number" min="1" max="365" /> dias</span>
+        </label>
+        <label>Sincronizar a cada
+          <span class="suffix"><input name="syncIntervalSec" type="number" min="5" max="3600" /> s</span>
+        </label>
+      </div>
+      <label>Esconder projetos com pouca atividade
+        <span class="suffix">menos de <input name="minMinutes" type="number" min="0" max="600" style="width:80px" /> minutos no total (0 = mostrar todos)</span>
+        <small>Sessões rápidas ficam fora do escritório, a não ser que tenham tarefas ou estejam ativas agora. Vês e repões em “mostrar escondidos”.</small>
+      </label>
+      <label class="check"><input type="checkbox" name="showLabels" /> Mostrar balões por cima dos trabalhadores</label>
+      <label class="check"><input type="checkbox" name="dayNight" /> Céu e luzes seguem a hora do computador (dia/noite)</label>
+      <label class="check"><input type="checkbox" name="demo" /> Modo demonstração: mostrar projetos fictícios em vez dos teus (para apresentações)</label>
+      <fieldset>
+        <legend>Cena 3DGS (opcional)</legend>
+        <label>Ficheiro (guarda-o na pasta public/scenes)
+          <input name="sceneFile" placeholder="ex.: scenes/escritorio.spz" />
+          <small>Uma captura Gaussian Splatting (.spz, .ply, .splat, .ksplat) aparece junto do escritório low-poly.</small>
+        </label>
+        <div class="grid2">
+          <label>Escala <input name="sceneScale" type="number" step="0.1" /></label>
+          <label>Rotação (graus) <input name="sceneRotY" type="number" step="5" /></label>
+        </div>
+        <label class="check"><input type="checkbox" name="sceneFlip" /> Virar a cena ao contrário (muitas capturas vêm de pernas para o ar)</label>
+        <label class="check"><input type="checkbox" name="hideLowPoly" /> Esconder paredes e mobiliário low-poly</label>
+      </fieldset>
+      <footer>
+        <button value="cancel" class="btn ghost">Cancelar</button>
+        <button value="save" class="btn primary">Guardar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-import" class="dialog">
+    <form method="dialog" id="import-form">
+      <h2>Importar projeto de um chat</h2>
+      <p>Arrasta o ficheiro <code>.json</code> que a skill <em>adicionar-ao-escritorio</em> criou, ou cola o conteúdo aqui.</p>
+      <div class="drop" id="drop-zone">Larga aqui o ficheiro .json<input type="file" accept=".json,application/json" id="file-input" /></div>
+      <textarea id="import-text" rows="7" placeholder='{"name": "…", "tasks": [ … ]}'></textarea>
+      <p class="form-msg" id="import-msg"></p>
+      <footer>
+        <button value="cancel" class="btn ghost">Fechar</button>
+        <button value="import" class="btn primary" id="btn-do-import">Importar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="dropping" id="dropping" hidden><div>Larga o .json para adicionar o projeto ao escritório</div></div>
+  <div class="toast" id="toast" role="status"></div>
+  <div class="loading" id="loading"><div class="loader"></div><p>A montar as secretárias…</p></div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

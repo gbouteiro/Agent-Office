@@ -1,0 +1,758 @@
+#!/usr/bin/env node
+// Escritório Claude — servidor local sem dependências.
+// Lê as sessões do Claude Code (~/.claude), importa projetos vindos de chats
+// (pasta inbox/) e serve o escritório 3D em http://localhost:4321
+// Tudo corre neste computador: não há pedidos a serviços externos.
+
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const readline = require('readline');
+
+const ROOT = __dirname;
+const PUBLIC = path.join(ROOT, 'public');
+const DATA_FILE = path.join(ROOT, 'data', 'office.json');
+const INBOX = path.join(ROOT, 'inbox');
+const PROCESSED = path.join(INBOX, 'processados');
+const PORT = Number(process.env.PORT) || 4321;
+const HOST = process.env.HOST || '127.0.0.1';
+
+// ---------------------------------------------------------------- dados
+const DEFAULT_DATA = {
+  version: 2,
+  settings: {
+    activeDays: 14,          // projetos com atividade nos últimos N dias
+    syncIntervalSec: 30,
+    claudeDir: '',           // vazio = ~/.claude (ou CLAUDE_CONFIG_DIR)
+    sceneFile: '',           // ex.: "scenes/escritorio.spz" para uma cena 3DGS
+    showLabels: true,
+    sceneScale: 1,
+    sceneRotY: 0,
+    hideLowPoly: false,
+    sceneFlip: false,
+    demo: false,             // mostra projetos fictícios (para apresentações)
+    dayNight: true,          // céu e luzes seguem a hora do computador
+    minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
+  },
+  workers: {},     // personalização por projeto
+  projectsMeta: {},// { hidden, displayName, zone, seat, deadline }
+  chatProjects: {},// projetos importados de chats
+};
+
+let data = structuredClone(DEFAULT_DATA);
+
+function loadData() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    data = { ...structuredClone(DEFAULT_DATA), ...raw, settings: { ...DEFAULT_DATA.settings, ...(raw.settings || {}) } };
+  } catch { /* primeira execução */ }
+}
+let saveTimer = null;
+function saveData() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    await fsp.mkdir(path.dirname(DATA_FILE), { recursive: true });
+    const tmp = DATA_FILE + '.tmp';
+    await fsp.writeFile(tmp, JSON.stringify(data, null, 2));
+    await fsp.rename(tmp, DATA_FILE);
+  }, 150);
+}
+
+const claudeDir = () =>
+  data.settings.claudeDir || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+
+const shortHash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 10);
+const slugify = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'projeto';
+const clip = (s, n = 220) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
+
+// ------------------------------------------------------------ prazos
+const MONTHS = { jan: 0, fev: 1, feb: 1, mar: 2, abr: 3, apr: 3, mai: 4, may: 4, jun: 5, jul: 6, ago: 7, aug: 7, set: 8, sep: 8, out: 9, oct: 9, nov: 10, dez: 11, dec: 11 };
+function parseDeadline(s) {
+  if (!s) return 0;
+  s = String(s).trim().toLowerCase();
+  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], 23, 59).getTime();
+  m = /(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/.exec(s);
+  if (m) return new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2] - 1, +m[1], 23, 59).getTime();
+  m = /(\d{1,2})\s*(?:de\s+)?([a-zç]{3})[a-zç]*\.?\s*(?:de\s+)?(\d{4})?/.exec(s);
+  if (m && m[2] in MONTHS) {
+    const now = new Date();
+    let y = m[3] ? +m[3] : now.getFullYear();
+    let d = new Date(y, MONTHS[m[2]], +m[1], 23, 59);
+    if (!m[3] && d.getTime() < Date.now() - 30 * 86400_000) d = new Date(y + 1, MONTHS[m[2]], +m[1], 23, 59);
+    return d.getTime();
+  }
+  return 0;
+}
+
+// ------------------------------------------------- leitura do Claude Code
+const sessionCache = new Map(); // ficheiro -> { key, info }
+
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.filter((c) => c && c.type === 'text').map((c) => c.text).join(' ');
+  return '';
+}
+const isRealPrompt = (t) => t && !/^\s*</.test(t) && !/^\s*\[Request interrupted/.test(t) && !/^Caveat:/.test(t);
+const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
+const PLAN_TOOL = 'mcp__ccd_turn__update_plan';
+
+// Descrição curta e sem dados sensíveis do que uma ferramenta está a fazer
+function describeTool(name, input = {}) {
+  const file = baseName(input.file_path || input.notebook_path || input.path || '');
+  switch (name) {
+    case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { kind: 'edit', label: `A editar ${file || 'um ficheiro'}`, file };
+    case 'Write': return { kind: 'edit', label: `A escrever ${file || 'um ficheiro'}`, file };
+    case 'Read': return { kind: 'read', label: `A ler ${file || 'um ficheiro'}`, file };
+    case 'Grep': case 'Glob': case 'LS': return { kind: 'search', label: 'A procurar no código' };
+    case 'Bash': case 'PowerShell': {
+      // só as duas primeiras palavras do comando: evita mostrar caminhos, tokens ou argumentos
+      const words = String(input.command || '').trim().split(/\s+/).filter((w) => !/[=:/\\@"']/.test(w)).slice(0, 2);
+      return { kind: 'run', label: words.length ? `A correr ${words.join(' ')}` : 'A correr um comando' };
+    }
+    case 'WebSearch': case 'WebFetch': return { kind: 'web', label: 'A pesquisar na web' };
+    case 'Task': case 'Agent': return { kind: 'agent', label: 'A delegar num subagente' };
+    case 'TodoWrite': case 'TaskCreate': case 'TaskUpdate': return { kind: 'plan', label: 'A organizar tarefas' };
+    default: return { kind: 'other', label: name.startsWith('mcp__') ? 'A usar uma ferramenta' : `A usar ${name}` };
+  }
+}
+
+async function parseSession(file) {
+  const info = {
+    sessionId: path.basename(file, '.jsonl'), cwd: '', branch: '', title: '',
+    firstPrompt: '', lastPrompt: '', lastTs: 0, firstTs: 0, tasks: null, messages: 0,
+    actions: [], files: {}, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    pending: [], lastError: null, completions: [], lastKind: '', lastStop: '',
+    diag: { types: {}, tools: {}, resultKeys: {} },
+  };
+  const tasks = new Map(); let counter = 0; let usedTaskTools = false; let todoList = null;
+  const pendingCreates = new Map(); // tool_use_id -> tarefa
+  const pending = new Map();        // tool_use_id -> { name, ts }
+  const seenMsg = new Set();
+  const complete = (title, ts) => info.completions.push({ title: clip(title, 120), ts });
+
+  const setTodos = (todos, ts) => {
+    const prev = new Map((todoList || []).map((t) => [t.title, t.status]));
+    todoList = todos.map((td, i) => ({
+      id: String(td.id || i + 1), title: td.content || td.subject || td.title || '', activeForm: td.activeForm || '',
+      status: td.status || 'pending',
+    }));
+    for (const t of todoList) if (t.status === 'completed' && prev.get(t.title) && prev.get(t.title) !== 'completed') complete(t.title, ts);
+  };
+
+  // Lista de tarefas da app desktop (mcp__ccd_turn__update_plan):
+  // {items:[{content,status}]} substitui a lista; {advance:true} conclui o passo em curso e começa o seguinte;
+  // {done:[n], start:n} (1-based). O último passo é dado como concluído pela app quando o turno acaba.
+  let planTurnOpen = false;
+  const setStatus = (t, status, ts) => {
+    if (!t || t.status === status) return;
+    if (status === 'completed') complete(t.title, ts);
+    t.status = status;
+  };
+  const applyPlan = (input, ts) => {
+    if (Array.isArray(input.items)) {
+      const prev = new Map((todoList || []).map((t) => [t.title, t.status]));
+      todoList = input.items.map((it, i) => ({ id: String(i + 1), title: String(it.content || ''), activeForm: '', status: it.status || 'pending' }));
+      for (const t of todoList) if (t.status === 'completed' && prev.has(t.title) && prev.get(t.title) !== 'completed') complete(t.title, ts);
+    }
+    if (!todoList) return;
+    if (input.advance) {
+      const i = todoList.findIndex((t) => t.status === 'in_progress');
+      setStatus(todoList[i], 'completed', ts);
+      const next = todoList.find((t, j) => j > i && t.status === 'pending');
+      setStatus(next, 'in_progress', ts);
+    }
+    if (Array.isArray(input.done)) for (const n of input.done) setStatus(todoList[n - 1], 'completed', ts);
+    if (Number.isInteger(input.start)) setStatus(todoList[input.start - 1], 'in_progress', ts);
+    planTurnOpen = true;
+  };
+  const endPlanTurn = (ts) => {
+    if (!planTurnOpen || !todoList) return;
+    planTurnOpen = false;
+    const last = todoList[todoList.length - 1];
+    if (last.status === 'in_progress') setStatus(last, 'completed', ts);
+  };
+
+  const rl = readline.createInterface({ input: fs.createReadStream(file, 'utf8'), crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (!line || line.length > 5_000_000) continue;
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    info.diag.types[o.type || '?'] = (info.diag.types[o.type || '?'] || 0) + 1;
+    if (o.cwd && !info.cwd) info.cwd = o.cwd;
+    if (o.gitBranch) info.branch = o.gitBranch;
+    if (o.sessionId) info.sessionId = o.sessionId;
+    let ts = 0;
+    if (o.timestamp) {
+      ts = Date.parse(o.timestamp) || 0;
+      if (ts) { if (!info.firstTs) info.firstTs = ts; if (ts > info.lastTs) info.lastTs = ts; }
+    }
+    if (o.type === 'summary' && o.summary) info.title = o.summary;
+    if ((o.type === 'custom-title' || o.type === 'ai-title' || o.type === 'title') && (o.title || o.customTitle || o.aiTitle))
+      info.title = o.title || o.customTitle || o.aiTitle;
+
+    // resultados estruturados que o Claude Code guarda ao lado das mensagens
+    const tur = o.toolUseResult;
+    if (tur && typeof tur === 'object' && !Array.isArray(tur)) {
+      for (const k of Object.keys(tur).slice(0, 8)) info.diag.resultKeys[k] = (info.diag.resultKeys[k] || 0) + 1;
+      if (Array.isArray(tur.newTodos)) setTodos(tur.newTodos, ts);
+      const t = tur.task;
+      if (t && typeof t === 'object' && t.id != null && (t.subject || t.title)) {
+        usedTaskTools = true;
+        const id = String(t.id);
+        const cur = tasks.get(id) || { id, title: '', activeForm: '', status: 'pending' };
+        cur.title = t.subject || t.title || cur.title; if (t.activeForm) cur.activeForm = t.activeForm;
+        if (t.status && t.status !== cur.status) { if (t.status === 'completed') complete(cur.title, ts); cur.status = t.status; }
+        if (t.status === 'deleted') tasks.delete(id); else tasks.set(id, cur);
+      }
+    }
+
+    const msg = o.message; if (!msg) continue;
+    if (o.type === 'user' && msg.role === 'user' && !o.isMeta) {
+      const t = textOf(msg.content);
+      if (isRealPrompt(t)) { endPlanTurn(ts); info.messages++; if (!info.firstPrompt) info.firstPrompt = t; info.lastPrompt = t; info.lastKind = 'prompt'; }
+      if (Array.isArray(msg.content)) for (const c of msg.content) {
+        if (c.type !== 'tool_result') continue;
+        const p = pending.get(c.tool_use_id);
+        pending.delete(c.tool_use_id);
+        info.lastKind = 'result';
+        if (c.is_error && p) info.lastError = { ts, tool: p.name };
+        if (pendingCreates.has(c.tool_use_id)) {
+          const m = /#(\d+)/.exec(textOf(c.content) || String(c.content || ''));
+          const tk = pendingCreates.get(c.tool_use_id); pendingCreates.delete(c.tool_use_id);
+          if (m && tk.id !== m[1] && !tasks.has(m[1])) { tasks.delete(tk.id); tk.id = m[1]; tasks.set(tk.id, tk); }
+        }
+      }
+    }
+    if (o.type === 'assistant') {
+      if (msg.usage && !seenMsg.has(msg.id || o.uuid)) {
+        seenMsg.add(msg.id || o.uuid);
+        const u = msg.usage;
+        info.tokens.input += u.input_tokens || 0; info.tokens.output += u.output_tokens || 0;
+        info.tokens.cacheRead += u.cache_read_input_tokens || 0; info.tokens.cacheWrite += u.cache_creation_input_tokens || 0;
+      }
+      if (msg.stop_reason) info.lastStop = msg.stop_reason;
+      if (!Array.isArray(msg.content)) continue;
+      for (const c of msg.content) {
+        if (c.type === 'text' && c.text) info.lastKind = 'text';
+        if (c.type !== 'tool_use' || !c.input) continue;
+        info.diag.tools[c.name] = (info.diag.tools[c.name] || 0) + 1;
+        // a lista de tarefas acompanha sempre outra chamada: não conta como ação nem como pendente
+        if (c.name === PLAN_TOOL) { applyPlan(c.input, ts); continue; }
+        info.lastKind = 'tool';
+        pending.set(c.id, { name: c.name, ts });
+        const d = describeTool(c.name, c.input);
+        info.actions.push({ ...d, ts });
+        if (info.actions.length > 12) info.actions.shift();
+        if (d.kind === 'edit' && d.file) info.files[d.file] = (info.files[d.file] || 0) + 1;
+        if (Array.isArray(c.input.todos)) setTodos(c.input.todos, ts);
+        else if (c.name === 'TaskCreate' || (/task/i.test(c.name) && /create/i.test(c.name))) {
+          usedTaskTools = true;
+          const tk = { id: String(++counter), title: c.input.subject || c.input.title || '', activeForm: c.input.activeForm || '', status: 'pending' };
+          while (tasks.has(tk.id)) tk.id = String(++counter);
+          tasks.set(tk.id, tk); pendingCreates.set(c.id, tk);
+        } else if (c.name === 'TaskUpdate' || (/task/i.test(c.name) && /update/i.test(c.name))) {
+          usedTaskTools = true;
+          const tk = tasks.get(String(c.input.taskId ?? c.input.id));
+          if (!tk) continue;
+          if (c.input.status === 'deleted') { tasks.delete(tk.id); continue; }
+          if (c.input.status && c.input.status !== tk.status) { if (c.input.status === 'completed') complete(tk.title, ts); tk.status = c.input.status; }
+          if (c.input.subject) tk.title = c.input.subject;
+          if (c.input.activeForm) tk.activeForm = c.input.activeForm;
+        }
+      }
+    }
+  }
+  // turno terminado normalmente: a última coisa foi texto do assistente, sem ferramentas por responder
+  if (info.lastKind === 'text' && !pending.size) endPlanTurn(info.lastTs);
+  if (usedTaskTools && tasks.size) info.tasks = [...tasks.values()];
+  else if (todoList) info.tasks = todoList;
+  info.pending = [...pending.values()];
+  return info;
+}
+
+async function readJsonSafe(f) { try { return JSON.parse(await fsp.readFile(f, 'utf8')); } catch { return null; } }
+
+// Tarefas guardadas em disco pelo Claude Code (prevalecem sobre a reconstrução)
+async function tasksFromDisk(root, sessionId) {
+  const dir = path.join(root, 'tasks', sessionId);
+  try {
+    const files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.json'));
+    if (files.length) {
+      const list = [];
+      for (const f of files) {
+        const t = await readJsonSafe(path.join(dir, f));
+        if (t && t.status !== 'deleted') list.push({ id: String(t.id ?? f), title: t.subject || t.content || t.title || '', activeForm: t.activeForm || '', status: t.status || 'pending' });
+      }
+      if (list.length) return list.sort((a, b) => Number(a.id) - Number(b.id));
+    }
+  } catch { /* sem pasta */ }
+  try {
+    const todoDir = path.join(root, 'todos');
+    const f = (await fsp.readdir(todoDir)).find((n) => n.startsWith(sessionId) && n.endsWith('.json'));
+    if (f) {
+      const arr = await readJsonSafe(path.join(todoDir, f));
+      if (Array.isArray(arr) && arr.length)
+        return arr.map((td, i) => ({ id: String(td.id || i + 1), title: td.content || '', activeForm: td.activeForm || '', status: td.status || 'pending' }));
+    }
+  } catch { /* sem pasta */ }
+  return null;
+}
+
+const ATTENTION_MIN = 15_000, ATTENTION_MAX = 2 * 3600_000;
+async function scanClaudeCode() {
+  const root = claudeDir();
+  const projDir = path.join(root, 'projects');
+  const cutoff = Date.now() - data.settings.activeDays * 86400_000;
+  const sessions = [];
+  let dirs = [];
+  try { dirs = await fsp.readdir(projDir, { withFileTypes: true }); }
+  catch { return { ok: false, root, projects: [], error: `Pasta não encontrada: ${projDir}` }; }
+
+  for (const d of dirs) {
+    if (!d.isDirectory()) continue;
+    const dir = path.join(projDir, d.name);
+    let files = [];
+    try { files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
+    for (const f of files) {
+      const file = path.join(dir, f);
+      let st; try { st = await fsp.stat(file); } catch { continue; }
+      if (st.mtimeMs < cutoff) continue;
+      const key = `${st.mtimeMs}:${st.size}`;
+      let cached = sessionCache.get(file);
+      if (!cached || cached.key !== key) {
+        try { cached = { key, info: await parseSession(file) }; sessionCache.set(file, cached); } catch { continue; }
+      }
+      const info = { ...cached.info, mtime: st.mtimeMs, folder: d.name };
+      if (!info.lastTs) info.lastTs = st.mtimeMs;
+      if (!info.firstTs) info.firstTs = info.lastTs;
+      const disk = await tasksFromDisk(root, info.sessionId);
+      if (disk) info.tasks = disk;
+      if (info.messages || info.tasks || info.actions.length) sessions.push(info);
+    }
+  }
+
+  // agrupar por pasta de trabalho
+  const groups = new Map();
+  for (const s of sessions) {
+    const cwd = s.cwd || s.folder;
+    if (!groups.has(cwd)) groups.set(cwd, []);
+    groups.get(cwd).push(s);
+  }
+  const now = Date.now();
+  const projects = [];
+  for (const [cwd, list] of groups) {
+    list.sort((a, b) => b.lastTs - a.lastTs);
+    const latest = list[0];
+    const withTasks = list.find((s) => s.tasks && s.tasks.length);
+    const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const files = {};
+    let subagents = 0; let attention = ''; let activeMs = 0; let prompts = 0;
+    for (const s of list) {
+      for (const k in tokens) tokens[k] += s.tokens[k];
+      activeMs += Math.min(8 * 3600_000, Math.max(0, s.lastTs - s.firstTs)); prompts += s.messages;
+      for (const [f, n] of Object.entries(s.files)) files[f] = (files[f] || 0) + n;
+      const age = now - s.lastTs;
+      if (age < ATTENTION_MAX) {
+        subagents += s.pending.filter((p) => SUBAGENT_TOOLS.has(p.name)).length;
+        const blocked = s.pending.filter((p) => !SUBAGENT_TOOLS.has(p.name));
+        if (blocked.length && age > ATTENTION_MIN) attention = 'permission';
+      }
+    }
+    if (!attention && latest.lastKind === 'text' && !latest.pending.length && now - latest.lastTs < 10 * 60_000) attention = 'reply';
+    const actions = list.flatMap((s) => s.actions).sort((a, b) => b.ts - a.ts).slice(0, 8);
+    const completions = list.flatMap((s) => s.completions).sort((a, b) => b.ts - a.ts).slice(0, 5);
+    const lastError = list.map((s) => s.lastError).filter(Boolean).sort((a, b) => b.ts - a.ts)[0] || null;
+    projects.push({
+      id: 'cc-' + shortHash(cwd), source: 'claude-code', name: baseName(cwd) || cwd, path: cwd,
+      description: latest.title || clip(latest.firstPrompt, 140),
+      branch: latest.branch, sessions: list.length,
+      lastActivity: latest.lastTs, lastPrompt: clip(latest.lastPrompt),
+      sessionTitle: latest.title || clip(latest.firstPrompt, 90),
+      tasks: (withTasks ? withTasks.tasks : []).map((t) => ({ ...t, title: clip(t.title, 160), activeForm: clip(t.activeForm, 120) })),
+      tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
+      lastAction: actions[0] || null, actions,
+      topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
+      tokens, attention, subagents, completions,
+      lastError: lastError && now - lastError.ts < 10 * 60_000 ? lastError : null,
+      timeline: list.map((s) => [s.firstTs, s.lastTs]),
+      activeMinutes: Math.round(activeMs / 60_000), prompts,
+    });
+  }
+  return { ok: true, root, projects, sessions };
+}
+
+// ------------------------------------------------------- modo demonstração
+function demoProjects() {
+  const now = Date.now(); const min = 60_000; const day = 86400_000;
+  const cycle = (period) => (now / 1000 / period) % 1; // 0..1 a repetir
+  const mk = (id, name, tasks, extra = {}) => ({
+    id: 'demo-' + id, source: 'claude-code', name, path: `C:\\Projetos\\${name}`, description: extra.description || '',
+    branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
+    tasks, tasksFromSession: '', lastAction: extra.action || null, actions: extra.action ? [extra.action] : [],
+    topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
+    attention: extra.attention || '', subagents: extra.subagents || 0, completions: extra.completions || [], lastError: extra.lastError || null,
+    activeMinutes: 120, prompts: 20,
+    timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
+  });
+  const T = (title, status, activeForm = '') => ({ id: title, title, status, activeForm });
+  const c = cycle(90);
+  const stage = c < .33 ? 0 : c < .66 ? 1 : 2;
+  return [
+    mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
+      { description: 'Loja online de exemplo em React', action: { kind: 'edit', label: 'A editar Cart.tsx', ts: now - 20_000 }, files: [{ file: 'Cart.tsx', edits: 14 }, { file: 'api.ts', edits: 6 }], subagents: stage === 1 ? 2 : 0, completions: stage ? [{ title: 'Carrinho de compras', ts: now - (c - .33) * 90_000 }] : [] }),
+    mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
+      { description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission' }),
+    mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
+      { description: 'API de reservas de salas', ago: 2 * 3600_000 }),
+    mk('tese', 'relatorio-final', [T('Introdução', 'completed'), T('Estado da arte', 'in_progress', 'A rever o estado da arte'), T('Metodologia', 'pending'), T('Resultados', 'pending')],
+      { description: 'Relatório académico em LaTeX', ago: 5 * 3600_000 }),
+    mk('bot', 'bot-discord', [], { description: 'Bot de Discord para um servidor de amigos', ago: 3 * day, prompt: 'Explica-me como funcionam os slash commands' }),
+    mk('dados', 'analise-dados', [T('Limpar dados', 'completed'), T('Gráficos', 'in_progress', 'A gerar os gráficos')],
+      { description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null }),
+  ].map((p, i) => (i === 3 ? { ...p, deadline: new Date(now + 2 * day).toISOString().slice(0, 10) } : p));
+}
+
+// ---------------------------------------------------- projetos de chats
+const VALID_STATUS = new Set(['pending', 'in_progress', 'completed']);
+function normalizeChatProject(input) {
+  if (!input || typeof input !== 'object') throw new Error('JSON inválido');
+  const name = clip(input.name || input.nome, 80);
+  if (!name) throw new Error('Falta o campo "name"');
+  const id = 'chat-' + slugify(input.id || name);
+  const tasks = (Array.isArray(input.tasks || input.tarefas) ? (input.tasks || input.tarefas) : []).slice(0, 80).map((t, i) => {
+    if (typeof t === 'string') t = { title: t };
+    let status = String(t.status || 'pending').toLowerCase().replace('-', '_');
+    if (['done', 'feito', 'feita', 'concluido', 'concluída', 'concluida'].includes(status)) status = 'completed';
+    if (['doing', 'em_curso', 'a_fazer', 'em curso'].includes(status)) status = 'in_progress';
+    if (!VALID_STATUS.has(status)) status = 'pending';
+    return { id: String(t.id || i + 1), title: clip(t.title || t.titulo || t.subject, 160), activeForm: clip(t.activeForm || '', 120), status };
+  }).filter((t) => t.title);
+  return {
+    id, source: 'chat', name,
+    description: clip(input.description || input.descricao, 400),
+    nextStep: clip(input.nextStep || input.proximoPasso, 200),
+    notes: (Array.isArray(input.notes || input.notas) ? (input.notes || input.notas) : []).slice(0, 12).map((n) => clip(n, 240)),
+    links: (Array.isArray(input.links) ? input.links : []).slice(0, 8).filter((l) => /^https?:\/\//.test(l.url || l)).map((l) => ({ label: clip(l.label || l.url || l, 60), url: String(l.url || l).slice(0, 500) })),
+    deadline: clip(input.deadline || input.prazo, 40),
+    chatUrl: /^https:\/\/claude\.ai\//.test(input.chatUrl || '') ? input.chatUrl : '',
+    tasks,
+    lastActivity: Date.parse(input.updatedAt || '') || Date.now(),
+    importedAt: Date.now(),
+  };
+}
+function importChatProject(input) {
+  const p = normalizeChatProject(input);
+  const prev = data.chatProjects[p.id];
+  // tarefas que passaram a concluídas desde a última importação contam como "acabou agora"
+  const prevStatus = new Map((prev?.tasks || []).map((t) => [t.title, t.status]));
+  const newly = p.tasks.filter((t) => t.status === 'completed' && prevStatus.has(t.title) && prevStatus.get(t.title) !== 'completed');
+  p.completions = [...newly.map((t) => ({ title: t.title, ts: Date.now() })), ...(prev?.completions || [])].slice(0, 5);
+  p.timeline = [...(prev?.timeline || []), [Date.now() - 60_000, Date.now()]].slice(-40);
+  data.chatProjects[p.id] = { ...(prev || {}), ...p, createdAt: prev?.createdAt || Date.now() };
+  if (input.worker && typeof input.worker === 'object' && !data.workers[p.id]) data.workers[p.id] = sanitizeWorker(input.worker);
+  saveData();
+  return data.chatProjects[p.id];
+}
+
+async function processInbox() {
+  const results = [];
+  let files = [];
+  try { files = (await fsp.readdir(INBOX)).filter((f) => f.toLowerCase().endsWith('.json')); } catch { return results; }
+  for (const f of files) {
+    const full = path.join(INBOX, f);
+    try {
+      const j = JSON.parse(await fsp.readFile(full, 'utf8'));
+      const list = Array.isArray(j) ? j : [j];
+      for (const item of list) results.push({ file: f, ok: true, id: importChatProject(item).id });
+      await fsp.mkdir(PROCESSED, { recursive: true });
+      await fsp.rename(full, path.join(PROCESSED, `${Date.now()}-${f}`));
+    } catch (e) {
+      results.push({ file: f, ok: false, error: e.message });
+      await fsp.mkdir(PROCESSED, { recursive: true });
+      await fsp.rename(full, path.join(PROCESSED, `ERRO-${Date.now()}-${f}`)).catch(() => {});
+    }
+  }
+  return results;
+}
+
+// ----------------------------------------------------------------- estado
+const LIVE_MS = 4 * 60_000;
+function computeStatus(p) {
+  const total = p.tasks.length;
+  const done = p.tasks.filter((t) => t.status === 'completed').length;
+  const current = p.tasks.find((t) => t.status === 'in_progress');
+  const age = Date.now() - (p.lastActivity || 0);
+  const live = p.source === 'claude-code' && age < LIVE_MS;
+  let status;
+  if (live) status = 'working';
+  else if (total && done === total) status = 'done';
+  else if (current && age < (p.source === 'chat' ? 3 * 86400_000 : 30 * 60_000)) status = 'working';
+  else if (total) status = 'paused';
+  else status = 'idle';
+  const meta = data.projectsMeta[p.id] || {};
+  const deadlineTs = parseDeadline(meta.deadline || p.deadline);
+  const activity = p.lastAction && Date.now() - p.lastAction.ts < 30 * 60_000 ? p.lastAction.label : '';
+  return {
+    ...p, status, live,
+    attention: live || p.attention === 'permission' ? (p.attention || '') : '',
+    subagents: live || Date.now() - p.lastActivity < 30 * 60_000 ? (p.subagents || 0) : 0,
+    progress: { done, total, pct: total ? Math.round((done / total) * 100) : 0 },
+    currentTask: current ? (current.activeForm || current.title) : (status === 'working' ? (activity || p.lastPrompt || '') : ''),
+    activity,
+    deadline: meta.deadline || p.deadline || '', deadlineTs,
+    zone: meta.zone || '', seat: Number.isInteger(meta.seat) ? meta.seat : null,
+    keep: !!meta.keep,
+    // sessões curtas (perguntas rápidas, testes) ficam fora do escritório, salvo se tiverem tarefas ou estiverem ativas
+    short: p.source === 'claude-code' && !meta.keep && data.settings.minMinutes > 0 && !live && !total
+      && (p.activeMinutes ?? 0) < data.settings.minMinutes,
+  };
+}
+
+const WORKER_MODELS = ['base_human', ...['a', 'b', 'c', 'd', 'e', 'f'].flatMap((s) => [`mini_male_${s}`, `mini_female_${s}`])];
+const ACCESSORIES = ['nenhum', 'headphones', 'oculos', 'bone', 'caneca', 'gravata', 'capacete', 'gorro', 'coroa'];
+const DECOR = ['auto', 'planeta', 'router', 'cartas', 'livros', 'planta', 'trofeu', 'nenhum'];
+const HEX = /^#[0-9a-f]{6}$/i;
+function sanitizeWorker(w = {}) {
+  const out = {};
+  if (w.name) out.name = clip(w.name, 32);
+  if (w.role) out.role = clip(w.role, 40);
+  if (WORKER_MODELS.includes(w.model)) out.model = w.model;
+  if (ACCESSORIES.includes(w.accessory)) out.accessory = w.accessory;
+  if (DECOR.includes(w.decor)) out.decor = w.decor;
+  for (const k of ['skin', 'hair', 'shirt', 'pants', 'tint', 'accent']) if (HEX.test(w[k] || '')) out[k] = w[k];
+  if (typeof w.tintAmount === 'number') out.tintAmount = Math.max(0, Math.min(1, w.tintAmount));
+  return out;
+}
+
+let lastScan = { ok: false, root: '', projects: [], sessions: [], error: 'ainda não sincronizado' };
+let lastSyncAt = 0; let rev = 0; let lastHash = ''; let lastInbox = [];
+let syncing = null;
+
+function buildState() {
+  const meta = data.projectsMeta;
+  const base = data.settings.demo ? demoProjects() : [...lastScan.projects, ...Object.values(data.chatProjects)];
+  const all = base.map(computeStatus).map((p) => ({
+    ...p, displayName: meta[p.id]?.displayName || p.name, hidden: !!meta[p.id]?.hidden,
+    worker: data.workers[p.id] || null,
+  }));
+  const order = { working: 0, paused: 1, idle: 2, done: 3 };
+  all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
+  return {
+    rev, now: Date.now(), settings: data.settings,
+    sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
+    projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
+  };
+}
+
+async function sync() {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    try {
+      const inbox = await processInbox();
+      if (inbox.length) lastInbox = inbox;
+      lastScan = await scanClaudeCode();
+    } catch (e) { lastScan = { ok: false, root: claudeDir(), projects: [], sessions: [], error: e.message }; }
+    lastSyncAt = Date.now();
+    bump();
+  })().finally(() => { syncing = null; });
+  return syncing;
+}
+
+// Resumo técnico para perceber o formato das sessões (sem o conteúdo das conversas)
+async function diagnostics() {
+  const root = claudeDir();
+  const exists = async (p) => !!(await fsp.stat(p).catch(() => null));
+  const count = async (p) => (await fsp.readdir(p).catch(() => [])).length;
+  const out = {
+    root, versao: 2, pastas: {
+      projects: await exists(path.join(root, 'projects')), tasks: await exists(path.join(root, 'tasks')), todos: await exists(path.join(root, 'todos')),
+      nTasks: await count(path.join(root, 'tasks')), nTodos: await count(path.join(root, 'todos')),
+    }, projetos: [],
+  };
+  const byCwd = new Map();
+  for (const s of lastScan.sessions || []) {
+    const k = baseName(s.cwd || s.folder);
+    const e = byCwd.get(k) || { projeto: k, sessoes: 0, comTarefas: 0, tiposDeLinha: {}, ferramentas: {}, camposDeResultado: {} };
+    e.sessoes++; if (s.tasks && s.tasks.length) e.comTarefas++;
+    for (const [a, b] of Object.entries(s.diag.types)) e.tiposDeLinha[a] = (e.tiposDeLinha[a] || 0) + b;
+    for (const [a, b] of Object.entries(s.diag.tools)) e.ferramentas[a.startsWith('mcp__') ? 'mcp__*' : a] = (e.ferramentas[a.startsWith('mcp__') ? 'mcp__*' : a] || 0) + b;
+    for (const [a, b] of Object.entries(s.diag.resultKeys)) e.camposDeResultado[a] = (e.camposDeResultado[a] || 0) + b;
+    byCwd.set(k, e);
+  }
+  out.projetos = [...byCwd.values()];
+  return out;
+}
+
+const clients = new Set();
+function bump(force) {
+  const st = buildState();
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep]), s: st.settings, e: st.sync.error }));
+  if (h !== lastHash || force) { lastHash = h; rev++; }
+  const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
+  for (const res of clients) res.write(payload);
+}
+
+// --------------------------------------------------------------- HTTP
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.png': 'image/png',
+  '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.spz': 'application/octet-stream',
+  '.ply': 'application/octet-stream', '.splat': 'application/octet-stream', '.ksplat': 'application/octet-stream', '.ico': 'image/x-icon',
+};
+
+function send(res, code, body, type = 'application/json') {
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+function readBody(req, limit = 1_000_000) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('Pedido demasiado grande')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('JSON inválido')); } });
+    req.on('error', reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const p = url.pathname;
+  // Só aceita pedidos deste computador e da própria página (evita que outros sites mexam nos dados)
+  if (req.method !== 'GET' && req.headers.origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin))
+    return send(res, 403, { error: 'Origem não permitida' });
+  try {
+    if (p === '/api/state' && req.method === 'GET') return send(res, 200, { ...buildState(), rev });
+    if (p === '/api/diagnostico' && req.method === 'GET') return send(res, 200, await diagnostics());
+    if (p === '/api/events' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+      res.write(`event: state\ndata: ${JSON.stringify({ ...buildState(), rev })}\n\n`);
+      clients.add(res); req.on('close', () => clients.delete(res));
+      return;
+    }
+    if (p === '/api/sync' && req.method === 'POST') { await sync(); return send(res, 200, { ...buildState(), rev }); }
+    if (p === '/api/import' && req.method === 'POST') {
+      const body = await readBody(req);
+      const list = Array.isArray(body) ? body : [body];
+      const ids = list.map((b) => importChatProject(b).id);
+      bump(); return send(res, 200, { ok: true, ids });
+    }
+    let m;
+    if ((m = /^\/api\/workers\/([\w-]+)$/.exec(p)) && req.method === 'PUT') {
+      const body = await readBody(req);
+      if (body.reset) delete data.workers[m[1]];
+      else data.workers[m[1]] = { ...(data.workers[m[1]] || {}), ...sanitizeWorker(body) };
+      saveData(); bump(); return send(res, 200, { ok: true, worker: data.workers[m[1]] || null });
+    }
+    if (p === '/api/seats' && req.method === 'PUT') {
+      // { seats: [{ id, zone, seat }] } — usado ao arrastar trabalhadores
+      const body = await readBody(req);
+      for (const s of (Array.isArray(body.seats) ? body.seats : []).slice(0, 200)) {
+        if (!/^[\w-]+$/.test(s.id || '')) continue;
+        const cur = data.projectsMeta[s.id] || {};
+        if (typeof s.zone === 'string') cur.zone = clip(s.zone, 40);
+        if (Number.isInteger(s.seat) && s.seat >= 0 && s.seat < 500) cur.seat = s.seat;
+        data.projectsMeta[s.id] = cur;
+      }
+      saveData(); bump(); return send(res, 200, { ok: true });
+    }
+    if ((m = /^\/api\/projects\/([\w-]+)$/.exec(p))) {
+      const id = m[1];
+      if (req.method === 'PUT') {
+        const body = await readBody(req);
+        const cur = data.projectsMeta[id] || {};
+        if ('hidden' in body) { cur.hidden = !!body.hidden; if (!cur.hidden) cur.keep = true; }
+        if ('keep' in body) cur.keep = !!body.keep;
+        if ('displayName' in body) cur.displayName = clip(body.displayName, 80);
+        if ('zone' in body) { cur.zone = clip(body.zone, 40); delete cur.seat; }
+        if ('deadline' in body) cur.deadline = /^\d{4}-\d{2}-\d{2}$/.test(body.deadline || '') ? body.deadline : '';
+        data.projectsMeta[id] = cur;
+        if (data.chatProjects[id] && Array.isArray(body.tasks)) {
+          const before = new Map(data.chatProjects[id].tasks.map((t) => [t.id, t.status]));
+          data.chatProjects[id].tasks = normalizeChatProject({ name: 'x', tasks: body.tasks }).tasks;
+          const newly = data.chatProjects[id].tasks.filter((t) => t.status === 'completed' && before.get(t.id) !== 'completed');
+          data.chatProjects[id].completions = [...newly.map((t) => ({ title: t.title, ts: Date.now() })), ...(data.chatProjects[id].completions || [])].slice(0, 5);
+          data.chatProjects[id].lastActivity = Date.now();
+        }
+        saveData(); bump(); return send(res, 200, { ok: true });
+      }
+      if (req.method === 'DELETE') {
+        if (data.chatProjects[id]) delete data.chatProjects[id];
+        else data.projectsMeta[id] = { ...(data.projectsMeta[id] || {}), hidden: true };
+        delete data.workers[id];
+        saveData(); bump(); return send(res, 200, { ok: true });
+      }
+    }
+    if (p === '/api/settings' && req.method === 'PUT') {
+      const b = await readBody(req); const s = data.settings;
+      if (Number.isFinite(b.activeDays)) s.activeDays = Math.max(1, Math.min(365, Math.round(b.activeDays)));
+      if (Number.isFinite(b.syncIntervalSec)) s.syncIntervalSec = Math.max(5, Math.min(3600, Math.round(b.syncIntervalSec)));
+      if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
+      if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
+      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      if (Number.isFinite(b.minMinutes)) s.minMinutes = Math.max(0, Math.min(600, Math.round(b.minMinutes)));
+      if (Number.isFinite(b.sceneScale)) s.sceneScale = Math.max(0.01, Math.min(100, b.sceneScale));
+      if (Number.isFinite(b.sceneRotY)) s.sceneRotY = Math.max(-360, Math.min(360, b.sceneRotY));
+      saveData(); restartTimer(); await sync(); return send(res, 200, { ...buildState(), rev });
+    }
+    if (p.startsWith('/api/')) return send(res, 404, { error: 'Não encontrado' });
+
+    // ficheiros estáticos
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Método não permitido', 'text/plain');
+    const rel = decodeURIComponent(p === '/' ? '/index.html' : p);
+    const file = path.normalize(path.join(PUBLIC, rel));
+    if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'Proibido', 'text/plain');
+    const st = await fsp.stat(file).catch(() => null);
+    if (!st || !st.isFile()) return send(res, 404, 'Não encontrado', 'text/plain');
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file).pipe(res);
+  } catch (e) {
+    send(res, 400, { error: e.message });
+  }
+});
+
+let timer = null;
+function restartTimer() { clearInterval(timer); timer = setInterval(sync, data.settings.syncIntervalSec * 1000); }
+
+// a pasta inbox também é vigiada para importar logo que um ficheiro aparece
+function watchInbox() {
+  try {
+    fs.mkdirSync(INBOX, { recursive: true });
+    let t = null;
+    fs.watch(INBOX, (ev, f) => { if (f && f.endsWith('.json')) { clearTimeout(t); t = setTimeout(sync, 400); } });
+  } catch { /* fs.watch não disponível: fica o intervalo */ }
+}
+// sessões ativas: vigia a pasta do Claude Code para reagir em segundos (pedidos de autorização, tarefas)
+function watchClaude() {
+  try {
+    let t = null;
+    fs.watch(path.join(claudeDir(), 'projects'), { recursive: true }, (ev, f) => {
+      if (f && String(f).endsWith('.jsonl')) { clearTimeout(t); t = setTimeout(sync, 1500); }
+    });
+  } catch { /* sem suporte para recursive: fica o intervalo */ }
+}
+// mantém o estado "ao vivo" correto mesmo sem novas sincronizações
+setInterval(() => bump(), 15_000);
+// keep-alive para o SSE
+setInterval(() => { for (const r of clients) r.write(': ping\n\n'); }, 25_000);
+
+loadData();
+server.listen(PORT, HOST, async () => {
+  console.log(`\n  Escritório Claude a correr em  http://localhost:${PORT}\n`);
+  console.log(`  A ler sessões do Claude Code em ${claudeDir()}`);
+  console.log(`  Pasta para projetos de chats: ${INBOX}\n`);
+  await sync();
+  const s = buildState();
+  console.log(`  ${s.projects.length} projeto(s) encontrados${s.sync.error ? ' — ' + s.sync.error : ''}`);
+  restartTimer(); watchInbox(); watchClaude();
+});
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') console.error(`A porta ${PORT} está ocupada. Corre com outra porta: PORT=4322 node server.js`);
+  else console.error(e);
+  process.exit(1);
+});

@@ -1,0 +1,1 @@
+Coloca aqui capturas 3DGS (.spz, .ply, .splat, .ksplat) e indica o ficheiro nas Definições.

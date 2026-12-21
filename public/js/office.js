@@ -1,0 +1,411 @@
+// O escritório: sala, zonas, mobiliário, secretárias, quadro, ecrãs e ciclo dia/noite
+import * as THREE from 'three';
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { piece } from './assets.js';
+
+export const DESK_DX = 2.5;   // espaço entre secretárias (x)
+export const DESK_DZ = 3.0;   // espaço entre filas (z)
+
+const STATUS_COLORS = { working: '#3f9b6b', paused: '#d9a23f', idle: '#8d8a86', done: '#4f7fd1', attention: '#e8692c' };
+const ZONE_COLORS = ['#d9774b', '#4f7fd1', '#3f9b6b', '#8a5cc2', '#c9a227', '#c2485d'];
+
+function woodTexture() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  const base = ['#c99a6b', '#c4935f', '#cfa274', '#c08c5a', '#caa06f'];
+  const plank = 64;
+  for (let y = 0; y < 512; y += plank) {
+    let x = -((y / plank) % 2) * 128;
+    while (x < 512) {
+      const w = 160 + ((x * 7 + y * 3) % 5) * 30;
+      g.fillStyle = base[((x + y) / 32 | 0) % base.length];
+      g.fillRect(x, y, w, plank);
+      g.strokeStyle = 'rgba(80,50,25,.25)'; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, w - 2, plank - 2);
+      g.globalAlpha = .07;
+      for (let i = 0; i < 6; i++) { g.fillStyle = i % 2 ? '#fff' : '#5a3a1c'; g.fillRect(x, y + 6 + i * 9, w, 2); }
+      g.globalAlpha = 1;
+      x += w;
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
+// paletas do céu ao longo do dia (hora local)
+const SKY = [
+  { h: 0, top: '#0b1022', mid: '#1b2442', low: '#2a3358', stars: 1 },
+  { h: 6, top: '#1f2b4a', mid: '#5a5f8a', low: '#e59a6a', stars: .4 },
+  { h: 8, top: '#5d8fd0', mid: '#93bde8', low: '#e9e4d3', stars: 0 },
+  { h: 13, top: '#4c86d4', mid: '#8fc0ef', low: '#e8f0f2', stars: 0 },
+  { h: 18, top: '#3c5f9e', mid: '#c98a72', low: '#f2b071', stars: 0 },
+  { h: 20, top: '#1f2b4a', mid: '#5a5f8a', low: '#e59a6a', stars: .3 },
+  { h: 22, top: '#0b1022', mid: '#1b2442', low: '#2a3358', stars: 1 },
+  { h: 24, top: '#0b1022', mid: '#1b2442', low: '#2a3358', stars: 1 },
+];
+function skyAt(hour) {
+  let i = 0; while (i < SKY.length - 2 && SKY[i + 1].h <= hour) i++;
+  const a = SKY[i], b = SKY[i + 1]; const t = (hour - a.h) / (b.h - a.h);
+  const mix = (x, y) => '#' + new THREE.Color(x).lerp(new THREE.Color(y), t).getHexString();
+  return { top: mix(a.top, b.top), mid: mix(a.mid, b.mid), low: mix(a.low, b.low), stars: a.stars + (b.stars - a.stars) * t };
+}
+// 0 = noite, 1 = meio-dia
+export function daylight(hour) {
+  if (hour < 6 || hour >= 21.5) return 0;
+  if (hour < 8.5) return (hour - 6) / 2.5;
+  if (hour > 18) return Math.max(0, 1 - (hour - 18) / 3.5);
+  return 1;
+}
+
+// objetos temáticos para pôr na secretária
+export function decorFor(project) {
+  const t = `${project.name} ${project.path || ''} ${project.description || ''}`.toLowerCase();
+  if (/(^|[^a-z])(vr|ar)([^a-z]|$)|solar|planet|espa[cç]o|astro|a-frame/.test(t)) return 'planeta';
+  if (/rede|network|packet|cisco|router|tp1|switch/.test(t)) return 'router';
+  if (/carta|card|riftbound|tcg|tabletop|deck/.test(t)) return 'cartas';
+  if (/leetcode|neetcode|algoritm|relat|tese|report|livro|estudo|exame/.test(t)) return 'livros';
+  return null;
+}
+function makeDecor(type, accent = '#d9774b') {
+  const g = new THREE.Group();
+  const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .6, ...o });
+  if (type === 'planeta') {
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(.06, .08, .05, 16), M('#3d3530')); stand.position.y = .025;
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(.01, .01, .12, 6), M('#3d3530')); rod.position.y = .1;
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(.1, 20, 14), M('#e0a458')); planet.position.y = .24;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(.16, .012, 6, 36), M('#f3e2b8')); ring.rotation.x = 1.25; ring.position.y = .24;
+    g.add(stand, rod, planet, ring); g.userData.spin = planet;
+  } else if (type === 'router') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(.3, .06, .18), M('#2c2f36')); body.position.y = .03;
+    for (const x of [-.1, .1]) { const a = new THREE.Mesh(new THREE.CylinderGeometry(.01, .012, .2, 6), M('#2c2f36')); a.position.set(x, .15, -.07); a.rotation.z = x * 1.5; g.add(a); }
+    for (let i = 0; i < 4; i++) { const led = new THREE.Mesh(new THREE.BoxGeometry(.018, .012, .005), new THREE.MeshBasicMaterial({ color: i % 2 ? '#5bff9a' : '#3ad1ff' })); led.position.set(-.09 + i * .05, .04, .092); g.add(led); g.userData.leds = (g.userData.leds || []).concat(led); }
+    g.add(body);
+  } else if (type === 'cartas') {
+    const cols = [accent, '#f3ecdf', '#4f7fd1', '#c2485d', '#3f9b6b'];
+    for (let i = 0; i < 5; i++) { const c = new THREE.Mesh(new THREE.BoxGeometry(.1, .004, .14), M(cols[i])); c.position.set(-.08 + i * .04, .004 + i * .004, 0); c.rotation.y = -.5 + i * .25; g.add(c); }
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(.1, .05, .14), M('#3d2b55')); deck.position.set(.17, .025, .04); g.add(deck);
+  } else if (type === 'livros') {
+    const cols = ['#4f7fd1', accent, '#3f9b6b', '#c9a227'];
+    cols.forEach((c, i) => { const b = new THREE.Mesh(new THREE.BoxGeometry(.22 - i * .02, .045, .16), M(c)); b.position.set(0, .0225 + i * .045, 0); b.rotation.y = (i % 2 ? .15 : -.1); g.add(b); });
+  } else if (type === 'planta') {
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(.06, .05, .09, 12), M('#b36a45')); pot.position.y = .045; g.add(pot);
+    for (let i = 0; i < 5; i++) { const l = new THREE.Mesh(new THREE.ConeGeometry(.03, .18, 5), M('#4f9a6b')); l.position.set(Math.sin(i) * .03, .17, Math.cos(i) * .03); l.rotation.set(Math.sin(i * 2) * .4, 0, Math.cos(i * 2) * .4); g.add(l); }
+  } else if (type === 'trofeu') {
+    const gold = M('#e2b33c', { metalness: .7, roughness: .3 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(.1, .04, .1), M('#3d3530')); base.position.y = .02;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(.015, .025, .08, 10), gold); stem.position.y = .08;
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(.07, .035, .1, 18, 1, true), gold); cup.position.y = .17;
+    g.add(base, stem, cup);
+  }
+  g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+
+function hexA(hex, a) { const c = new THREE.Color(hex); return `rgba(${c.r * 255 | 0},${c.g * 255 | 0},${c.b * 255 | 0},${a})`; }
+
+export class Office {
+  constructor(scene) {
+    this.scene = scene;
+    this.root = new THREE.Group(); this.root.name = 'office';
+    this.lowpoly = new THREE.Group(); // tudo o que pode ser escondido quando há cena 3DGS
+    this.root.add(this.lowpoly);
+    scene.add(this.root);
+    this.stations = [];
+    this.loungeSpots = [];
+    this.lights = [];
+    this.wood = woodTexture();
+    this.skyCanvas = document.createElement('canvas'); this.skyCanvas.width = 64; this.skyCanvas.height = 256;
+    this.sky = new THREE.CanvasTexture(this.skyCanvas); this.sky.colorSpace = THREE.SRGBColorSpace;
+    this.drawSky(20.5);
+    this.codeCanvas = document.createElement('canvas'); this.codeCanvas.width = 256; this.codeCanvas.height = 160;
+    this.codeTex = new THREE.CanvasTexture(this.codeCanvas); this.codeTex.colorSpace = THREE.SRGBColorSpace;
+    this.codeLines = Array.from({ length: 40 }, () => this.randomLine());
+    this.codeScroll = 0;
+    this.boardCanvas = document.createElement('canvas'); this.boardCanvas.width = 1024; this.boardCanvas.height = 512;
+    this.boardTex = new THREE.CanvasTexture(this.boardCanvas); this.boardTex.colorSpace = THREE.SRGBColorSpace; this.boardTex.anisotropy = 8;
+    this.screenMats = {
+      off: new THREE.MeshBasicMaterial({ color: '#1b2026' }),
+      code: new THREE.MeshBasicMaterial({ map: this.codeTex }),
+      paused: new THREE.MeshBasicMaterial({ color: '#3a3326' }),
+      done: new THREE.MeshBasicMaterial({ map: this.makeDoneTex() }),
+    };
+    this.signs = [];
+  }
+
+  drawSky(hour) {
+    const s = skyAt(hour); const g = this.skyCanvas.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, 0, 256);
+    gr.addColorStop(0, s.top); gr.addColorStop(.55, s.mid); gr.addColorStop(1, s.low);
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 256);
+    if (s.stars > .05) { g.fillStyle = `rgba(255,255,255,${.85 * s.stars})`; for (let i = 0; i < 25; i++) g.fillRect((i * 37) % 64, (i * 53) % 120, 1, 1); }
+    this.sky.needsUpdate = true;
+  }
+
+  // luzes e céu conforme a hora; devolve a luz do dia (0..1)
+  setTime(hour) {
+    this.drawSky(hour);
+    const d = daylight(hour);
+    for (const l of this.lights) l.intensity = l.userData.base * (d > .6 ? .15 : 1 - d * .9);
+    return d;
+  }
+
+  randomLine() {
+    const indent = (Math.random() * 4 | 0) * 14;
+    const parts = []; let x = 10 + indent;
+    const n = 1 + (Math.random() * 4 | 0);
+    for (let i = 0; i < n; i++) { const w = 14 + Math.random() * 50; parts.push([x, w, ['#d9774b', '#7fc4a0', '#8fb4e8', '#e8d08f', '#c7c2ba'][Math.random() * 5 | 0]]); x += w + 6; }
+    return parts;
+  }
+
+  makeDoneTex() {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 80;
+    const g = c.getContext('2d');
+    g.fillStyle = '#16302a'; g.fillRect(0, 0, 128, 80);
+    g.strokeStyle = '#6fe0a4'; g.lineWidth = 9; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(42, 42); g.lineTo(58, 56); g.lineTo(88, 24); g.stroke();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+
+  // anima as linhas de código dos ecrãs (barato: 8 fps) e os objetos das secretárias
+  tickScreens(dt) {
+    this.codeScroll += dt * 26;
+    for (const s of this.stations) if (s.decor?.userData.spin) s.decor.userData.spin.rotation.y += dt * .6;
+    if ((this._acc = (this._acc || 0) + dt) < 0.12) return;
+    this._acc = 0;
+    const g = this.codeCanvas.getContext('2d');
+    g.fillStyle = '#1c2230'; g.fillRect(0, 0, 256, 160);
+    const lh = 11; const off = this.codeScroll % lh; const first = (this.codeScroll / lh) | 0;
+    for (let i = 0; i < 16; i++) {
+      const line = this.codeLines[(first + i) % this.codeLines.length];
+      for (const [x, w, col] of line) { g.fillStyle = col; g.fillRect(x, 6 + i * lh - off, w, 5); }
+    }
+    if (first > this._lastFirst + 30 || this._lastFirst === undefined) { this._lastFirst = first; this.codeLines[(first + 39) % 40] = this.randomLine(); }
+    g.fillStyle = '#d9774b'; if ((performance.now() / 400 | 0) % 2) g.fillRect(10, 148, 8, 6);
+    this.codeTex.needsUpdate = true;
+    const blink = (performance.now() / 300 | 0) % 2;
+    for (const s of this.stations) if (s.decor?.userData.leds) s.decor.userData.leds.forEach((l, i) => { l.visible = !!((i + blink) % 2) || i === 0; });
+    // anel a piscar quando alguém precisa de ti
+    for (const s of this.stations) if (s.status === 'attention') s.ring.material.opacity = .45 + .4 * Math.abs(Math.sin(performance.now() / 300));
+  }
+
+  // (re)constrói a sala. spec = [{ zone, seats }] — uma zona por grupo de secretárias
+  build(spec) {
+    this.lowpoly.clear();
+    for (const s of this.signs) s.element.remove();
+    this.signs = []; this.stations = []; this.loungeSpots = []; this.lights = [];
+    const single = spec.length === 1;
+    // colunas e filas de cada zona
+    const clusters = spec.map((z) => {
+      const cols = single ? (z.seats <= 4 ? 2 : z.seats <= 9 ? 3 : 4) : 2;
+      return { ...z, cols, rows: Math.ceil(z.seats / cols) };
+    });
+    const GAP = 1.9;
+    let cursor = 0;
+    for (const c of clusters) { c.x0 = cursor; cursor += (c.cols - 1) * DESK_DX + GAP + DESK_DX * .55; }
+    const totalW = cursor - GAP - DESK_DX * .55;
+    for (const c of clusters) c.x0 -= totalW / 2;
+    const rows = Math.max(...clusters.map((c) => c.rows));
+    const deskL = clusters[0].x0, deskR = clusters[clusters.length - 1].x0 + (clusters[clusters.length - 1].cols - 1) * DESK_DX;
+    const xMin = deskL - 2.6, loungeX0 = deskR + 2.2, xMax = loungeX0 + 5.4;
+    const zMin = -2.9, zMax = Math.max((rows - 1) * DESK_DZ + 2.6, 6.2);
+    this.bounds = { xMin, xMax, zMin, zMax, rows };
+    const W = xMax - xMin, D = zMax - zMin, cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
+
+    // chão
+    this.wood.repeat.set(W / 4, D / 4);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: this.wood, roughness: .8 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); floor.receiveShadow = true; floor.name = 'floor';
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(W + .3, .5, D + .3), new THREE.MeshStandardMaterial({ color: '#5b4636', roughness: 1 }));
+    slab.position.set(cx, -.26, cz);
+    if (this._floorParts) for (const o of this._floorParts) this.root.remove(o);
+    this.root.add(floor, slab); this.floor = floor; this._floorParts = [floor, slab];
+
+    // paredes: fundo (z = zMin) e esquerda (x = xMin), cortadas para se ver lá dentro
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#efe5d6', roughness: .95 });
+    const H = 3.1, T = .18;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(W + T, H, T), wallMat);
+    back.position.set(cx, H / 2, zMin - T / 2); back.receiveShadow = true;
+    const left = new THREE.Mesh(new THREE.BoxGeometry(T, H, D), wallMat);
+    left.position.set(xMin - T / 2, H / 2, cz); left.receiveShadow = true;
+    this.lowpoly.add(back, left);
+    const skirtMat = new THREE.MeshStandardMaterial({ color: '#8a6a4f' });
+    const sk1 = new THREE.Mesh(new THREE.BoxGeometry(W, .14, .04), skirtMat); sk1.position.set(cx, .07, zMin + .02);
+    const sk2 = new THREE.Mesh(new THREE.BoxGeometry(.04, .14, D), skirtMat); sk2.position.set(xMin + .02, .07, cz);
+    this.lowpoly.add(sk1, sk2);
+
+    // janelas na parede esquerda
+    const glass = new THREE.MeshBasicMaterial({ map: this.sky });
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#3d3530', roughness: .6 });
+    for (let z = zMin + 2; z < zMax - 1; z += 3.2) {
+      const win = new THREE.Group();
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.5), glass); pane.rotation.y = Math.PI / 2; pane.position.x = .01;
+      const fr = [[0, .78, 2, .08], [0, -.78, 2, .08], [.97, 0, .08, 1.6], [-.97, 0, .08, 1.6], [0, 0, .05, 1.5]];
+      for (const [zz, yy, w, h] of fr) { const b = new THREE.Mesh(new THREE.BoxGeometry(.06, h, w), frameMat); b.position.set(.02, yy, zz); win.add(b); }
+      win.add(pane); win.position.set(xMin + .005, 1.75, z);
+      this.lowpoly.add(win);
+      this.loungeSpots.push({ pos: new THREE.Vector3(xMin + .7, 0, z), face: -Math.PI / 2, mode: 'stand', kind: 'janela' });
+    }
+
+    // quadro de tarefas na parede do fundo
+    const board = new THREE.Group();
+    const bw = Math.min(6, Math.max(4, deskR - deskL + 1.6)), bh = bw / 2;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(bw + .16, bh + .16, .06), frameMat);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), new THREE.MeshBasicMaterial({ map: this.boardTex, toneMapped: false }));
+    face.position.z = .035; board.add(frame, face);
+    board.position.set((deskL + deskR) / 2, .55 + bh / 2 + .5, zMin + .04);
+    this.lowpoly.add(board); this.board = board;
+
+    // zonas e postos de trabalho
+    for (const [k, c] of clusters.entries()) {
+      const color = ZONE_COLORS[k % ZONE_COLORS.length];
+      if (!single || c.zone) {
+        const w = (c.cols - 1) * DESK_DX + 2.2, d = (c.rows - 1) * DESK_DZ + 2.6;
+        const rug = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color, transparent: true, opacity: .16, roughness: 1, depthWrite: false }));
+        rug.rotation.x = -Math.PI / 2; rug.position.set(c.x0 + (c.cols - 1) * DESK_DX / 2, .006, (c.rows - 1) * DESK_DZ / 2 + .35);
+        this.lowpoly.add(rug);
+        const el = document.createElement('div'); el.className = 'zone-sign'; el.textContent = c.zone || 'Geral'; el.style.setProperty('--zc', color);
+        const sign = new CSS2DObject(el); sign.position.set(c.x0 + (c.cols - 1) * DESK_DX / 2, .05, (c.rows - 1) * DESK_DZ + 1.75);
+        this.lowpoly.add(sign); this.signs.push(sign);
+      }
+      for (let s = 0; s < c.seats; s++) {
+        const col = s % c.cols, r = (s / c.cols) | 0;
+        const st = this.makeStation(this.stations.length, c.x0 + col * DESK_DX, r * DESK_DZ);
+        st.zone = c.zone; st.seat = s; st.key = `${c.zone}#${s}`;
+        this.stations.push(st);
+      }
+      // candeeiro de teto por zona (acende à noite)
+      const pl = new THREE.PointLight('#ffd7a1', 9, 9, 1.4);
+      pl.position.set(c.x0 + (c.cols - 1) * DESK_DX / 2, 2.7, (c.rows - 1) * DESK_DZ / 2 + .5);
+      pl.userData.base = 9; this.lowpoly.add(pl); this.lights.push(pl);
+    }
+
+    // zona de pausa (direita)
+    const lx = loungeX0 + 2.6;
+    const rug = piece('rugRectangle'); rug.position.set(lx, 0, 2.4); rug.rotation.y = Math.PI / 2; this.lowpoly.add(rug);
+    const sofa = piece('loungeSofa'); sofa.position.set(lx + 1.75, 0, 2.4); sofa.rotation.y = -Math.PI / 2; this.lowpoly.add(sofa);
+    const table = piece('tableCoffee'); table.position.set(lx, 0, 2.4); table.rotation.y = Math.PI / 2; this.lowpoly.add(table);
+    const arm = piece('loungeChairRelax'); arm.position.set(lx - 1.6, 0, 3.6); arm.rotation.y = Math.PI * .75; this.lowpoly.add(arm);
+    for (let k = 0; k < 3; k++) { const cab = piece('kitchenCabinet'); cab.position.set(loungeX0 + .9 + k * .87, 0, zMin + .45); this.lowpoly.add(cab); }
+    const fridge = piece('kitchenFridgeBuiltIn'); fridge.position.set(loungeX0 + .9 + 3 * .87, 0, zMin + .45); this.lowpoly.add(fridge);
+    const coffee = piece('kitchenCoffeeMachine'); coffee.position.set(loungeX0 + 1.75, .9, zMin + .4); this.lowpoly.add(coffee);
+    const radio = piece('radio'); radio.position.set(loungeX0 + .85, .9, zMin + .4); this.lowpoly.add(radio);
+    const bc1 = piece('bookcaseClosedWide'); bc1.position.set(xMin + .3, 0, zMax - 1.4); bc1.rotation.y = Math.PI / 2; this.lowpoly.add(bc1);
+    const bc2 = piece('bookcaseOpen'); bc2.position.set(deskL - 1.6, 0, zMin + .3); this.lowpoly.add(bc2);
+    const bc3 = piece('bookcaseOpen'); bc3.position.set(deskR + 1.4, 0, zMin + .3); this.lowpoly.add(bc3);
+    const plants = [[xMin + .45, zMin + .45], [xMax - .5, zMax - .5], [loungeX0 - .6, zMin + .4], [xMin + .45, zMax - .45]];
+    for (const [px, pz] of plants) { const p = piece('pottedPlant'); p.position.set(px, 0, pz); p.rotation.y = px * 3; this.lowpoly.add(p); }
+    const lamp = piece('lampRoundFloor'); lamp.position.set(lx + 1.8, 0, 4.0); this.lowpoly.add(lamp);
+    const lampLight = new THREE.PointLight('#ffc98a', 6, 6, 1.6); lampLight.position.set(lx + 1.8, 1.7, 4.0); lampLight.userData.base = 6;
+    this.lowpoly.add(lampLight); this.lights.push(lampLight);
+
+    // sítios para as pausas: café, conversa, regar plantas, janela
+    const coffeeSpot = new THREE.Vector3(loungeX0 + 1.75, 0, zMin + 1.35);
+    this.loungeSpots.push(
+      { pos: coffeeSpot, face: Math.PI, mode: 'interact', kind: 'cafe' },
+      { pos: new THREE.Vector3(loungeX0 + 3.2, 0, zMin + 1.3), face: Math.PI * 1.1, mode: 'interact', kind: 'frigorifico' },
+      { pos: new THREE.Vector3(lx - 1.05, 0, 1.75), face: Math.PI * .6, mode: 'stand', kind: 'sala' },
+      { pos: new THREE.Vector3(lx + .9, 0, 1.2), face: -Math.PI * .3, mode: 'stand', kind: 'sala' },
+      { pos: new THREE.Vector3(loungeX0 - .25, 0, zMin + 1.05), face: Math.PI * .9, mode: 'interact', kind: 'planta' },
+      { pos: new THREE.Vector3(xMax - 1.1, 0, zMax - 1.0), face: Math.PI * .25, mode: 'interact', kind: 'planta' },
+    );
+    // pares para conversar (um de frente para o outro)
+    for (let z = 4.6, i = 0; z < zMax - .6 && i < 3; z += 1.6, i++) {
+      const a = new THREE.Vector3(lx - .55, 0, z), b = new THREE.Vector3(lx + .45, 0, z);
+      this.loungeSpots.push({ pos: a, face: Math.PI / 2, mode: 'chat', kind: 'conversa', pair: i }, { pos: b, face: -Math.PI / 2, mode: 'chat', kind: 'conversa', pair: i });
+    }
+    return this.bounds;
+  }
+
+  makeStation(i, x, z) {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.name = 'station-' + i;
+    const desk = piece('desk'); desk.rotation.y = Math.PI; g.add(desk);
+    const screen = piece('computerScreen'); screen.position.set(0, desk.userData.size.y, -.22); g.add(screen);
+    const ss = screen.userData.size;
+    const disp = new THREE.Mesh(new THREE.PlaneGeometry(ss.x * .86, ss.y * .62), this.screenMats.off);
+    disp.position.set(0, desk.userData.size.y + ss.y * .58, -.22 + ss.z / 2 - .045);
+    g.add(disp);
+    const kb = piece('computerKeyboard'); kb.position.set(0, desk.userData.size.y, .12); g.add(kb);
+    const chair = piece('chairDesk'); chair.position.set(0, 0, .64); chair.rotation.y = Math.PI; g.add(chair);
+    const extra = ['plantSmall1', 'books', 'plantSmall2', 'speaker', 'lampSquareTable'][i % 5];
+    const ex = i % 2 ? -.55 : .55;
+    const e = piece(extra); e.position.set(ex, desk.userData.size.y, -.1); g.add(e);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.52, .6, 40), new THREE.MeshBasicMaterial({ color: '#8d8a86', transparent: true, opacity: .55, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.set(0, .012, .66); g.add(ring);
+    this.lowpoly.add(g);
+    const st = {
+      index: i, group: g, display: disp, ring, chairPos: new THREE.Vector3(x, 0, z + .64),
+      standPos: new THREE.Vector3(x + .95, 0, z + .55), aisleZ: z + 1.75, deskTop: desk.userData.size.y,
+      decor: null, decorKey: '', status: null,
+      setScreen: (mode) => { disp.material = this.screenMats[mode] || this.screenMats.off; },
+      setStatus: (s) => { st.status = s; ring.material.color.set(STATUS_COLORS[s] || '#8d8a86'); ring.material.opacity = .55; ring.visible = !!s; },
+      setDecor: (type, accent) => {
+        const key = `${type}|${accent}`; if (key === st.decorKey) return; st.decorKey = key;
+        if (st.decor) g.remove(st.decor); st.decor = null;
+        if (!type || type === 'nenhum') return;
+        st.decor = makeDecor(type, accent); st.decor.position.set(-ex * .95, desk.userData.size.y, -.05); g.add(st.decor);
+      },
+    };
+    return st;
+  }
+
+  // posição no chão → secretária mais próxima (para arrastar trabalhadores)
+  stationNear(p, max = 1.4) {
+    let best = null, bd = max;
+    for (const s of this.stations) {
+      const c = s.group.position; const d = Math.hypot(p.x - c.x, p.z - (c.z + .3));
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best;
+  }
+
+  drawBoard(projects) {
+    const g = this.boardCanvas.getContext('2d'); const W = 1024, H = 512;
+    g.fillStyle = '#f7f2e8'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#1d1b19'; g.font = '700 46px "Space Grotesk", sans-serif'; g.fillText('Quadro da equipa', 40, 62);
+    const counts = { working: 0, paused: 0, idle: 0, done: 0 };
+    let td = 0, tt = 0;
+    for (const p of projects) { counts[p.status]++; td += p.progress.done; tt += p.progress.total; }
+    const labels = [['working', 'A trabalhar'], ['paused', 'Em pausa'], ['done', 'Concluídos']];
+    g.font = '500 24px "Space Grotesk", sans-serif';
+    let x = 40;
+    for (const [k, l] of labels) {
+      g.fillStyle = STATUS_COLORS[k]; g.beginPath(); g.arc(x + 9, 104, 9, 0, 7); g.fill();
+      g.fillStyle = '#4a4540'; const s = `${l} ${counts[k]}`; g.fillText(s, x + 26, 112); x += g.measureText(s).width + 46;
+    }
+    // coluna de prazos
+    const dl = projects.filter((p) => p.deadlineTs && p.status !== 'done').sort((a, b) => a.deadlineTs - b.deadlineTs).slice(0, 5);
+    const listW = dl.length ? 600 : 900;
+    const list = projects.slice(0, 6);
+    list.forEach((p, i) => {
+      const y = 175 + i * 54;
+      g.fillStyle = '#1d1b19'; g.font = '500 27px "Space Grotesk", sans-serif';
+      let name = p.displayName; const maxW = listW - 330;
+      while (g.measureText(name).width > maxW && name.length > 4) name = name.slice(0, -2);
+      if (name !== p.displayName) name += '…';
+      g.fillText(name, 40, y + 8);
+      const bx = listW - 270, bwid = 190;
+      g.fillStyle = '#e7ddcc'; g.fillRect(bx, y - 12, bwid, 22);
+      g.fillStyle = STATUS_COLORS[p.status]; g.fillRect(bx, y - 12, bwid * (p.progress.total ? p.progress.done / p.progress.total : (p.status === 'done' ? 1 : 0)), 22);
+      g.fillStyle = '#4a4540'; g.font = '400 22px "JetBrains Mono", monospace';
+      g.fillText(p.progress.total ? `${p.progress.pct}%` : '—', bx + bwid + 14, y + 8);
+    });
+    if (!projects.length) { g.fillStyle = '#847b72'; g.font = '400 24px "Space Grotesk", sans-serif'; g.fillText('Ainda sem projetos. Abre uma sessão no Claude Code.', 40, 200); }
+    if (projects.length > 6) { g.fillStyle = '#847b72'; g.font = '400 19px "Space Grotesk", sans-serif'; g.fillText(`+ ${projects.length - 6} projetos`, 40, 500); }
+    if (dl.length) {
+      g.fillStyle = '#efe5d3'; g.fillRect(640, 140, 350, 340);
+      g.fillStyle = '#1d1b19'; g.font = '700 28px "Space Grotesk", sans-serif'; g.fillText('Prazos', 662, 182);
+      dl.forEach((p, i) => {
+        const y = 230 + i * 50; const days = Math.ceil((p.deadlineTs - Date.now()) / 86400_000);
+        g.fillStyle = days <= 3 ? '#c8463a' : '#4a4540'; g.font = '600 22px "JetBrains Mono", monospace';
+        g.fillText(days < 0 ? 'passou' : days === 0 ? 'hoje' : `${days}d`, 662, y);
+        g.fillStyle = '#1d1b19'; g.font = '500 22px "Space Grotesk", sans-serif';
+        let n = p.displayName; while (g.measureText(n).width > 220 && n.length > 4) n = n.slice(0, -2);
+        g.fillText(n === p.displayName ? n : n + '…', 745, y);
+      });
+    }
+    g.textAlign = 'right'; g.fillStyle = '#847b72'; g.font = '400 24px "JetBrains Mono", monospace';
+    g.fillText(`${td}/${tt} tarefas feitas`, W - 40, 62); g.textAlign = 'left';
+    this.boardTex.needsUpdate = true;
+  }
+}
+export { hexA };

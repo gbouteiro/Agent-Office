@@ -1,0 +1,15 @@
+# dados pessoais e locais do escritório
+data/office.json
+data/*.tmp
+inbox/*.json
+inbox/processados/
+# capturas 3DGS (grandes)
+public/scenes/*.spz
+public/scenes/*.ply
+public/scenes/*.splat
+public/scenes/*.ksplat
+# outros
+*.zip
+node_modules/
+.DS_Store
+Thumbs.db
