@@ -28,7 +28,7 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 
 ## Divisões
 
-À direita do open space há um corredor com salas. Cada sala só aparece quando tem alguém lá dentro. Carrega no nome por cima da porta, ou na sala no mini-mapa (canto inferior), e a câmara vai até lá. *Vista geral* volta ao escritório inteiro.
+À direita do open space há um corredor com três salas, sempre visíveis (vazias quando não há nada a acontecer; crescem quando há mais gente). Carrega no nome por cima da porta, ou na sala no mini-mapa (canto inferior), e a câmara vai até lá. *Vista geral* volta ao escritório inteiro.
 
 - **Arquivo:** projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desliga) saem do open space. O troféu fica na estante e o trabalhador fica ao lado dele.
 - **Sala de reuniões:** quando o Claude Code tem subagentes ativos, o trabalhador senta-se à mesa com os estagiários e a TV mostra quantos são. A secretária fica guardada.

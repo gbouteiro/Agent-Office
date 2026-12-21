@@ -143,7 +143,8 @@ function assignSeats(vis) {
   return spec;
 }
 
-// divisões: quem vai para cada sala e quantos lugares cada uma precisa (0 = a sala não aparece)
+// divisões: quem vai para cada sala e quantos lugares cada uma precisa
+// (as salas existem sempre, mesmo vazias; crescem quando há mais gente)
 const ARCHIVE_MAX = 16, MEETING_MAX = 4, RACKS_MAX = 12;
 const COMMAND_TOOL = /^(Bash|PowerShell)$/;
 const up4 = (n) => Math.ceil(n / 4) * 4;
@@ -160,7 +161,7 @@ function roomsFor(vis) {
   ]).slice(0, RACKS_MAX);
   return {
     desk, archived, archivedExtra: all.length - archived.length, meeting, racks,
-    caps: { archive: up4(archived.length), meeting: meeting.length, servers: up4(racks.length) },
+    caps: { archive: Math.max(4, up4(archived.length)), meeting: Math.max(2, meeting.length), servers: Math.max(4, up4(racks.length)) },
   };
 }
 
@@ -427,7 +428,7 @@ function flyToOverview() {
   camDist = Math.max(b.xMax - b.xMin, b.zMax - b.zMin) * 1.05 + 5;
 }
 
-// mini-mapa: só aparece quando há divisões; clicar numa leva a câmara até lá
+// mini-mapa: clicar numa leva a câmara até lá
 const mm = $('#minimap'), mmc = mm.querySelector('canvas');
 let mmView = null;
 function drawMinimap() {

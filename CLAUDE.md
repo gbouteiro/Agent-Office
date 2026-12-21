@@ -85,7 +85,7 @@ public/
 - Acessórios são presos ao osso da cabeça com `bone.attach()` na pose atual.
 - Eixos para levantar o braço: mini `arm-right` eixo x −2.6; humano `UpperArmR` eixo y −2.6.
 - Lugares: `seatOf` (cliente) + `projectsMeta.zone/seat` (servidor). A sala é reconstruída (`office.build(spec)`) só quando muda o número de zonas/lugares.
-- **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; só existem com alguém dentro. `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados não têm secretária (`station` null). Em reunião, os estagiários vão para `office.meetingInterns(i)`.
+- **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; existem sempre (lugares mínimos: arquivo 4, reuniões 2 mesas, servidores 4) e crescem com a ocupação (decisão do Gonçalo a 2026-12-21). `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados não têm secretária (`station` null). Em reunião, os estagiários vão para `office.meetingInterns(i)`.
 - Nomes por omissão dos trabalhadores são atribuídos por ordem de id (estáveis).
 - `localStorage` é usado só para preferências de notificação/som, sempre dentro de try/catch.
 
@@ -103,7 +103,7 @@ public/
 
 ## Próximo trabalho: novas divisões (aprovado pelo Gonçalo — todas)
 
-Ideia geral: deixar de ser uma sala única e passar a **corredor com portas e salas à volta**, navegação por clique no nome da sala (câmara voa até lá) e/ou mini-mapa. **Cada divisão só aparece se tiver alguém lá dentro.** Ordem sugerida:
+Ideia geral: deixar de ser uma sala única e passar a **corredor com portas e salas à volta**, navegação por clique no nome da sala (câmara voa até lá) e/ou mini-mapa. ~~Cada divisão só aparece se tiver alguém lá dentro~~ — mudou: as divisões existem sempre (2026-12-21). Ordem sugerida:
 
 1. ~~Arquivo~~, ~~Sala de reuniões~~, ~~Sala de servidores~~ e navegação (placas + mini-mapa) — feitos a 2026-12-21.
 4. **Biblioteca** — quando a ação atual é ler ficheiros / pesquisar na web, o trabalhador vai às estantes.

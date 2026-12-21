@@ -507,6 +507,7 @@ export class Office {
     g.fillStyle = '#1c2230'; g.fillRect(0, 0, W, H);
     g.fillStyle = '#d9774b'; g.fillRect(0, 0, W, 8);
     g.fillStyle = '#fbf6ee'; g.font = '700 44px "Space Grotesk", sans-serif'; g.fillText('Reunião', 28, 66);
+    if (!items.length) { g.fillStyle = '#8f8a82'; g.font = '500 30px "Space Grotesk", sans-serif'; g.fillText('Sala livre', 28, 140); }
     items.slice(0, 4).forEach((it, i) => {
       const y = 128 + i * 46;
       g.fillStyle = '#e8e2d8'; g.font = '500 32px "Space Grotesk", sans-serif';
