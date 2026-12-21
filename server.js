@@ -103,6 +103,7 @@ function textOf(content) {
 const isRealPrompt = (t) => t && !/^\s*</.test(t) && !/^\s*\[Request interrupted/.test(t) && !/^Caveat:/.test(t);
 const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
 const PLAN_TOOL = 'mcp__ccd_turn__update_plan';
+const COMMAND_TOOLS = new Set(['Bash', 'PowerShell']);
 
 // Descrição curta e sem dados sensíveis do que uma ferramenta está a fazer
 function describeTool(name, input = {}) {
@@ -246,8 +247,8 @@ async function parseSession(file) {
         // a lista de tarefas acompanha sempre outra chamada: não conta como ação nem como pendente
         if (c.name === PLAN_TOOL) { applyPlan(c.input, ts); continue; }
         info.lastKind = 'tool';
-        pending.set(c.id, { name: c.name, ts });
         const d = describeTool(c.name, c.input);
+        pending.set(c.id, { name: c.name, ts, label: d.label });
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
         if (d.kind === 'edit' && d.file) info.files[d.file] = (info.files[d.file] || 0) + 1;
@@ -353,7 +354,7 @@ async function scanClaudeCode() {
     const withTasks = list.find((s) => s.tasks && s.tasks.length);
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const files = {};
-    let subagents = 0; let attention = ''; let activeMs = 0; let prompts = 0;
+    let subagents = 0; let attention = ''; let activeMs = 0; let prompts = 0; const commands = [];
     for (const s of list) {
       for (const k in tokens) tokens[k] += s.tokens[k];
       activeMs += Math.min(8 * 3600_000, Math.max(0, s.lastTs - s.firstTs)); prompts += s.messages;
@@ -361,6 +362,8 @@ async function scanClaudeCode() {
       const age = now - s.lastTs;
       if (age < ATTENTION_MAX) {
         subagents += s.pending.filter((p) => SUBAGENT_TOOLS.has(p.name)).length;
+        // comandos ainda sem resultado (a correr ou à espera de autorização): um bastidor cada
+        for (const p of s.pending) if (COMMAND_TOOLS.has(p.name)) commands.push({ label: p.label, ts: p.ts });
         const blocked = s.pending.filter((p) => !SUBAGENT_TOOLS.has(p.name));
         if (blocked.length && age > ATTENTION_MIN) attention = 'permission';
       }
@@ -379,7 +382,7 @@ async function scanClaudeCode() {
       tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
       lastAction: actions[0] || null, actions,
       topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
-      tokens, attention, subagents, completions,
+      tokens, attention, subagents, completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
       lastError: lastError && now - lastError.ts < 10 * 60_000 ? lastError : null,
       timeline: list.map((s) => [s.firstTs, s.lastTs]),
       activeMinutes: Math.round(activeMs / 60_000), prompts,
@@ -397,7 +400,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || null, actions: extra.action ? [extra.action] : [],
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', subagents: extra.subagents || 0, completions: extra.completions || [], lastError: extra.lastError || null,
+    attention: extra.attention || '', subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null,
     activeMinutes: 120, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -408,7 +411,7 @@ function demoProjects() {
     mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
       { description: 'Loja online de exemplo em React', action: { kind: 'edit', label: 'A editar Cart.tsx', ts: now - 20_000 }, files: [{ file: 'Cart.tsx', edits: 14 }, { file: 'api.ts', edits: 6 }], subagents: stage === 0 ? 0 : stage === 1 ? 2 : 3, completions: stage ? [{ title: 'Carrinho de compras', ts: now - (c - .33) * 90_000 }] : [] }),
     mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
-      { description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission' }),
+      { description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
     mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
       { description: 'API de reservas de salas', ago: 5 * day }),
     mk('portfolio', 'site-portfolio', [T('Página inicial', 'completed'), T('Projetos', 'completed'), T('Publicar', 'completed')],
@@ -417,7 +420,8 @@ function demoProjects() {
       { description: 'Relatório académico em LaTeX', ago: 5 * 3600_000 }),
     mk('bot', 'bot-discord', [], { description: 'Bot de Discord para um servidor de amigos', ago: 3 * day, prompt: 'Explica-me como funcionam os slash commands' }),
     mk('dados', 'analise-dados', [T('Limpar dados', 'completed'), T('Gráficos', 'in_progress', 'A gerar os gráficos')],
-      { description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null }),
+      { description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null,
+        commands: stage < 2 ? [{ label: 'A correr python analise.py', ts: now - 8_000 }, { label: 'A correr npm test', ts: now - 3_000 }] : [] }),
   ].map((p) => (p.id === 'demo-tese' ? { ...p, deadline: new Date(now + 2 * day).toISOString().slice(0, 10) } : p));
 }
 
@@ -506,6 +510,7 @@ function computeStatus(p) {
     archived: status === 'done' && data.settings.archiveDays > 0 && age > data.settings.archiveDays * 86400_000,
     attention: live || p.attention === 'permission' ? (p.attention || '') : '',
     subagents: live || Date.now() - p.lastActivity < 30 * 60_000 ? (p.subagents || 0) : 0,
+    commands: age < ATTENTION_MAX ? (p.commands || []) : [],
     progress: { done, total, pct: total ? Math.round((done / total) * 100) : 0 },
     currentTask: current ? (current.activeForm || current.title) : (status === 'working' ? (activity || p.lastPrompt || '') : ''),
     activity,
@@ -596,7 +601,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived]), s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived, p.commands]), s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);

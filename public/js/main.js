@@ -144,7 +144,8 @@ function assignSeats(vis) {
 }
 
 // divisões: quem vai para cada sala e quantos lugares cada uma precisa (0 = a sala não aparece)
-const ARCHIVE_MAX = 16, MEETING_MAX = 4;
+const ARCHIVE_MAX = 16, MEETING_MAX = 4, RACKS_MAX = 12;
+const COMMAND_TOOL = /^(Bash|PowerShell)$/;
 const up4 = (n) => Math.ceil(n / 4) * 4;
 function roomsFor(vis) {
   const all = vis.filter((p) => p.archived);
@@ -152,9 +153,14 @@ function roomsFor(vis) {
   const desk = vis.filter((p) => !p.archived);
   // com subagentes ativos, o trabalhador vai para a sala de reuniões (a secretária fica guardada)
   const meeting = desk.filter((p) => p.subagents > 0).slice(0, MEETING_MAX);
+  // um bastidor por comando em execução, mais um vermelho por projeto com um comando que falhou
+  const racks = desk.flatMap((p) => [
+    ...(p.commands || []).map((c) => ({ project: p.displayName, cmd: c.label.replace(/^A correr /, ''), failed: false })),
+    ...(p.lastError && COMMAND_TOOL.test(p.lastError.tool) ? [{ project: p.displayName, cmd: 'falhou', failed: true }] : []),
+  ]).slice(0, RACKS_MAX);
   return {
-    desk, archived, archivedExtra: all.length - archived.length, meeting,
-    caps: { archive: up4(archived.length), meeting: meeting.length, servers: 0 },
+    desk, archived, archivedExtra: all.length - archived.length, meeting, racks,
+    caps: { archive: up4(archived.length), meeting: meeting.length, servers: up4(racks.length) },
   };
 }
 
@@ -221,6 +227,7 @@ async function doApply(st) {
     reactTo(p, w);
   }
   for (const s of office.stations) if (![...seatOf.values()].some((v) => `${v.zone}#${v.seat}` === s.key)) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); }
+  office.setRacks(rooms.racks);
   office.drawMeeting(rooms.meeting.map((p) => ({ name: p.displayName, n: p.subagents })));
   office.setTrophies(rooms.archived.map((p) => ({ name: p.displayName, color: look(p).accent || look(p).shirt })), rooms.archivedExtra);
   await Promise.all(pending);

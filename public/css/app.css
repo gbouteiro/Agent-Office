@@ -284,3 +284,8 @@ a.btn { color: inherit; }
 .trophy-tag.more { border-left-color: var(--ink-3); }
 .labels-off .trophy-tag { display: none; }
 body.focus-mode .room-sign, body.focus-mode .trophy-tag { opacity: .35; }
+.rack-tag { font: 500 9.5px var(--mono, monospace); background: #1c2230; color: #c9f5d9; padding: 2px 6px; border-radius: 5px; border-left: 3px solid #5bff9a; white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; display: flex; flex-direction: column; line-height: 1.25; }
+.rack-tag b { font: 600 9.5px var(--sans); color: #fbf6ee; overflow: hidden; text-overflow: ellipsis; }
+.rack-tag.fail { border-left-color: #ff4d4d; color: #ffc2c2; }
+.labels-off .rack-tag { display: none; }
+body.focus-mode .rack-tag { opacity: .35; }

@@ -131,6 +131,7 @@ export class Office {
       done: new THREE.MeshBasicMaterial({ map: this.makeDoneTex() }),
     };
     this.signs = [];
+    this.rooms = []; this.racks = []; this.hall = null;
     this.tvCanvas = document.createElement('canvas'); this.tvCanvas.width = 512; this.tvCanvas.height = 288;
     this.tvTex = new THREE.CanvasTexture(this.tvCanvas); this.tvTex.colorSpace = THREE.SRGBColorSpace;
   }
@@ -187,6 +188,11 @@ export class Office {
     this.codeTex.needsUpdate = true;
     const blink = (performance.now() / 300 | 0) % 2;
     for (const s of this.stations) if (s.decor?.userData.leds) s.decor.userData.leds.forEach((l, i) => { l.visible = !!((i + blink) % 2) || i === 0; });
+    // bastidores: a correr pisca ao acaso, se falhou pisca tudo a vermelho
+    for (const r of this.racks) {
+      if (r.state === 'run') for (const l of r.leds) l.visible = Math.random() > .3;
+      else if (r.state === 'fail') for (const l of r.leds) l.visible = !!blink;
+    }
     // anel a piscar quando alguém precisa de ti
     for (const s of this.stations) if (s.status === 'attention') s.ring.material.opacity = .45 + .4 * Math.abs(Math.sin(performance.now() / 300));
   }
@@ -203,6 +209,7 @@ export class Office {
     this.lowpoly.clear();
     for (const s of this.signs) s.element.remove();
     this.trophyGroup?.traverse((o) => { if (o.isCSS2DObject) o.element.remove(); });
+    for (const r of this.racks || []) r.tag?.element.remove();
     this.signs = []; this.stations = []; this.loungeSpots = []; this.lights = [];
     const single = spec.length === 1;
     // colunas e filas de cada zona
@@ -400,6 +407,7 @@ export class Office {
   roomDepth(id, cap) {
     if (id === 'arquivo') return Math.max(4.4, (cap / 2) * ARQ_COL + 1.8);
     if (id === 'reunioes') return Math.max(4.4, 1.6 + Math.ceil(cap / 2) * 2.7);
+    if (id === 'servidores') return Math.max(4.4, 1.6 + Math.ceil(cap / 4) * 1.5);
     return 4.4;
   }
 
@@ -440,7 +448,45 @@ export class Office {
         for (const st of seats) add(piece('chairDesk'), st.pos.x, 0, st.pos.z, st.face);
         this.meetingTables.push(seats);
       }
+    } else if (r.id === 'servidores') this.furnishServers(r);
+  }
+
+  // bastidores: filas de 4 com os LEDs virados para a frente (para a câmara)
+  furnishServers(r) {
+    const body = new THREE.MeshStandardMaterial({ color: '#22262d', roughness: .55, metalness: .3 });
+    const trim = new THREE.MeshStandardMaterial({ color: '#3a404a', roughness: .5 });
+    for (let i = 0; i < r.cap; i++) {
+      const col = (i / 4) | 0, j = i % 4;
+      const x = r.x0 + 1.75 + j * 1.15, z = r.z0 + .8 + col * 1.5;
+      const g = new THREE.Group(); g.position.set(x, 0, z);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(.6, 1.9, .7), body); b.position.y = .95; b.castShadow = b.receiveShadow = true;
+      const front = new THREE.Mesh(new THREE.BoxGeometry(.5, 1.75, .02), trim.clone()); front.position.set(0, .95, .36);
+      g.add(b, front);
+      const leds = [];
+      for (let k = 0; k < 6; k++) {
+        const led = new THREE.Mesh(new THREE.BoxGeometry(.34, .04, .02), new THREE.MeshBasicMaterial({ color: '#4a4f57' }));
+        led.position.set(0, .35 + k * .25, .375); g.add(led); leds.push(led);
+      }
+      this.lowpoly.add(g);
+      this.racks.push({ group: g, leds, front, state: 'off', tag: null });
     }
+    this.rackKey = '';
+  }
+
+  // items = [{ project, cmd, failed }]: verde a correr, vermelho se falhou, apagado se não há nada
+  setRacks(items) {
+    const key = JSON.stringify(items); if (key === this.rackKey) return; this.rackKey = key;
+    this.racks.forEach((r, i) => {
+      const it = items[i];
+      r.state = it ? (it.failed ? 'fail' : 'run') : 'off';
+      r.front.material.color.set(r.state === 'fail' ? '#7a2226' : '#3a404a');
+      for (const l of r.leds) { l.material.color.set(r.state === 'fail' ? '#ff4d4d' : r.state === 'run' ? '#5bff9a' : '#4a4f57'); l.visible = true; }
+      if (r.tag) { r.tag.element.remove(); r.group.remove(r.tag); r.tag = null; }
+      if (!it) return;
+      const el = document.createElement('div'); el.className = 'rack-tag' + (it.failed ? ' fail' : '');
+      el.innerHTML = '<b></b><span></span>'; el.querySelector('b').textContent = it.project; el.querySelector('span').textContent = it.cmd;
+      r.tag = new CSS2DObject(el); r.tag.position.set(0, 2.05, 0); r.tag.center.set(.5, 1); r.group.add(r.tag);
+    });
   }
 
   // reunião i: lugar do trabalhador e dos estagiários
