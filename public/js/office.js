@@ -2,10 +2,16 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { piece } from './assets.js';
+import { FRONT_ROOMS, FRONT_DEPTH, buildFrontRoom } from './rooms.js';
 
 export const DESK_DX = 2.5;   // espaço entre secretárias (x)
 export const DESK_DZ = 3.0;   // espaço entre filas (z)
 
+const RIGHT_ROOMS = [
+  { id: 'arquivo', name: 'Arquivo', cap: 'archive', color: '#e9dcc4' },
+  { id: 'reunioes', name: 'Sala de reuniões', cap: 'meeting', color: '#d5dde6' },
+  { id: 'servidores', name: 'Sala de servidores', cap: 'servers', color: '#b9bdc4' },
+];
 const ARQ_COL = .9, ARQ_LEVELS = [.98, 1.58]; // arquivo: largura de cada coluna da estante e altura das prateleiras
 const STATUS_COLORS = { working: '#3f9b6b', paused: '#d9a23f', idle: '#8d8a86', done: '#4f7fd1', attention: '#e8692c' };
 const ZONE_COLORS = ['#d9774b', '#4f7fd1', '#3f9b6b', '#8a5cc2', '#c9a227', '#c2485d'];
@@ -131,7 +137,7 @@ export class Office {
       done: new THREE.MeshBasicMaterial({ map: this.makeDoneTex() }),
     };
     this.signs = [];
-    this.rooms = []; this.racks = []; this.hall = null;
+    this.rooms = []; this.racks = []; this.hall = null; this.front = {};
     this.tvCanvas = document.createElement('canvas'); this.tvCanvas.width = 512; this.tvCanvas.height = 288;
     this.tvTex = new THREE.CanvasTexture(this.tvCanvas); this.tvTex.colorSpace = THREE.SRGBColorSpace;
   }
@@ -172,6 +178,7 @@ export class Office {
 
   // anima as linhas de código dos ecrãs (barato: 8 fps) e os objetos das secretárias
   tickScreens(dt) {
+    this.tickRooms(dt);
     this.codeScroll += dt * 26;
     for (const s of this.stations) if (s.decor?.userData.spin) s.decor.userData.spin.rotation.y += dt * .6;
     if ((this._acc = (this._acc || 0) + dt) < 0.12) return;
@@ -200,12 +207,14 @@ export class Office {
   // (re)constrói o escritório. spec = [{ zone, seats }] — uma zona por grupo de secretárias;
   // rooms = { archive, meeting, servers } — lugares de cada divisão (0 = a divisão não existe)
   build(spec, rooms = {}) {
-    this.build_(spec);
+    // o open space tem pelo menos a profundidade da coluna de salas à direita
+    const col = RIGHT_ROOMS.reduce((n, d) => n + this.roomDepth(d.id, rooms[d.cap] || 0), 0);
+    this.build_(spec, col);
     this.buildRooms(rooms);
     return this.bounds;
   }
 
-  build_(spec) {
+  build_(spec, minDepth = 0) {
     this.lowpoly.clear();
     for (const s of this.signs) s.element.remove();
     this.trophyGroup?.traverse((o) => { if (o.isCSS2DObject) o.element.remove(); });
@@ -225,7 +234,7 @@ export class Office {
     const rows = Math.max(...clusters.map((c) => c.rows));
     const deskL = clusters[0].x0, deskR = clusters[clusters.length - 1].x0 + (clusters[clusters.length - 1].cols - 1) * DESK_DX;
     const xMin = deskL - 2.6, loungeX0 = deskR + 2.2, xMax = loungeX0 + 5.4;
-    const zMin = -2.9, zMax = Math.max((rows - 1) * DESK_DZ + 2.6, 6.2);
+    const zMin = -2.9, zMax = Math.max((rows - 1) * DESK_DZ + 2.6, 6.2, zMin + minDepth);
     this.bounds = { xMin, xMax, zMin, zMax, rows };
     const W = xMax - xMin, D = zMax - zMin, cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
 
@@ -303,10 +312,11 @@ export class Office {
     const sofa = piece('loungeSofa'); sofa.position.set(lx + 1.75, 0, 2.4); sofa.rotation.y = -Math.PI / 2; this.lowpoly.add(sofa);
     const table = piece('tableCoffee'); table.position.set(lx, 0, 2.4); table.rotation.y = Math.PI / 2; this.lowpoly.add(table);
     const arm = piece('loungeChairRelax'); arm.position.set(lx - 1.6, 0, 3.6); arm.rotation.y = Math.PI * .75; this.lowpoly.add(arm);
-    for (let k = 0; k < 3; k++) { const cab = piece('kitchenCabinet'); cab.position.set(loungeX0 + .9 + k * .87, 0, zMin + .45); this.lowpoly.add(cab); }
-    const fridge = piece('kitchenFridgeBuiltIn'); fridge.position.set(loungeX0 + .9 + 3 * .87, 0, zMin + .45); this.lowpoly.add(fridge);
-    const coffee = piece('kitchenCoffeeMachine'); coffee.position.set(loungeX0 + 1.75, .9, zMin + .4); this.lowpoly.add(coffee);
-    const radio = piece('radio'); radio.position.set(loungeX0 + .85, .9, zMin + .4); this.lowpoly.add(radio);
+    // a cozinha passou para a copa: aqui fica um aparador com o rádio e uma estante
+    const side = piece('kitchenCabinet'); side.position.set(loungeX0 + 1.0, 0, zMin + .45); this.lowpoly.add(side);
+    const radio = piece('radio'); radio.position.set(loungeX0 + .85, side.userData.size.y, zMin + .4); this.lowpoly.add(radio);
+    const sp = piece('plantSmall2'); sp.position.set(loungeX0 + 1.25, side.userData.size.y, zMin + .4); this.lowpoly.add(sp);
+    const bc4 = piece('bookcaseClosedWide'); bc4.position.set(loungeX0 + 2.9, 0, zMin + .3); this.lowpoly.add(bc4);
     const bc1 = piece('bookcaseClosedWide'); bc1.position.set(xMin + .3, 0, zMax - 1.4); bc1.rotation.y = Math.PI / 2; this.lowpoly.add(bc1);
     const bc2 = piece('bookcaseOpen'); bc2.position.set(deskL - 1.6, 0, zMin + .3); this.lowpoly.add(bc2);
     const bc3 = piece('bookcaseOpen'); bc3.position.set(deskR + 1.4, 0, zMin + .3); this.lowpoly.add(bc3);
@@ -316,11 +326,9 @@ export class Office {
     const lampLight = new THREE.PointLight('#ffc98a', 6, 6, 1.6); lampLight.position.set(lx + 1.8, 1.7, 4.0); lampLight.userData.base = 6;
     this.lowpoly.add(lampLight); this.lights.push(lampLight);
 
-    // sítios para as pausas: café, conversa, regar plantas, janela
-    const coffeeSpot = new THREE.Vector3(loungeX0 + 1.75, 0, zMin + 1.35);
+    // sítios para as pausas: conversa, regar plantas, janela (o café e o frigorífico estão na copa)
     this.loungeSpots.push(
-      { pos: coffeeSpot, face: Math.PI, mode: 'interact', kind: 'cafe' },
-      { pos: new THREE.Vector3(loungeX0 + 3.2, 0, zMin + 1.3), face: Math.PI * 1.1, mode: 'interact', kind: 'frigorifico' },
+      { pos: new THREE.Vector3(loungeX0 + 1.0, 0, zMin + 1.25), face: Math.PI, mode: 'interact', kind: 'radio' },
       { pos: new THREE.Vector3(lx - 1.05, 0, 1.75), face: Math.PI * .6, mode: 'stand', kind: 'sala' },
       { pos: new THREE.Vector3(lx + .9, 0, 1.2), face: -Math.PI * .3, mode: 'stand', kind: 'sala' },
       { pos: new THREE.Vector3(loungeX0 - .25, 0, zMin + 1.05), face: Math.PI * .9, mode: 'interact', kind: 'planta' },
@@ -334,74 +342,112 @@ export class Office {
   }
 
   // ------------------------------------------------ corredor e divisões
-  // À direita do open space: um corredor ao longo da profundidade e, do outro lado, as salas
-  // empilhadas a partir da parede do fundo. Paredes baixas para se ver lá dentro.
+  // À direita do open space: corredor vertical com o arquivo, a sala de reuniões e a de servidores.
+  // À frente: corredor horizontal com a receção, a biblioteca, a copa, a sala de jogos e o ginásio.
+  // Os dois corredores encontram-se no canto. Paredes baixas para se ver lá dentro.
   buildRooms(caps) {
-    this.rooms = []; this.hall = null;
+    this.rooms = []; this.hall = null; this.front = {};
     this.main = { ...this.bounds }; // o open space, antes de lhe juntar o corredor e as salas
     this.trophySlots = []; this.meetingTables = []; this.racks = [];
     this.trophyGroup = null; this.tv = null;
-    const defs = [
-      { id: 'arquivo', name: 'Arquivo', cap: caps.archive || 0, color: '#e9dcc4' },
-      { id: 'reunioes', name: 'Sala de reuniões', cap: caps.meeting || 0, color: '#d5dde6' },
-      { id: 'servidores', name: 'Sala de servidores', cap: caps.servers || 0, color: '#b9bdc4' },
-    ].filter((d) => d.cap > 0);
-    if (!defs.length) return;
-    const b = this.bounds;
+    const b = this.bounds, m = this.main;
     const HW = 2.2, RW = 6.2, LOW = 1.1, H = 3.1, T = .14, DOOR = 1.3;
-    const hx0 = b.xMax, hx1 = hx0 + HW, rx0 = hx1, rx1 = rx0 + RW;
-    let z = b.zMin;
-    for (const d of defs) {
-      const depth = this.roomDepth(d.id, d.cap);
-      const r = { ...d, x0: rx0, x1: rx1, z0: z, z1: z + depth };
-      r.door = { z: z + depth / 2 };
-      r.doorIn = new THREE.Vector3(rx0 + .9, 0, r.door.z);
+    const hx0 = m.xMax, hx1 = hx0 + HW, rx0 = hx1, rx1 = rx0 + RW;
+    const hz0 = m.zMax, hz1 = hz0 + HW, fz0 = hz1, fz1 = fz0 + FRONT_DEPTH;
+
+    // coluna da direita: a última sala estica até ao corredor da frente
+    let z = m.zMin;
+    RIGHT_ROOMS.forEach((d, i) => {
+      const cap = Math.max(1, caps[d.cap] || 0);
+      const depth = i === RIGHT_ROOMS.length - 1 ? m.zMax - z : this.roomDepth(d.id, cap);
+      const r = { ...d, cap, side: 'right', x0: rx0, x1: rx1, z0: z, z1: z + depth };
+      r.door = { x: rx0, z: z + depth / 2 };
+      r.doorIn = new THREE.Vector3(rx0 + .9, 0, r.door.z); r.doorOut = new THREE.Vector3((hx0 + hx1) / 2, 0, r.door.z);
       this.rooms.push(r); z += depth;
+    });
+    // fila da frente, da esquerda para a direita
+    let x = m.xMin;
+    for (const d of FRONT_ROOMS) {
+      const r = { ...d, side: 'front', x0: x, x1: x + d.width, z0: fz0, z1: fz1 };
+      r.door = { x: x + d.width / 2, z: fz0 };
+      r.doorIn = new THREE.Vector3(r.door.x, 0, fz0 + .9); r.doorOut = new THREE.Vector3(r.door.x, 0, (hz0 + hz1) / 2);
+      this.rooms.push(r); x += d.width;
     }
-    const zEnd = Math.max(z, b.zMax);
-    this.hall = { x0: hx0, x1: hx1, x: (hx0 + hx1) / 2 };
+    const xEnd = Math.max(rx1, x);
+    this.hall = { x0: hx0, x1: hx1, x: (hx0 + hx1) / 2, z0: hz0, z1: hz1, z: (hz0 + hz1) / 2, xEnd };
 
     const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .9, ...o });
-    const box = (w, h, d, mat, x, y, zz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, zz); m.castShadow = m.receiveShadow = true; this.lowpoly.add(m); return m; };
-    const plane = (w, d, mat, x, zz, y = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat); m.rotation.x = -Math.PI / 2; m.position.set(x, y, zz); m.receiveShadow = true; this.lowpoly.add(m); return m; };
+    const box = (w, h, d, mat, x, y, zz) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); o.position.set(x, y, zz); o.castShadow = o.receiveShadow = true; this.lowpoly.add(o); return o; };
+    const plane = (w, d, mat, x, zz, y = 0) => { const o = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat); o.rotation.x = -Math.PI / 2; o.position.set(x, y, zz); o.receiveShadow = true; this.lowpoly.add(o); return o; };
 
-    // chão do corredor (mosaico) e base
+    // chão dos corredores (mosaico) e base
     const tile = document.createElement('canvas'); tile.width = tile.height = 64;
     const tg = tile.getContext('2d'); tg.fillStyle = '#d9d2c5'; tg.fillRect(0, 0, 64, 64); tg.strokeStyle = 'rgba(90,70,50,.18)'; tg.lineWidth = 2; tg.strokeRect(1, 1, 62, 62);
-    const tileTex = new THREE.CanvasTexture(tile); tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping; tileTex.colorSpace = THREE.SRGBColorSpace;
-    tileTex.repeat.set(HW / .8, (zEnd - b.zMin) / .8);
-    plane(HW, zEnd - b.zMin, M('#ffffff', { map: tileTex }), (hx0 + hx1) / 2, (b.zMin + zEnd) / 2);
-    // base: debaixo do corredor (até ao fim) e das salas (só até à última)
+    const tileMat = (w, d) => { const t = new THREE.CanvasTexture(tile); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(w / .8, d / .8); return M('#ffffff', { map: t }); };
+    plane(HW, hz0 - m.zMin, tileMat(HW, hz0 - m.zMin), (hx0 + hx1) / 2, (m.zMin + hz0) / 2);
+    plane(xEnd - m.xMin, HW, tileMat(xEnd - m.xMin, HW), (m.xMin + xEnd) / 2, (hz0 + hz1) / 2);
     const slabMat = M('#5b4636', { roughness: 1 });
-    box(HW + .15, .5, zEnd - b.zMin + .3, slabMat, (hx0 + hx1) / 2 - .075, -.26, (b.zMin + zEnd) / 2).castShadow = false;
-    box(RW + .15, .5, z - b.zMin + .3, slabMat, (rx0 + rx1) / 2 + .075, -.26, (b.zMin + z) / 2).castShadow = false;
-    // parede do fundo continua por cima do corredor e da primeira sala
-    const wallMat = M('#efe5d6', { roughness: .95 }), lowMat = M('#e4d8c5', { roughness: .95 }), frameMat = M('#3d3530', { roughness: .6 });
-    box(HW + RW + T, H, T, wallMat, (hx0 + rx1) / 2, H / 2, b.zMin - T / 2);
-    // parede exterior direita (baixa)
-    box(T, LOW, z - b.zMin, lowMat, rx1 + T / 2, LOW / 2, (b.zMin + z) / 2);
+    const slab = (x0, x1, z0, z1) => { box(x1 - x0, .5, z1 - z0, slabMat, (x0 + x1) / 2, -.26, (z0 + z1) / 2).castShadow = false; };
+    slab(hx0, rx1 + .15, m.zMin - .15, hz0);
+    slab(m.xMin - .15, xEnd + .15, hz0, fz1 + .15);
 
+    const wallMat = M('#efe5d6', { roughness: .95 }), lowMat = M('#e4d8c5', { roughness: .95 }), frameMat = M('#3d3530', { roughness: .6 });
+    // parede do fundo continua por cima do corredor e da primeira sala; exterior direito baixo
+    box(HW + RW + T, H, T, wallMat, (hx0 + rx1) / 2, H / 2, m.zMin - T / 2);
+    box(T, LOW, hz0 - m.zMin, lowMat, rx1 + T / 2, LOW / 2, (m.zMin + hz0) / 2);
+    // pontas do corredor da frente
+    box(T, LOW, HW, lowMat, m.xMin - T / 2, LOW / 2, (hz0 + hz1) / 2);
+    box(T, LOW, HW + FRONT_DEPTH, lowMat, xEnd + T / 2, LOW / 2, (hz0 + fz1) / 2);
+    if (xEnd > rx1 + .01) box(xEnd - rx1, LOW, T, lowMat, (rx1 + xEnd) / 2, LOW / 2, hz0);
+
+    // parede com porta: ao longo de z (sala da direita) ou de x (sala da frente)
+    const doorWall = (r) => {
+      if (r.side === 'right') {
+        const a1 = r.door.z - DOOR / 2, c0 = r.door.z + DOOR / 2;
+        box(T, LOW, a1 - r.z0, lowMat, rx0, LOW / 2, (r.z0 + a1) / 2); box(T, LOW, r.z1 - c0, lowMat, rx0, LOW / 2, (c0 + r.z1) / 2);
+        for (const dz of [a1, c0]) box(T + .04, 2.3, .1, frameMat, rx0, 1.15, dz);
+        box(T + .04, .12, DOOR + .1, frameMat, rx0, 2.3, r.door.z);
+      } else {
+        const a1 = r.door.x - DOOR / 2, c0 = r.door.x + DOOR / 2;
+        box(a1 - r.x0, LOW, T, lowMat, (r.x0 + a1) / 2, LOW / 2, fz0); box(r.x1 - c0, LOW, T, lowMat, (c0 + r.x1) / 2, LOW / 2, fz0);
+        for (const dx of [a1, c0]) box(.1, 2.3, T + .04, frameMat, dx, 1.15, fz0);
+        box(DOOR + .1, .12, T + .04, frameMat, r.door.x, 2.3, fz0);
+      }
+    };
     for (const r of this.rooms) {
-      plane(RW, r.z1 - r.z0, M(r.color), (rx0 + rx1) / 2, (r.z0 + r.z1) / 2, .002);
-      // parede do lado do corredor, com porta
-      const a0 = r.z0, a1 = r.door.z - DOOR / 2, c0 = r.door.z + DOOR / 2, c1 = r.z1;
-      box(T, LOW, a1 - a0, lowMat, rx0, LOW / 2, (a0 + a1) / 2);
-      box(T, LOW, c1 - c0, lowMat, rx0, LOW / 2, (c0 + c1) / 2);
-      for (const dz of [a1, c0]) box(T + .04, 2.3, .1, frameMat, rx0, 1.15, dz);
-      box(T + .04, .12, DOOR + .1, frameMat, rx0, 2.3, r.door.z);
-      // divisória com a sala seguinte (ou fecho da última)
-      box(RW, LOW, T, lowMat, (rx0 + rx1) / 2, LOW / 2, r.z1);
+      if (r.side === 'right') {
+        plane(RW, r.z1 - r.z0, M(r.color), (rx0 + rx1) / 2, (r.z0 + r.z1) / 2, .002);
+        box(RW, LOW, T, lowMat, (rx0 + rx1) / 2, LOW / 2, r.z1);
+      } else {
+        // parede da frente e divisória à direita; a primeira sala fecha também à esquerda (com a entrada, se tiver)
+        box(r.x1 - r.x0, LOW, T, lowMat, (r.x0 + r.x1) / 2, LOW / 2, fz1);
+        box(T, LOW, FRONT_DEPTH, lowMat, r.x1, LOW / 2, (fz0 + fz1) / 2);
+        if (r.x0 === m.xMin) {
+          if (r.entrance) {
+            const e0 = fz0 + r.entrance - .78, e1 = fz0 + r.entrance + .78;
+            box(T, LOW, e0 - fz0, lowMat, r.x0, LOW / 2, (fz0 + e0) / 2); box(T, LOW, fz1 - e1, lowMat, r.x0, LOW / 2, (e1 + fz1) / 2);
+          } else box(T, LOW, FRONT_DEPTH, lowMat, r.x0, LOW / 2, (fz0 + fz1) / 2);
+        }
+      }
+      doorWall(r);
       // placa por cima da porta: clicar leva a câmara até lá
       const el = document.createElement('button'); el.className = 'room-sign'; el.type = 'button'; el.textContent = r.name;
       el.addEventListener('pointerdown', (e) => e.stopPropagation());
       el.addEventListener('click', () => this.onRoomClick?.(r));
-      const sign = new CSS2DObject(el); sign.position.set(rx0, 2.75, r.door.z);
+      const sign = new CSS2DObject(el); sign.position.set(r.door.x, 2.75, r.door.z);
       this.lowpoly.add(sign); this.signs.push(sign);
-      const pl = new THREE.PointLight('#ffe2b8', 7, 8, 1.4); pl.position.set((rx0 + rx1) / 2, 2.6, (r.z0 + r.z1) / 2);
-      pl.userData.base = 7; this.lowpoly.add(pl); this.lights.push(pl);
-      this.furnishRoom(r);
+      const pl = new THREE.PointLight('#ffe2b8', 6, 8, 1.4); pl.position.set((r.x0 + r.x1) / 2, 2.6, (r.z0 + r.z1) / 2);
+      pl.userData.base = 6; this.lowpoly.add(pl); this.lights.push(pl);
+      if (r.side === 'right') this.furnishRoom(r);
+      else {
+        r.inst = buildFrontRoom(this, r, r); this.front[r.id] = r;
+        // a copa entra nas pausas normais (café, água, frigorífico, mesas)
+        if (r.id === 'copa') this.loungeSpots.push(...r.inst.spots);
+      }
     }
-    b.xMax = rx1 + T; b.zMax = zEnd;
+    b.xMax = xEnd + T; b.zMax = fz1 + T;
+    // a receção tem uma porta para a rua: o pátio lá fora conta para a câmara
+    b.xMin = Math.min(b.xMin, m.xMin - 2.6);
   }
 
   // profundidade de cada sala conforme o que tem lá dentro
@@ -545,29 +591,57 @@ export class Office {
   }
 
   roomAt(p) {
-    if (!this.hall || p.x < this.hall.x1 - .01) return null;
-    return this.rooms.find((r) => p.z >= r.z0 && p.z <= r.z1) || null;
+    return this.rooms.find((r) => p.x >= r.x0 && p.x <= r.x1 && p.z >= r.z0 && p.z <= r.z1) || null;
   }
+  isOutside(p) { return !!this.front.rececao && p.x < this.main.xMin - .05; }
 
-  // caminho a pé: corredor entre as filas de secretárias e, para as salas, o corredor lateral e a porta
+  // caminho a pé: corredor entre as filas de secretárias, os dois corredores das salas e as portas.
+  // Do open space sai-se sempre pelo corredor da direita (as filas de secretárias não deixam passar para a frente).
   route(from, to) {
     const V = (x, z) => new THREE.Vector3(x, 0, z);
     const aisle = (p) => Math.max(Math.round((p.z - 1.75) / DESK_DZ) * DESK_DZ + 1.75, p.z);
+    const h = this.hall;
+    const pts = [];
+    // vindo da rua: entra pela porta da receção
+    if (this.isOutside(from)) {
+      const rc = this.front.rececao.inst;
+      return [rc.entranceIn.clone(), ...this.route(rc.entranceIn, to)];
+    }
     const rf = this.roomAt(from), rt = this.roomAt(to);
     if (rf && rf === rt) return [to.clone()];
-    const hx = this.hall?.x;
-    const pts = [];
-    if (rf) pts.push(rf.doorIn.clone(), V(hx, rf.door.z));
-    else { const a = aisle(from); pts.push(V(from.x, a)); if (rt) pts.push(V(hx, a)); }
-    if (rt) pts.push(V(hx, rt.door.z), rt.doorIn.clone());
+    if (!h) return [to.clone()];
+    // ponto no corredor e como lá chegar
+    const onV = (p) => Math.abs(p.x - h.x) < .01, onH = (p) => Math.abs(p.z - h.z) < .01, corner = V(h.x, h.z);
+    const along = (a, c) => ((onV(a) && onV(c)) || (onH(a) && onH(c)) ? [c] : [corner, c]);
+    let cur;
+    if (rf) { pts.push(rf.doorIn.clone(), rf.doorOut.clone()); cur = rf.doorOut; }
     else {
-      const a = rf ? aisle(to) : pts[0].z;
-      if (rf) pts.push(V(hx, a));
-      pts.push(V(to.x, a));
+      const a = aisle(from); pts.push(V(from.x, a));
+      if (!rt) { pts.push(V(to.x, a), to.clone()); return pts; }
+      cur = V(h.x, a); pts.push(cur);
     }
+    if (rt) pts.push(...along(cur, rt.doorOut), rt.doorIn.clone());
+    else { const a = aisle(to); const c = V(h.x, a); pts.push(...along(cur, c), V(to.x, a)); }
     pts.push(to.clone());
     return pts;
   }
+
+  // ocupação dos lugares das salas da frente (para as animações): actors() = [{ pos, still }]
+  tickRooms(dt) {
+    if (!this.front) return;
+    this._rt = (this._rt || 0) + dt;
+    const t = this._rt;
+    if ((this._occAcc = (this._occAcc || 0) + dt) > .2 || !this._actors) { this._occAcc = 0; this._actors = this.actors?.() || []; }
+    const actors = this._actors;
+    for (const r of Object.values(this.front)) {
+      const spots = r.inst.spots;
+      const occ = (i) => { const s = spots[i]; return !!s && actors.some((a) => a.still && (a.pos.x - s.pos.x) ** 2 + (a.pos.z - s.pos.z) ** 2 < .1); };
+      const near = (x, z, rad) => actors.some((a) => (a.pos.x - r.x0 - x) ** 2 + (a.pos.z - r.z0 - z) ** 2 < rad * rad);
+      r.inst.tick(dt, t, occ, near);
+    }
+  }
+  updateRooms(data) { for (const r of Object.values(this.front || {})) r.inst.update?.(data); }
+  frontRoom(id) { return this.front?.[id]?.inst || null; }
 
   makeStation(i, x, z) {
     const g = new THREE.Group(); g.position.set(x, 0, z); g.name = 'station-' + i;
