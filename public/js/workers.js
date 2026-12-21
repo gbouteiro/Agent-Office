@@ -16,6 +16,9 @@ const HUMAN = {
   clips: { sit: 'HumanArmature|Man_Sitting', idle: 'HumanArmature|Man_Idle', walk: 'HumanArmature|Man_Walk', cheer: 'HumanArmature|Man_Clapping', interact: 'HumanArmature|Man_Standing' },
   sitOffset: new THREE.Vector3(0, .02, .05), labelStand: 1.62, labelSit: 1.42,
 };
+// estagiários à volta da secretária (coordenadas da secretária)
+const DESK_INTERNS = [[-.75, .9, .6], [.85, 1.05, -.6], [-.9, -.15, 1.2]]
+  .map(([x, z, r]) => ({ pos: new THREE.Vector3(x, 0, z), face: Math.PI + r, sit: false }));
 export const kitFor = (model) => (model === 'base_human' ? HUMAN : MINI);
 
 export const MODEL_LABELS = {
@@ -102,6 +105,9 @@ function makeMug(look) {
 }
 
 export class Worker {
+  // caminho a pé entre dois pontos; o escritório substitui isto pelo seu encaminhamento
+  static route = (from, to) => [to.clone()];
+
   constructor(project, look) {
     this.id = project.id;
     this.group = new THREE.Group(); this.group.name = 'worker-' + project.id;
@@ -200,7 +206,8 @@ export class Worker {
   }
 
   placeMug() {
-    if (!this.mug || !this.station) return;
+    if (!this.mug) return;
+    if (!this.station) { this.mug.parent?.remove(this.mug); return; }
     this.station.group.add(this.mug); this.mug.position.set(.42, this.station.deskTop, .2);
   }
 
@@ -229,6 +236,8 @@ export class Worker {
 
   goalFor(project, station, spot) {
     const st = project.status;
+    // salas (arquivo, reuniões): o lugar é decidido pelo escritório
+    if (spot?.force) return { pos: spot.pos.clone(), face: spot.face, mode: spot.mode };
     if (Date.now() < this.flashUntil) return { pos: station.standPos.clone(), face: .35, mode: 'cheer' };
     if (st === 'working' || st === 'idle') return { pos: station.chairPos.clone(), face: Math.PI, mode: 'sit' };
     if (st === 'done') return { pos: station.standPos.clone(), face: .35, mode: 'cheer' };
@@ -236,16 +245,22 @@ export class Worker {
   }
 
   // decide para onde vai e o que faz conforme o estado do projeto
-  setState(project, station, spot) {
+  // station pode ser null (projetos arquivados não têm secretária);
+  // internHost = { group, seats:[{pos,face,sit}] } onde ficam os estagiários (por omissão, à volta da secretária)
+  setState(project, station, spot, internHost = null) {
     this.project = project; this.station = station; this.spot = spot;
     const st = project.status;
     const goal = this.goalFor(project, station, spot);
     const changed = !this.target || !this.target.pos.equals(goal.pos) || this.target.mode !== goal.mode;
     this.target = goal;
-    station.setScreen(st === 'working' ? 'code' : st === 'done' ? 'done' : st === 'paused' ? 'paused' : 'off');
-    station.setStatus(project.attention === 'permission' ? 'attention' : st);
+    station?.setScreen(st === 'working' ? 'code' : st === 'done' ? 'done' : st === 'paused' ? 'paused' : 'off');
+    station?.setStatus(project.attention === 'permission' ? 'attention' : st);
     this.placeMug();
     this.updateLabel(project);
+    const host = internHost || (station ? { key: 'mesa:' + station.key, group: station.group, seats: DESK_INTERNS } : null);
+    const moved = host?.key !== this.internHost?.key;
+    this.internHost = host;
+    if (moved) this.interns.forEach((it, i) => this.placeIntern(it, i));
     this.setInterns(Math.min(3, project.subagents || 0));
     if (!changed) return;
     if (!this.placed) { this.teleport(); return; }
@@ -254,7 +269,7 @@ export class Worker {
 
   // celebração curta quando uma tarefa acaba
   celebrate(seconds = 4.5) {
-    if (!this.project || !this.station) return;
+    if (!this.project || !this.station || this.spot?.force) return;
     this.flashUntil = Date.now() + seconds * 1000;
     this.setState(this.project, this.station, this.spot);
     clearTimeout(this._flashT);
@@ -270,12 +285,8 @@ export class Worker {
 
   planPath(to) {
     const from = this.group.position.clone();
-    // sai da cadeira para o corredor, atravessa, e entra no destino
-    const pts = [];
-    const fromAisle = Math.round((from.z - 1.75) / 3) * 3 + 1.75;
-    pts.push(new THREE.Vector3(from.x, 0, Math.max(fromAisle, from.z)));
-    pts.push(new THREE.Vector3(to.x, 0, pts[0].z));
-    pts.push(to.clone());
+    // o escritório sabe o caminho (corredores, portas das salas)
+    const pts = Worker.route(from, to);
     this.path = pts.filter((p, i) => i === pts.length - 1 || p.distanceTo(i ? pts[i - 1] : from) > .05);
     this.mode = 'walk'; this.applyPose();
   }
@@ -326,18 +337,26 @@ export class Worker {
       if (!this.interns.includes(slot)) return;
       const m = cloneSkinned(gltf.scene); m.scale.setScalar(MINI.scale * .62);
       m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.material = o.material.clone(); } });
-      slot.group.add(m);
+      slot.group.add(m); slot.model = m;
       slot.mixer = new THREE.AnimationMixer(m);
-      const clip = gltf.animations.find((a) => a.name === (i % 2 ? 'interact-right' : 'idle'));
-      if (clip) slot.mixer.clipAction(clip).play();
-      slot.mixer.setTime(i * .7);
+      const act = (name) => { const c = gltf.animations.find((a) => a.name === name); return c ? slot.mixer.clipAction(c) : null; };
+      slot.stand = act(i % 2 ? 'interact-right' : 'idle'); slot.sit = act('sit');
       const tag = document.createElement('div'); tag.className = 'intern-tag'; tag.textContent = 'subagente';
       const t = new CSS2DObject(tag); t.position.set(0, .95, 0); t.center.set(.5, 1); slot.group.add(t);
       slot.tag = tag;
-      this.station?.group.add(slot.group);
-      const offs = [[-.75, .9, .6], [.85, 1.05, -.6], [-.9, -.15, 1.2]][i];
-      slot.group.position.set(offs[0], 0, offs[1]); slot.group.rotation.y = Math.PI + offs[2];
+      this.placeIntern(slot, i);
     }
+  }
+
+  placeIntern(slot, i) {
+    const host = this.internHost; const s = host?.seats[i];
+    if (!s || !slot.model) { slot.group.parent?.remove(slot.group); return; }
+    host.group.add(slot.group);
+    slot.group.position.copy(s.pos); slot.group.rotation.y = s.face;
+    const a = s.sit && slot.sit ? slot.sit : slot.stand;
+    slot.model.position.set(0, 0, 0);
+    if (a === slot.sit) slot.model.position.copy(MINI.sitOffset).multiplyScalar(.62);
+    slot.mixer.stopAllAction(); a?.play(); slot.mixer.setTime(i * .7);
   }
 
   update(dt) {
@@ -365,7 +384,7 @@ export class Worker {
     for (const it of this.interns) it.mixer?.update(dt);
     const p = this.project;
     // a escrever ao teclado: pequeno movimento dos braços por cima da animação de sentar
-    if (this.mode === 'sit' && p?.status === 'working' && p.attention !== 'permission') {
+    if (this.mode === 'sit' && p?.status === 'working' && p.attention !== 'permission' && this.spot?.kind !== 'reuniao') {
       const speed = this.stress ? 26 : 17;
       this.kit.arms.forEach((n, i) => {
         const b = this.bones[n]; if (!b) return;

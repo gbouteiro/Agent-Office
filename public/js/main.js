@@ -59,6 +59,7 @@ scene.add(sun, sun.target);
 const fill = new THREE.DirectionalLight('#b8c8ff', .5); fill.position.set(10, 6, -6); scene.add(fill);
 
 const office = new Office(scene);
+Worker.route = (from, to) => office.route(from, to);
 
 // ------------------------------------------------------- dia e noite
 const WARM = new THREE.Color('#ffd2a0'), NOON = new THREE.Color('#fff4e2'), NIGHT = new THREE.Color('#9fb2ff');
@@ -81,7 +82,7 @@ const seatOf = new Map();      // id -> { zone, seat }
 let stationByKey = new Map();
 let selected = null, focusId = null;
 let showHidden = false;
-let specKey = '';
+let specKey = '', zonesKey = '';
 const seenCompletion = new Map(), prevAttention = new Map(), prevError = new Map();
 let firstApply = true;
 
@@ -142,6 +143,11 @@ function assignSeats(vis) {
   return spec;
 }
 
+// divisões: quem vai para cada sala e quantos lugares cada uma precisa (0 = a sala não aparece)
+function roomsFor(vis) {
+  return { caps: { archive: 0, meeting: 0, servers: 0 } };
+}
+
 // pausas variadas: café, plantas, janela e conversas a dois
 function breakSpots(pausedIds) {
   const spots = office.loungeSpots;
@@ -166,13 +172,16 @@ async function doApply(st) {
   state = st;
   const vis = visibleProjects();
   const spec = assignSeats(vis);
-  const key = JSON.stringify(spec);
+  const rooms = roomsFor(vis);
+  const zk = JSON.stringify(spec), key = zk + JSON.stringify(rooms.caps);
   if (key !== specKey) {
-    specKey = key;
-    office.build(spec);
+    // se só mudaram as divisões, o open space fica igual: os trabalhadores continuam onde estão e vão a pé
+    const zonesChanged = zk !== zonesKey;
+    specKey = key; zonesKey = zk;
+    office.build(spec, rooms.caps);
     stationByKey = new Map(office.stations.map((s) => [s.key, s]));
     fitShadowAndCamera(first);
-    for (const w of workers.values()) { w.placed = false; w._internsN = -1; for (const it of w.interns) { it.group.parent?.remove(it.group); it.tag?.remove(); } w.interns = []; if (w.mug) w.mug.parent?.remove(w.mug); }
+    for (const w of workers.values()) { if (zonesChanged) w.placed = false; w._internsN = -1; w.internHost = null; for (const it of w.interns) { it.group.parent?.remove(it.group); it.tag?.remove(); } w.interns = []; if (w.mug) w.mug.parent?.remove(w.mug); }
     applyDayNight();
   }
   for (const [id, w] of workers) if (!vis.find((p) => p.id === id)) { w.dispose(); workers.delete(id); }
