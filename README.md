@@ -24,7 +24,15 @@ O servidor só aceita ligações deste computador (`127.0.0.1`).
 | Concluído | todas as tarefas feitas | de pé ao lado da secretária a celebrar |
 | Sem tarefas | sessão sem lista de tarefas | sentado, ecrã desligado |
 
-As tarefas vêm das listas que o Claude Code cria durante uma sessão (TodoWrite / TaskCreate). Para cada projeto (pasta de trabalho) é usada a sessão mais recente que tem lista de tarefas.
+As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista de tarefas da app desktop, TodoWrite ou TaskCreate). Para cada projeto (pasta de trabalho) é usada a sessão mais recente que tem lista de tarefas.
+
+## Divisões
+
+À direita do open space há um corredor com salas. Cada sala só aparece quando tem alguém lá dentro. Carrega no nome por cima da porta, ou na sala no mini-mapa (canto inferior), e a câmara vai até lá. *Vista geral* volta ao escritório inteiro.
+
+- **Arquivo:** projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desliga) saem do open space. O troféu fica na estante e o trabalhador fica ao lado dele.
+- **Sala de reuniões:** quando o Claude Code tem subagentes ativos, o trabalhador senta-se à mesa com os estagiários e a TV mostra quantos são. A secretária fica guardada.
+- **Sala de servidores:** cada comando ainda a correr (Bash/PowerShell) é um bastidor com LEDs verdes e a etiqueta “projeto · comando”. Um comando que falhou nos últimos 10 minutos fica vermelho. Um comando à espera de autorização também aparece aqui, porque as sessões não guardam a diferença.
 
 ## Avisos e reações
 

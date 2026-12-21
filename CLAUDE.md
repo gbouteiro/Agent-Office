@@ -75,6 +75,7 @@ public/
 - **Estado:** `working` (sessão com atividade < 4 min, ou tarefa em curso recente), `done` (todas feitas), `paused` (tarefas por acabar), `idle` (sem tarefas).
 - **Atenção:** `permission` = há `tool_use` sem `tool_result` há > 15 s e < 2 h (inclui comandos longos — é uma dedução); `reply` = a última coisa foi texto do assistente e a sessão está "ao vivo".
 - **Subagentes:** `tool_use` de `Task`/`Agent` pendentes. **Erros:** `tool_result.is_error` nos últimos 10 min.
+- **Divisões:** `archived` = concluído há mais de `archiveDays` (3) dias; `commands` = `tool_use` de `Bash`/`PowerShell` sem resultado (< 2 h), com a etiqueta já filtrada de `describeTool`.
 - **Sessões curtas:** projetos do Claude Code com < `minMinutes` (10) de atividade, sem tarefas e sem estar ativos, ficam escondidos (`short: true`); o utilizador pode repô-los (`keep`).
 - O servidor vigia `~/.claude/projects` (fs.watch recursivo) e `inbox/`, e sincroniza também a cada 30 s.
 
@@ -84,6 +85,7 @@ public/
 - Acessórios são presos ao osso da cabeça com `bone.attach()` na pose atual.
 - Eixos para levantar o braço: mini `arm-right` eixo x −2.6; humano `UpperArmR` eixo y −2.6.
 - Lugares: `seatOf` (cliente) + `projectsMeta.zone/seat` (servidor). A sala é reconstruída (`office.build(spec)`) só quando muda o número de zonas/lugares.
+- **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; só existem com alguém dentro. `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados não têm secretária (`station` null). Em reunião, os estagiários vão para `office.meetingInterns(i)`.
 - Nomes por omissão dos trabalhadores são atribuídos por ordem de id (estáveis).
 - `localStorage` é usado só para preferências de notificação/som, sempre dentro de try/catch.
 
@@ -94,6 +96,7 @@ public/
 - Reações: ✋ precisa de ti, 💬 à tua espera, erro (abana a cabeça), celebração ao concluir, estagiários para subagentes, stress com prazos ≤ 3 dias.
 - Notificações do browser + som (opt-in), ciclo dia/noite real, pausas variadas (café, plantas, janela, conversas a dois).
 - Painel do projeto: tarefas, atividade recente, concluídas há pouco, linha temporal (14 dias), tokens, ficheiros mais editados, zona, prazo, abrir no VS Code (`vscode://`), modo foco.
+- Divisões: corredor com arquivo dos concluídos (troféus), sala de reuniões (subagentes, TV) e sala de servidores (um bastidor por comando, vermelho se falhou); placas clicáveis e mini-mapa.
 - Zonas/salas, arrastar trabalhadores entre secretárias (troca se ocupada), tirar/esconder projetos, sessões curtas escondidas.
 - Personalização: 13 personagens, cores, acessórios (headphones, óculos, boné, caneca, gravata, capacete espacial, gorro, coroa), objeto da secretária (automático pelo tema: planeta, router, cartas, livros; troféu quando concluído).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
@@ -102,11 +105,11 @@ public/
 
 Ideia geral: deixar de ser uma sala única e passar a **corredor com portas e salas à volta**, navegação por clique no nome da sala (câmara voa até lá) e/ou mini-mapa. **Cada divisão só aparece se tiver alguém lá dentro.** Ordem sugerida:
 
-1. **Arquivo / sala dos concluídos** — projetos concluídos há mais de X dias saem da zona de trabalho; troféus na prateleira.
-2. **Sala de reuniões** — projeto com subagentes: trabalhador + estagiários sentados à mesa; TV com nº de subagentes.
-3. **Sala de servidores** — um bastidor por comando em execução; vermelho quando falha.
+1. ~~Arquivo~~, ~~Sala de reuniões~~, ~~Sala de servidores~~ e navegação (placas + mini-mapa) — feitos a 2026-12-21.
 4. **Biblioteca** — quando a ação atual é ler ficheiros / pesquisar na web, o trabalhador vai às estantes.
 5. **Receção / caixa de correio** — chats importados entram pela porta e passam pela receção.
+Os pontos 6, 7 e 8 ficam para depois (decisão do Gonçalo a 2026-12-21).
+
 6. **Sala de aula / zona do mestrado** — quadro de giz com prazos das cadeiras, calendário.
 7. **Zona de entrevistas** — mesa a dois e quadro branco (preparação LeetCode / ofertas).
 8. **Terraço / varanda** — céu real; à noite os que estão em pausa vão ver as estrelas.
