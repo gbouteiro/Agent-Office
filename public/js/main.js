@@ -144,8 +144,13 @@ function assignSeats(vis) {
 }
 
 // divisões: quem vai para cada sala e quantos lugares cada uma precisa (0 = a sala não aparece)
+const ARCHIVE_MAX = 16;
+const up4 = (n) => Math.ceil(n / 4) * 4;
 function roomsFor(vis) {
-  return { caps: { archive: 0, meeting: 0, servers: 0 } };
+  const all = vis.filter((p) => p.archived);
+  const archived = all.slice(0, ARCHIVE_MAX);
+  const desk = vis.filter((p) => !p.archived);
+  return { desk, archived, archivedExtra: all.length - archived.length, caps: { archive: up4(archived.length), meeting: 0, servers: 0 } };
 }
 
 // pausas variadas: café, plantas, janela e conversas a dois
@@ -171,8 +176,9 @@ async function doApply(st) {
   const first = !state;
   state = st;
   const vis = visibleProjects();
-  const spec = assignSeats(vis);
   const rooms = roomsFor(vis);
+  const spec = assignSeats(rooms.desk);
+  const shown = [...rooms.desk, ...rooms.archived];
   const zk = JSON.stringify(spec), key = zk + JSON.stringify(rooms.caps);
   if (key !== specKey) {
     // se só mudaram as divisões, o open space fica igual: os trabalhadores continuam onde estão e vão a pé
@@ -184,11 +190,11 @@ async function doApply(st) {
     for (const w of workers.values()) { if (zonesChanged) w.placed = false; w._internsN = -1; w.internHost = null; for (const it of w.interns) { it.group.parent?.remove(it.group); it.tag?.remove(); } w.interns = []; if (w.mug) w.mug.parent?.remove(w.mug); }
     applyDayNight();
   }
-  for (const [id, w] of workers) if (!vis.find((p) => p.id === id)) { w.dispose(); workers.delete(id); }
-  const paused = vis.filter((p) => p.status === 'paused').map((p) => p.id);
+  for (const [id, w] of workers) if (!shown.find((p) => p.id === id)) { w.dispose(); workers.delete(id); }
+  const paused = rooms.desk.filter((p) => p.status === 'paused').map((p) => p.id);
   const spots = breakSpots(paused);
   const pending = [];
-  for (const p of vis) {
+  for (const p of shown) {
     let w = workers.get(p.id);
     const lk = look(p);
     if (!w) {
@@ -197,13 +203,19 @@ async function doApply(st) {
     } else if (JSON.stringify(w.look) !== JSON.stringify(lk)) {
       w.ready = w.setLook(lk);
     }
-    const s = seatOf.get(p.id); const station = stationByKey.get(`${s.zone}#${s.seat}`);
-    const decor = lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p));
-    station.setDecor(decor, lk.accent || lk.shirt);
-    pending.push(w.ready.then(() => w.setState(p, station, spots.get(p.id))));
+    let station = null, spot = spots.get(p.id);
+    const ai = rooms.archived.indexOf(p);
+    if (ai >= 0) spot = office.archiveSpot(ai);
+    else {
+      const s = seatOf.get(p.id); station = stationByKey.get(`${s.zone}#${s.seat}`);
+      const decor = lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p));
+      station.setDecor(decor, lk.accent || lk.shirt);
+    }
+    pending.push(w.ready.then(() => w.setState(p, station, spot)));
     reactTo(p, w);
   }
   for (const s of office.stations) if (![...seatOf.values()].some((v) => `${v.zone}#${v.seat}` === s.key)) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); }
+  office.setTrophies(rooms.archived.map((p) => ({ name: p.displayName, color: look(p).accent || look(p).shirt })), rooms.archivedExtra);
   await Promise.all(pending);
   firstApply = false;
   office.drawBoard(vis);
@@ -392,6 +404,9 @@ $('#show-hidden').addEventListener('change', (e) => { showHidden = e.target.chec
 
 // ------------------------------------------------------------- seleção
 let camGoal = null, camDist = null;
+// a câmara voa até uma divisão (placa por cima da porta ou mini-mapa)
+function flyToRoom(r) { camGoal = new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2); camDist = 16; }
+office.onRoomClick = flyToRoom;
 function select(id, focus) {
   selected = id;
   for (const [wid, w] of workers) w.setSelected(wid === id);
@@ -640,7 +655,7 @@ addEventListener('drop', async (e) => {
 const dlgSet = $('#dlg-settings'); const sf = $('#settings-form');
 $('#btn-settings').addEventListener('click', () => {
   const s = state.settings;
-  for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
+  for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'archiveDays', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
   for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) sf.elements[k].checked = !!s[k];
   dlgSet.showModal();
 });
@@ -650,7 +665,7 @@ sf.addEventListener('submit', async (e) => {
   try {
     const wasDemo = state.settings.demo;
     const st = await api('PUT', '/api/settings', {
-      claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), syncIntervalSec: Number(el.syncIntervalSec.value),
+      claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), archiveDays: Number(el.archiveDays.value), syncIntervalSec: Number(el.syncIntervalSec.value),
       showLabels: el.showLabels.checked, sceneFile: el.sceneFile.value, sceneScale: Number(el.sceneScale.value) || 1,
       sceneRotY: Number(el.sceneRotY.value) || 0, hideLowPoly: el.hideLowPoly.checked, sceneFlip: el.sceneFlip.checked,
       demo: el.demo.checked, dayNight: el.dayNight.checked,
@@ -698,7 +713,7 @@ addEventListener('pointerup', async (e) => {
     controls.enabled = true; document.body.classList.remove('dragging');
     const w = workers.get(d.id); if (w) w.group.position.y = 0;
     const target = dropTarget; dropTarget?.ring.scale.setScalar(1); dropTarget = null;
-    if (target && w) {
+    if (target && w && seatOf.has(d.id)) {
       const mine = seatOf.get(d.id);
       const other = [...seatOf].find(([id, v]) => id !== d.id && v.zone === target.zone && v.seat === target.seat)?.[0];
       const changes = [{ id: d.id, zone: target.zone, seat: target.seat }];

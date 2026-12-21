@@ -36,6 +36,7 @@ const DEFAULT_DATA = {
     sceneFlip: false,
     demo: false,             // mostra projetos fictícios (para apresentações)
     dayNight: true,          // céu e luzes seguem a hora do computador
+    archiveDays: 3,          // concluídos há mais de N dias vão para o arquivo (0 = nunca)
     minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
   },
   workers: {},     // personalização por projeto
@@ -409,13 +410,15 @@ function demoProjects() {
     mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
       { description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission' }),
     mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
-      { description: 'API de reservas de salas', ago: 2 * 3600_000 }),
+      { description: 'API de reservas de salas', ago: 5 * day }),
+    mk('portfolio', 'site-portfolio', [T('Página inicial', 'completed'), T('Projetos', 'completed'), T('Publicar', 'completed')],
+      { description: 'Site pessoal com os projetos', ago: 9 * day }),
     mk('tese', 'relatorio-final', [T('Introdução', 'completed'), T('Estado da arte', 'in_progress', 'A rever o estado da arte'), T('Metodologia', 'pending'), T('Resultados', 'pending')],
       { description: 'Relatório académico em LaTeX', ago: 5 * 3600_000 }),
     mk('bot', 'bot-discord', [], { description: 'Bot de Discord para um servidor de amigos', ago: 3 * day, prompt: 'Explica-me como funcionam os slash commands' }),
     mk('dados', 'analise-dados', [T('Limpar dados', 'completed'), T('Gráficos', 'in_progress', 'A gerar os gráficos')],
       { description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null }),
-  ].map((p, i) => (i === 3 ? { ...p, deadline: new Date(now + 2 * day).toISOString().slice(0, 10) } : p));
+  ].map((p) => (p.id === 'demo-tese' ? { ...p, deadline: new Date(now + 2 * day).toISOString().slice(0, 10) } : p));
 }
 
 // ---------------------------------------------------- projetos de chats
@@ -500,6 +503,7 @@ function computeStatus(p) {
   const activity = p.lastAction && Date.now() - p.lastAction.ts < 30 * 60_000 ? p.lastAction.label : '';
   return {
     ...p, status, live,
+    archived: status === 'done' && data.settings.archiveDays > 0 && age > data.settings.archiveDays * 86400_000,
     attention: live || p.attention === 'permission' ? (p.attention || '') : '',
     subagents: live || Date.now() - p.lastActivity < 30 * 60_000 ? (p.subagents || 0) : 0,
     progress: { done, total, pct: total ? Math.round((done / total) * 100) : 0 },
@@ -592,7 +596,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep]), s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived]), s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
@@ -694,6 +698,7 @@ const server = http.createServer(async (req, res) => {
       if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
       if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
       for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      if (Number.isFinite(b.archiveDays)) s.archiveDays = Math.max(0, Math.min(365, Math.round(b.archiveDays)));
       if (Number.isFinite(b.minMinutes)) s.minMinutes = Math.max(0, Math.min(600, Math.round(b.minMinutes)));
       if (Number.isFinite(b.sceneScale)) s.sceneScale = Math.max(0.01, Math.min(100, b.sceneScale));
       if (Number.isFinite(b.sceneRotY)) s.sceneRotY = Math.max(-360, Math.min(360, b.sceneRotY));

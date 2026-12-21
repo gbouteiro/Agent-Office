@@ -276,3 +276,11 @@ a.btn { color: inherit; }
 .card.is-hidden h3 { padding-right: 60px; }
 @media (hover: none) { .card-act { opacity: 1; } }
 .card h3 { padding-right: 22px; }
+
+/* divisões: placas clicáveis por cima das portas e etiquetas dos troféus */
+.room-sign { font: 700 11.5px var(--sans); text-transform: uppercase; letter-spacing: .08em; color: var(--paper); background: var(--ink); border: 0; padding: 5px 10px; border-radius: 6px; box-shadow: 0 4px 10px -4px rgba(0, 0, 0, .45); pointer-events: auto; cursor: pointer; }
+.room-sign:hover, .room-sign:focus-visible { background: var(--clay); outline: none; }
+.trophy-tag { font: 600 9.5px var(--sans); color: var(--ink); background: var(--paper); border-left: 3px solid var(--tc, var(--clay)); padding: 1px 5px; border-radius: 4px; max-width: 90px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.trophy-tag.more { border-left-color: var(--ink-3); }
+.labels-off .trophy-tag { display: none; }
+body.focus-mode .room-sign, body.focus-mode .trophy-tag { opacity: .35; }

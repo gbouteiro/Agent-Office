@@ -6,6 +6,7 @@ import { piece } from './assets.js';
 export const DESK_DX = 2.5;   // espaço entre secretárias (x)
 export const DESK_DZ = 3.0;   // espaço entre filas (z)
 
+const ARQ_COL = .9, ARQ_LEVELS = [.98, 1.58]; // arquivo: largura de cada coluna da estante e altura das prateleiras
 const STATUS_COLORS = { working: '#3f9b6b', paused: '#d9a23f', idle: '#8d8a86', done: '#4f7fd1', attention: '#e8692c' };
 const ZONE_COLORS = ['#d9774b', '#4f7fd1', '#3f9b6b', '#8a5cc2', '#c9a227', '#c2485d'];
 
@@ -199,6 +200,7 @@ export class Office {
   build_(spec) {
     this.lowpoly.clear();
     for (const s of this.signs) s.element.remove();
+    this.trophyGroup?.traverse((o) => { if (o.isCSS2DObject) o.element.remove(); });
     this.signs = []; this.stations = []; this.loungeSpots = []; this.lights = [];
     const single = spec.length === 1;
     // colunas e filas de cada zona
@@ -359,13 +361,15 @@ export class Office {
     const tileTex = new THREE.CanvasTexture(tile); tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping; tileTex.colorSpace = THREE.SRGBColorSpace;
     tileTex.repeat.set(HW / .8, (zEnd - b.zMin) / .8);
     plane(HW, zEnd - b.zMin, M('#ffffff', { map: tileTex }), (hx0 + hx1) / 2, (b.zMin + zEnd) / 2);
-    const slab = box(HW + RW + .3, .5, zEnd - b.zMin + .3, M('#5b4636', { roughness: 1 }), (hx0 + rx1) / 2, -.26, (b.zMin + zEnd) / 2);
-    slab.castShadow = false;
+    // base: debaixo do corredor (até ao fim) e das salas (só até à última)
+    const slabMat = M('#5b4636', { roughness: 1 });
+    box(HW + .15, .5, zEnd - b.zMin + .3, slabMat, (hx0 + hx1) / 2 - .075, -.26, (b.zMin + zEnd) / 2).castShadow = false;
+    box(RW + .15, .5, z - b.zMin + .3, slabMat, (rx0 + rx1) / 2 + .075, -.26, (b.zMin + z) / 2).castShadow = false;
     // parede do fundo continua por cima do corredor e da primeira sala
     const wallMat = M('#efe5d6', { roughness: .95 }), lowMat = M('#e4d8c5', { roughness: .95 }), frameMat = M('#3d3530', { roughness: .6 });
     box(HW + RW + T, H, T, wallMat, (hx0 + rx1) / 2, H / 2, b.zMin - T / 2);
     // parede exterior direita (baixa)
-    box(T, LOW, zEnd - b.zMin, lowMat, rx1 + T / 2, LOW / 2, (b.zMin + zEnd) / 2);
+    box(T, LOW, z - b.zMin, lowMat, rx1 + T / 2, LOW / 2, (b.zMin + z) / 2);
 
     for (const r of this.rooms) {
       plane(RW, r.z1 - r.z0, M(r.color), (rx0 + rx1) / 2, (r.z0 + r.z1) / 2, .002);
@@ -392,10 +396,57 @@ export class Office {
 
   // profundidade de cada sala conforme o que tem lá dentro
   roomDepth(id, cap) {
+    if (id === 'arquivo') return Math.max(4.4, (cap / 2) * ARQ_COL + 1.8);
     return 4.4;
   }
 
-  furnishRoom(r) { }
+  furnishRoom(r) {
+    const M = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: .8 });
+    const add = (o, x, y, z, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; this.lowpoly.add(o); return o; };
+    const box = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.castShadow = m.receiveShadow = true; return add(m, x, y, z); };
+    if (r.id === 'arquivo') {
+      // estante comprida na parede direita: uma coluna por par de troféus, dois níveis
+      const cols = r.cap / 2, L = cols * ARQ_COL, z0 = r.z0 + 1, xs = r.x1 - .3, wood = M('#8a6a4f'), dark = M('#5e4632');
+      box(.06, 2.05, L, dark, r.x1 - .07, 1.025, z0 + L / 2);
+      for (const y of [.12, ...ARQ_LEVELS.map((v) => v - .02), 2.04]) box(.46, y < .2 ? .24 : .04, L, wood, xs, y < .2 ? .12 : y, z0 + L / 2);
+      for (let k = 0; k <= cols; k++) box(.46, 2.05, .04, wood, xs, 1.025, z0 + k * ARQ_COL);
+      for (let i = 0; i < r.cap; i++) {
+        const col = i % cols, lvl = (i / cols) | 0, zc = z0 + (col + .5) * ARQ_COL;
+        this.trophySlots.push({
+          pos: new THREE.Vector3(xs - .02, ARQ_LEVELS[lvl], zc),
+          stand: new THREE.Vector3(r.x1 - 1.1 - lvl * .85, 0, zc + .32),
+        });
+      }
+      add(piece('pottedPlant'), r.x0 + .6, 0, r.z0 + .55);
+      add(piece('loungeChairRelax'), r.x0 + 1.4, 0, r.z1 - .9, Math.PI * .8);
+      this.trophyGroup = new THREE.Group(); this.lowpoly.add(this.trophyGroup); this.trophyKey = '';
+    }
+  }
+
+  // troféus dos projetos arquivados; extra = quantos não cabem na estante
+  setTrophies(items, extra = 0) {
+    if (!this.trophyGroup) return;
+    const key = JSON.stringify([items, extra]); if (key === this.trophyKey) return; this.trophyKey = key;
+    for (const o of this.trophyGroup.children) if (o.isCSS2DObject) o.element.remove();
+    this.trophyGroup.clear();
+    items.slice(0, this.trophySlots.length).forEach((it, i) => {
+      const s = this.trophySlots[i];
+      const t = makeDecor('trofeu'); t.scale.setScalar(1.9); t.position.copy(s.pos); this.trophyGroup.add(t);
+      const el = document.createElement('div'); el.className = 'trophy-tag'; el.textContent = it.name; el.style.setProperty('--tc', it.color || '#4f7fd1');
+      const tag = new CSS2DObject(el); tag.position.set(s.pos.x - .25, s.pos.y - .08, s.pos.z); tag.center.set(.5, 0); this.trophyGroup.add(tag);
+    });
+    if (extra > 0) {
+      const r = this.rooms.find((x) => x.id === 'arquivo');
+      const el = document.createElement('div'); el.className = 'trophy-tag more'; el.textContent = `+ ${extra} no arquivo`;
+      const tag = new CSS2DObject(el); tag.position.set(r.x1 - .4, 2.3, r.z1 - .5); this.trophyGroup.add(tag);
+    }
+  }
+
+  // onde fica o trabalhador de um projeto arquivado: em frente ao seu troféu
+  archiveSpot(i) {
+    const s = this.trophySlots[i]; if (!s) return null;
+    return { pos: s.stand.clone(), face: Math.PI * .62, mode: 'stand', force: true, kind: 'arquivo' };
+  }
 
   roomAt(p) {
     if (!this.hall || p.x < this.hall.x1 - .01) return null;
