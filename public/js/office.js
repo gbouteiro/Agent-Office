@@ -338,6 +338,7 @@ export class Office {
   // empilhadas a partir da parede do fundo. Paredes baixas para se ver lá dentro.
   buildRooms(caps) {
     this.rooms = []; this.hall = null;
+    this.main = { ...this.bounds }; // o open space, antes de lhe juntar o corredor e as salas
     this.trophySlots = []; this.meetingTables = []; this.racks = [];
     this.trophyGroup = null; this.tv = null;
     const defs = [

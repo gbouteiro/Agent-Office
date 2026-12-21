@@ -421,6 +421,51 @@ let camGoal = null, camDist = null;
 // a câmara voa até uma divisão (placa por cima da porta ou mini-mapa)
 function flyToRoom(r) { camGoal = new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2); camDist = 16; }
 office.onRoomClick = flyToRoom;
+function flyToOverview() {
+  const b = office.bounds;
+  camGoal = new THREE.Vector3((b.xMin + b.xMax) / 2 - 1.4, 0, (b.zMin + b.zMax) / 2 + .4);
+  camDist = Math.max(b.xMax - b.xMin, b.zMax - b.zMin) * 1.05 + 5;
+}
+
+// mini-mapa: só aparece quando há divisões; clicar numa leva a câmara até lá
+const mm = $('#minimap'), mmc = mm.querySelector('canvas');
+let mmView = null;
+function drawMinimap() {
+  mm.hidden = !office.rooms.length;
+  if (mm.hidden) return;
+  const b = office.bounds, dpr = devicePixelRatio || 1, W = 200, pad = 6;
+  const s = (W - pad * 2) / (b.xMax - b.xMin), H = Math.round((b.zMax - b.zMin) * s + pad * 2);
+  if (mmc.height !== H * dpr) { mmc.width = W * dpr; mmc.height = H * dpr; mmc.style.height = H + 'px'; }
+  const g = mmc.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const X = (x) => pad + (x - b.xMin) * s, Z = (z) => pad + (z - b.zMin) * s;
+  mmView = { X, Z, s, pad, b };
+  g.clearRect(0, 0, W, H);
+  const m = office.main, h = office.hall;
+  g.fillStyle = '#c99a6b'; g.fillRect(X(m.xMin), Z(m.zMin), (m.xMax - m.xMin) * s, (m.zMax - m.zMin) * s);
+  g.fillStyle = '#d9d2c5'; g.fillRect(X(h.x0), Z(b.zMin), (h.x1 - h.x0) * s, (b.zMax - b.zMin) * s);
+  g.font = '600 9px "Space Grotesk", sans-serif'; g.textAlign = 'center';
+  for (const r of office.rooms) {
+    g.fillStyle = r.color; g.fillRect(X(r.x0), Z(r.z0), (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
+    g.strokeStyle = '#5b4636'; g.lineWidth = 1; g.strokeRect(X(r.x0) + .5, Z(r.z0) + .5, (r.x1 - r.x0) * s - 1, (r.z1 - r.z0) * s - 1);
+    g.fillStyle = '#1d1b19'; g.fillText(r.name.replace('Sala de ', ''), X((r.x0 + r.x1) / 2), Z((r.z0 + r.z1) / 2) + 3);
+  }
+  for (const w of workers.values()) {
+    const p = w.group.position;
+    g.fillStyle = STATUS_COLORS[w.project?.status] || '#8d8a86';
+    g.beginPath(); g.arc(X(p.x), Z(p.z), 3, 0, 7); g.fill();
+    g.strokeStyle = '#fbf6ee'; g.lineWidth = 1; g.stroke();
+  }
+}
+mmc.addEventListener('click', (e) => {
+  if (!mmView) return;
+  const rect = mmc.getBoundingClientRect(), { s, pad, b } = mmView;
+  const x = (e.clientX - rect.left - pad) / s + b.xMin, z = (e.clientY - rect.top - pad) / s + b.zMin;
+  const r = office.roomAt(new THREE.Vector3(x, 0, z));
+  if (r) return flyToRoom(r);
+  camGoal = new THREE.Vector3(x, 0, z); camDist = 14;
+});
+$('#mm-overview').addEventListener('click', flyToOverview);
+setInterval(drawMinimap, 400);
 function select(id, focus) {
   selected = id;
   for (const [wid, w] of workers) w.setSelected(wid === id);

@@ -289,3 +289,11 @@ body.focus-mode .room-sign, body.focus-mode .trophy-tag { opacity: .35; }
 .rack-tag.fail { border-left-color: #ff4d4d; color: #ffc2c2; }
 .labels-off .rack-tag { display: none; }
 body.focus-mode .rack-tag { opacity: .35; }
+
+/* mini-mapa (só com divisões) */
+.minimap { position: fixed; left: 318px; bottom: 14px; z-index: 8; width: 200px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 8px; box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .45); display: flex; flex-direction: column; gap: 6px; }
+.minimap[hidden] { display: none; }
+.minimap canvas { width: 200px; cursor: pointer; border-radius: 6px; display: block; }
+.minimap .btn { align-self: flex-start; }
+@media (max-width: 1100px) { .minimap { left: 268px; } }
+@media (max-width: 760px) { .minimap { left: auto; right: 14px; bottom: auto; top: 86px; } }
