@@ -131,6 +131,8 @@ export class Office {
       done: new THREE.MeshBasicMaterial({ map: this.makeDoneTex() }),
     };
     this.signs = [];
+    this.tvCanvas = document.createElement('canvas'); this.tvCanvas.width = 512; this.tvCanvas.height = 288;
+    this.tvTex = new THREE.CanvasTexture(this.tvCanvas); this.tvTex.colorSpace = THREE.SRGBColorSpace;
   }
 
   drawSky(hour) {
@@ -397,6 +399,7 @@ export class Office {
   // profundidade de cada sala conforme o que tem lá dentro
   roomDepth(id, cap) {
     if (id === 'arquivo') return Math.max(4.4, (cap / 2) * ARQ_COL + 1.8);
+    if (id === 'reunioes') return Math.max(4.4, 1.6 + Math.ceil(cap / 2) * 2.7);
     return 4.4;
   }
 
@@ -420,7 +423,52 @@ export class Office {
       add(piece('pottedPlant'), r.x0 + .6, 0, r.z0 + .55);
       add(piece('loungeChairRelax'), r.x0 + 1.4, 0, r.z1 - .9, Math.PI * .8);
       this.trophyGroup = new THREE.Group(); this.lowpoly.add(this.trophyGroup); this.trophyKey = '';
+    } else if (r.id === 'reunioes') {
+      // TV de pé junto à parede do fundo da sala, virada para as mesas
+      const cx = (r.x0 + r.x1) / 2, frame = M('#26282c');
+      box(.08, 1.25, .08, frame, cx, .62, r.z0 + .3);
+      box(1.9, .08, .5, frame, cx, .04, r.z0 + .3);
+      box(1.7, 1, .07, frame, cx, 1.62, r.z0 + .3);
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.6, .9), new THREE.MeshBasicMaterial({ map: this.tvTex, toneMapped: false }));
+      add(scr, cx, 1.62, r.z0 + .34); this.tvKey = '';
+      // uma mesa redonda por projeto, quatro cadeiras: o trabalhador a sul, os estagiários à volta
+      for (let k = 0; k < r.cap; k++) {
+        const tx = r.x0 + 1.9 + (k % 2) * 2.6, tz = r.z0 + 1.95 + ((k / 2) | 0) * 2.7;
+        add(piece('tableRound'), tx, 0, tz);
+        const seats = [[0, .85, Math.PI], [0, -.85, 0], [.85, 0, -Math.PI / 2], [-.85, 0, Math.PI / 2]]
+          .map(([dx, dz, face]) => ({ pos: new THREE.Vector3(tx + dx, 0, tz + dz), face }));
+        for (const st of seats) add(piece('chairDesk'), st.pos.x, 0, st.pos.z, st.face);
+        this.meetingTables.push(seats);
+      }
     }
+  }
+
+  // reunião i: lugar do trabalhador e dos estagiários
+  meetingSpot(i) {
+    const t = this.meetingTables[i]; if (!t) return null;
+    return { pos: t[0].pos.clone(), face: t[0].face, mode: 'sit', force: true, kind: 'reuniao' };
+  }
+  meetingInterns(i) {
+    const t = this.meetingTables[i]; if (!t) return null;
+    return { key: `reuniao#${i}`, group: this.lowpoly, seats: t.slice(1).map((s) => ({ ...s, sit: true })) };
+  }
+
+  // TV da sala de reuniões: projetos e número de subagentes
+  drawMeeting(items) {
+    const key = JSON.stringify(items); if (key === this.tvKey) return; this.tvKey = key;
+    const g = this.tvCanvas.getContext('2d'); const W = 512, H = 288;
+    g.fillStyle = '#1c2230'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#d9774b'; g.fillRect(0, 0, W, 8);
+    g.fillStyle = '#fbf6ee'; g.font = '700 44px "Space Grotesk", sans-serif'; g.fillText('Reunião', 28, 66);
+    items.slice(0, 4).forEach((it, i) => {
+      const y = 128 + i * 46;
+      g.fillStyle = '#e8e2d8'; g.font = '500 32px "Space Grotesk", sans-serif';
+      let n = it.name; while (g.measureText(n).width > 250 && n.length > 4) n = n.slice(0, -2);
+      g.fillText(n === it.name ? n : n + '…', 28, y);
+      g.fillStyle = '#7fc4a0'; g.font = '600 30px "JetBrains Mono", monospace'; g.textAlign = 'right';
+      g.fillText(`${it.n} subagente${it.n === 1 ? '' : 's'}`, W - 28, y); g.textAlign = 'left';
+    });
+    this.tvTex.needsUpdate = true;
   }
 
   // troféus dos projetos arquivados; extra = quantos não cabem na estante

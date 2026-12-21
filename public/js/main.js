@@ -144,13 +144,18 @@ function assignSeats(vis) {
 }
 
 // divisões: quem vai para cada sala e quantos lugares cada uma precisa (0 = a sala não aparece)
-const ARCHIVE_MAX = 16;
+const ARCHIVE_MAX = 16, MEETING_MAX = 4;
 const up4 = (n) => Math.ceil(n / 4) * 4;
 function roomsFor(vis) {
   const all = vis.filter((p) => p.archived);
   const archived = all.slice(0, ARCHIVE_MAX);
   const desk = vis.filter((p) => !p.archived);
-  return { desk, archived, archivedExtra: all.length - archived.length, caps: { archive: up4(archived.length), meeting: 0, servers: 0 } };
+  // com subagentes ativos, o trabalhador vai para a sala de reuniões (a secretária fica guardada)
+  const meeting = desk.filter((p) => p.subagents > 0).slice(0, MEETING_MAX);
+  return {
+    desk, archived, archivedExtra: all.length - archived.length, meeting,
+    caps: { archive: up4(archived.length), meeting: meeting.length, servers: 0 },
+  };
 }
 
 // pausas variadas: café, plantas, janela e conversas a dois
@@ -203,18 +208,20 @@ async function doApply(st) {
     } else if (JSON.stringify(w.look) !== JSON.stringify(lk)) {
       w.ready = w.setLook(lk);
     }
-    let station = null, spot = spots.get(p.id);
-    const ai = rooms.archived.indexOf(p);
+    let station = null, spot = spots.get(p.id), host = null;
+    const ai = rooms.archived.indexOf(p), mi = rooms.meeting.indexOf(p);
+    if (mi >= 0) { spot = office.meetingSpot(mi); host = office.meetingInterns(mi); }
     if (ai >= 0) spot = office.archiveSpot(ai);
     else {
       const s = seatOf.get(p.id); station = stationByKey.get(`${s.zone}#${s.seat}`);
       const decor = lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p));
       station.setDecor(decor, lk.accent || lk.shirt);
     }
-    pending.push(w.ready.then(() => w.setState(p, station, spot)));
+    pending.push(w.ready.then(() => w.setState(p, station, spot, host)));
     reactTo(p, w);
   }
   for (const s of office.stations) if (![...seatOf.values()].some((v) => `${v.zone}#${v.seat}` === s.key)) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); }
+  office.drawMeeting(rooms.meeting.map((p) => ({ name: p.displayName, n: p.subagents })));
   office.setTrophies(rooms.archived.map((p) => ({ name: p.displayName, color: look(p).accent || look(p).shirt })), rooms.archivedExtra);
   await Promise.all(pending);
   firstApply = false;
