@@ -37,6 +37,7 @@ const DEFAULT_DATA = {
     demo: false,             // mostra projetos fictícios (para apresentações)
     dayNight: true,          // céu e luzes seguem a hora do computador
     archiveDays: 3,          // concluídos há mais de N dias vão para o arquivo (0 = nunca)
+    staleDays: 7,            // em pausa há mais de N dias vão para a sala de jogos (0 = nunca)
     minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
   },
   workers: {},     // personalização por projeto
@@ -398,7 +399,7 @@ function demoProjects() {
   const mk = (id, name, tasks, extra = {}) => ({
     id: 'demo-' + id, source: 'claude-code', name, path: `C:\\Projetos\\${name}`, description: extra.description || '',
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
-    tasks, tasksFromSession: '', lastAction: extra.action || null, actions: extra.action ? [extra.action] : [],
+    tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
     attention: extra.attention || '', subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null,
     activeMinutes: 120, prompts: 20,
@@ -409,11 +410,20 @@ function demoProjects() {
   const stage = c < .33 ? 0 : c < .66 ? 1 : 2;
   return [
     mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
-      { description: 'Loja online de exemplo em React', action: { kind: 'edit', label: 'A editar Cart.tsx', ts: now - 20_000 }, files: [{ file: 'Cart.tsx', edits: 14 }, { file: 'api.ts', edits: 6 }], subagents: stage === 0 ? 0 : stage === 1 ? 2 : 3, completions: stage ? [{ title: 'Carrinho de compras', ts: now - (c - .33) * 90_000 }] : [] }),
+      { description: 'Loja online de exemplo em React',
+        ...(stage === 0
+          ? { actions: [{ kind: 'read', label: 'A ler Cart.tsx', ts: now - 5_000 }, { kind: 'search', label: 'A procurar no código', ts: now - 25_000 }, { kind: 'web', label: 'A pesquisar na web', ts: now - 50_000 }] }
+          : { action: { kind: 'edit', label: 'A editar Cart.tsx', ts: now - 20_000 } }), files: [{ file: 'Cart.tsx', edits: 14 }, { file: 'api.ts', edits: 6 }], subagents: stage === 0 ? 0 : stage === 1 ? 2 : 3, completions: stage ? [{ title: 'Carrinho de compras', ts: now - (c - .33) * 90_000 }] : [] }),
     mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
       { description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
     mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
       { description: 'API de reservas de salas', ago: 5 * day }),
+    mk('receitas', 'app-receitas', [T('Ecrã de receitas', 'completed'), T('Lista de compras', 'in_progress', 'A fazer a lista de compras'), T('Modo offline', 'pending')],
+      { description: 'App de receitas em Flutter', ago: 12 * day }),
+    mk('blog', 'blog-pessoal', [T('Tema', 'completed'), T('Primeiro artigo', 'in_progress', 'A escrever o primeiro artigo'), T('Domínio', 'pending')],
+      { description: 'Blog estático com Astro', ago: 20 * day }),
+    mk('ml', 'treino-modelo', [T('Recolher dados', 'completed'), T('Treinar', 'in_progress', 'A treinar o modelo'), T('Avaliar', 'pending')],
+      { description: 'Classificador de imagens em PyTorch', ago: 6 * 3600_000 }),
     mk('portfolio', 'site-portfolio', [T('Página inicial', 'completed'), T('Projetos', 'completed'), T('Publicar', 'completed')],
       { description: 'Site pessoal com os projetos', ago: 9 * day }),
     mk('tese', 'relatorio-final', [T('Introdução', 'completed'), T('Estado da arte', 'in_progress', 'A rever o estado da arte'), T('Metodologia', 'pending'), T('Resultados', 'pending')],
@@ -422,6 +432,8 @@ function demoProjects() {
     mk('dados', 'analise-dados', [T('Limpar dados', 'completed'), T('Gráficos', 'in_progress', 'A gerar os gráficos')],
       { description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null,
         commands: stage < 2 ? [{ label: 'A correr python analise.py', ts: now - 8_000 }, { label: 'A correr npm test', ts: now - 3_000 }] : [] }),
+    { ...mk('ideias', 'ideias-do-chat', [T('Juntar ideias', 'completed'), T('Escolher a melhor', 'in_progress', 'A escolher a melhor ideia'), T('Plano', 'pending')],
+      { description: 'Projeto vindo de um chat da app Claude', ago: 40 * min }), source: 'chat', importedAt: now - (now % 90_000) },
   ].map((p) => (p.id === 'demo-tese' ? { ...p, deadline: new Date(now + 2 * day).toISOString().slice(0, 10) } : p));
 }
 
@@ -508,6 +520,7 @@ function computeStatus(p) {
   return {
     ...p, status, live,
     archived: status === 'done' && data.settings.archiveDays > 0 && age > data.settings.archiveDays * 86400_000,
+    stale: status === 'paused' && data.settings.staleDays > 0 && age > data.settings.staleDays * 86400_000,
     attention: live || p.attention === 'permission' ? (p.attention || '') : '',
     subagents: live || Date.now() - p.lastActivity < 30 * 60_000 ? (p.subagents || 0) : 0,
     commands: age < ATTENTION_MAX ? (p.commands || []) : [],
@@ -543,6 +556,22 @@ let lastScan = { ok: false, root: '', projects: [], sessions: [], error: 'ainda 
 let lastSyncAt = 0; let rev = 0; let lastHash = ''; let lastInbox = [];
 let syncing = null;
 
+// sessões do Claude Code com atividade hoje (contador da máquina de café)
+function todayStats() {
+  if (data.settings.demo) {
+    const d = new Date(); d.setHours(8, 47, 0, 0);
+    return { sessions: 9 + Math.floor((Date.now() / 90_000) % 3), projects: 5, first: d.getTime() };
+  }
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const t0 = start.getTime();
+  const today = (lastScan.sessions || []).filter((s) => s.lastTs >= t0);
+  return {
+    sessions: today.length,
+    projects: new Set(today.map((s) => s.cwd || s.folder)).size,
+    first: today.length ? Math.min(...today.map((s) => Math.max(s.firstTs, t0))) : 0,
+  };
+}
+
 function buildState() {
   const meta = data.projectsMeta;
   const base = data.settings.demo ? demoProjects() : [...lastScan.projects, ...Object.values(data.chatProjects)];
@@ -553,7 +582,7 @@ function buildState() {
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings,
+    rev, now: Date.now(), settings: data.settings, today: todayStats(),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -601,7 +630,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived, p.commands]), s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt]), t: st.today, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
@@ -703,6 +732,7 @@ const server = http.createServer(async (req, res) => {
       if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
       if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
       for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      if (Number.isFinite(b.staleDays)) s.staleDays = Math.max(0, Math.min(365, Math.round(b.staleDays)));
       if (Number.isFinite(b.archiveDays)) s.archiveDays = Math.max(0, Math.min(365, Math.round(b.archiveDays)));
       if (Number.isFinite(b.minMinutes)) s.minMinutes = Math.max(0, Math.min(600, Math.round(b.minMinutes)));
       if (Number.isFinite(b.sceneScale)) s.sceneScale = Math.max(0.01, Math.min(100, b.sceneScale));
