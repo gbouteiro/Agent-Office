@@ -75,7 +75,7 @@ public/
 - **Estado:** `working` (sessão com atividade < 4 min, ou tarefa em curso recente), `done` (todas feitas), `paused` (tarefas por acabar), `idle` (sem tarefas).
 - **Atenção:** `permission` = há `tool_use` sem `tool_result` há > 15 s e < 2 h (inclui comandos longos — é uma dedução); `reply` = a última coisa foi texto do assistente e a sessão está "ao vivo".
 - **Subagentes:** `tool_use` de `Task`/`Agent` pendentes. **Erros:** `tool_result.is_error` nos últimos 10 min.
-- **Divisões:** `archived` = concluído há mais de `archiveDays` (3) dias; `commands` = `tool_use` de `Bash`/`PowerShell` sem resultado (< 2 h), com a etiqueta já filtrada de `describeTool`.
+- **Divisões:** `stale` = em pausa há mais de `staleDays` (7) dias (sala de jogos); `today` = sessões/projetos de hoje (copa); `archived` = concluído há mais de `archiveDays` (3) dias; `commands` = `tool_use` de `Bash`/`PowerShell` sem resultado (< 2 h), com a etiqueta já filtrada de `describeTool`.
 - **Sessões curtas:** projetos do Claude Code com < `minMinutes` (10) de atividade, sem tarefas e sem estar ativos, ficam escondidos (`short: true`); o utilizador pode repô-los (`keep`).
 - O servidor vigia `~/.claude/projects` (fs.watch recursivo) e `inbox/`, e sincroniza também a cada 30 s.
 
@@ -86,6 +86,7 @@ public/
 - Eixos para levantar o braço: mini `arm-right` eixo x −2.6; humano `UpperArmR` eixo y −2.6.
 - Lugares: `seatOf` (cliente) + `projectsMeta.zone/seat` (servidor). A sala é reconstruída (`office.build(spec)`) só quando muda o número de zonas/lugares.
 - **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; existem sempre (lugares mínimos: arquivo 4, reuniões 2 mesas, servidores 4) e crescem com a ocupação (decisão do Gonçalo a 2026-12-21). `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados não têm secretária (`station` null). Em reunião, os estagiários vão para `office.meetingInterns(i)`.
+- **Fila da frente** (`public/js/rooms.js`): receção, biblioteca, copa, sala de jogos, ginásio, ao longo de um corredor horizontal à frente do open space (que tem profundidade mínima igual à coluna da direita). Cada sala é construída em coordenadas locais pela classe `Kit` e devolve `{spots, tick(dt,t,occ,near), update(data)}`; `office.tickRooms` calcula a ocupação a partir de `office.actors()` e `office.updateRooms` passa chats, `today`, parados e ginásio. `frontSpots` (main.js) dá prioridade: arquivo > reunião > biblioteca > receção > jogos > ginásio > pausas. Lugares com `mode:'act'` tocam uma animação em ciclo (`act = {clip, rest, period, on, sync, phase}`; `sync` usa o relógio para dois jogadores de pingue-pongue ficarem certos). A cozinha passou para a copa; os lugares da copa entram em `loungeSpots`. A receção tem porta para a rua (`isOutside`, `entranceOut/In`); um chat novo nasce lá fora (`w.spawn`).
 - Nomes por omissão dos trabalhadores são atribuídos por ordem de id (estáveis).
 - `localStorage` é usado só para preferências de notificação/som, sempre dentro de try/catch.
 
@@ -97,6 +98,7 @@ public/
 - Notificações do browser + som (opt-in), ciclo dia/noite real, pausas variadas (café, plantas, janela, conversas a dois).
 - Painel do projeto: tarefas, atividade recente, concluídas há pouco, linha temporal (14 dias), tokens, ficheiros mais editados, zona, prazo, abrir no VS Code (`vscode://`), modo foco.
 - Divisões: corredor com arquivo dos concluídos (troféus), sala de reuniões (subagentes, TV) e sala de servidores (um bastidor por comando, vermelho se falhou); placas clicáveis e mini-mapa.
+- Fila da frente (2026-12-21): receção (porta da rua, correio dos chats), biblioteca (ler/procurar/web), copa (contador de sessões de hoje), sala de jogos (parados há muitos dias) e ginásio (pausas longas), todas animadas.
 - Zonas/salas, arrastar trabalhadores entre secretárias (troca se ocupada), tirar/esconder projetos, sessões curtas escondidas.
 - Personalização: 13 personagens, cores, acessórios (headphones, óculos, boné, caneca, gravata, capacete espacial, gorro, coroa), objeto da secretária (automático pelo tema: planeta, router, cartas, livros; troféu quando concluído).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
@@ -106,16 +108,12 @@ public/
 Ideia geral: deixar de ser uma sala única e passar a **corredor com portas e salas à volta**, navegação por clique no nome da sala (câmara voa até lá) e/ou mini-mapa. ~~Cada divisão só aparece se tiver alguém lá dentro~~ — mudou: as divisões existem sempre (2026-12-21). Ordem sugerida:
 
 1. ~~Arquivo~~, ~~Sala de reuniões~~, ~~Sala de servidores~~ e navegação (placas + mini-mapa) — feitos a 2026-12-21.
-4. **Biblioteca** — quando a ação atual é ler ficheiros / pesquisar na web, o trabalhador vai às estantes.
-5. **Receção / caixa de correio** — chats importados entram pela porta e passam pela receção.
+4. ~~Biblioteca~~, 5. ~~Receção~~, 9. ~~Sala de jogos~~, 10. ~~Ginásio~~ e 11. ~~Copa maior~~ — feitos a 2026-12-21 (o Gonçalo pediu salas mais ricas e animadas do que as três primeiras).
 Os pontos 6, 7 e 8 ficam para depois (decisão do Gonçalo a 2026-12-21).
 
 6. **Sala de aula / zona do mestrado** — quadro de giz com prazos das cadeiras, calendário.
 7. **Zona de entrevistas** — mesa a dois e quadro branco (preparação LeetCode / ofertas).
 8. **Terraço / varanda** — céu real; à noite os que estão em pausa vão ver as estrelas.
-9. **Sala de jogos** — projetos parados há muitos dias (lembrete visual).
-10. **Ginásio pequeno** — pausas longas.
-11. **Copa maior** — máquina de café a contar as sessões de hoje.
 
 Mobiliário disponível: o Kenney Furniture Kit completo (CC0) tem mais peças do que as copiadas; podem acrescentar-se GLB em `public/models/furniture/` (pacote npm usado: `cortico-world-coo-room-3d`, pasta `web/models`). Personagens extra: pacote `@netforge/asset-library-files` (`library/lowpoly`). Confirmar a licença CC0 de cada ficheiro novo e manter os créditos no README.
 

@@ -28,11 +28,16 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 
 ## Divisões
 
-À direita do open space há um corredor com três salas, sempre visíveis (vazias quando não há nada a acontecer; crescem quando há mais gente). Carrega no nome por cima da porta, ou na sala no mini-mapa (canto inferior), e a câmara vai até lá. *Vista geral* volta ao escritório inteiro.
+À direita do open space há um corredor com três salas e, à frente, outro corredor com mais cinco. Estão sempre visíveis (vazias quando não há nada a acontecer; crescem quando há mais gente). Carrega no nome por cima da porta, ou na sala no mini-mapa (canto inferior), e a câmara vai até lá. *Vista geral* volta ao escritório inteiro.
 
 - **Arquivo:** projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desliga) saem do open space. O troféu fica na estante e o trabalhador fica ao lado dele.
 - **Sala de reuniões:** quando o Claude Code tem subagentes ativos, o trabalhador senta-se à mesa com os estagiários e a TV mostra quantos são. A secretária fica guardada.
 - **Sala de servidores:** cada comando ainda a correr (Bash/PowerShell) é um bastidor com LEDs verdes e a etiqueta “projeto · comando”. Um comando que falhou nos últimos 10 minutos fica vermelho. Um comando à espera de autorização também aparece aqui, porque as sessões não guardam a diferença.
+- **Receção:** é a porta da rua. Um chat acabado de importar (ou atualizado) entra pelas portas de vidro, espera no balcão durante uns 45 s e um envelope voa para o cacifo do correio, onde fica um por chat. O painel tem um relógio e a contagem dos chats.
+- **Biblioteca:** quando a maior parte do que o Claude fez nos últimos 2 minutos foi ler ficheiros, procurar ou ir à web, o trabalhador vai para lá (fica pelo menos 45 s). Ler: senta-se à mesa com um livro aberto ou no cadeirão. Procurar: vai às estantes. Web: usa o posto de pesquisa.
+- **Copa:** substitui a cozinha da sala de estar. A máquina de café mostra as sessões de hoje e o quadro de giz resume o dia (sessões, projetos, hora do primeiro café). As pausas normais passam por aqui: café, água, frigorífico e mesas com canecas a fumegar.
+- **Sala de jogos:** projetos em pausa há mais de 7 dias (ajustável nas Definições) vão jogar, como lembrete. Um sozinho joga na arcada; dois jogam pingue-pongue; há matraquilhos e TV com pufes. O quadro de cortiça diz quantos dias estão parados.
+- **Ginásio:** pausas de mais de 3 horas. Passadeira, bicicleta, saco de boxe, pesos, corda e alongamentos, cada um com a sua animação; o quadro mostra há quanto tempo dura cada pausa.
 
 ## Avisos e reações
 
