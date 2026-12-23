@@ -38,6 +38,7 @@ const DEFAULT_DATA = {
     dayNight: true,          // céu e luzes seguem a hora do computador
     archiveDays: 3,          // concluídos há mais de N dias vão para o arquivo (0 = nunca)
     staleDays: 7,            // em pausa há mais de N dias vão para a sala de jogos (0 = nunca)
+    stuckMin: 10,            // a trabalhar sem atividade nova há N minutos = encalhado (0 = não avisa)
     minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
   },
   workers: {},     // personalização por projeto
@@ -101,6 +102,11 @@ function textOf(content) {
   if (Array.isArray(content)) return content.filter((c) => c && c.type === 'text').map((c) => c.text).join(' ');
   return '';
 }
+const dayKey = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+// "impressão digital" de um erro: ignora números (tempos, linhas, pids) para reconhecer o mesmo erro repetido.
+// Fica só o hash; o texto do erro nunca sai daqui.
+const REFUSED = /doesn't want to proceed|tool use was rejected|Request interrupted/i;
+const errorSig = (tool, text) => shortHash(tool + '|' + String(text).slice(0, 400).replace(/\d+/g, '#').replace(/\s+/g, ' '));
 const isRealPrompt = (t) => t && !/^\s*</.test(t) && !/^\s*\[Request interrupted/.test(t) && !/^Caveat:/.test(t);
 const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
 const PLAN_TOOL = 'mcp__ccd_turn__update_plan';
@@ -131,6 +137,7 @@ async function parseSession(file) {
     sessionId: path.basename(file, '.jsonl'), cwd: '', branch: '', title: '',
     firstPrompt: '', lastPrompt: '', lastTs: 0, firstTs: 0, tasks: null, messages: 0,
     actions: [], files: {}, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    days: {}, errors: [],
     pending: [], lastError: null, completions: [], lastKind: '', lastStop: '',
     diag: { types: {}, tools: {}, resultKeys: {} },
   };
@@ -138,6 +145,8 @@ async function parseSession(file) {
   const pendingCreates = new Map(); // tool_use_id -> tarefa
   const pending = new Map();        // tool_use_id -> { name, ts }
   const seenMsg = new Set();
+  // o que aconteceu em cada dia (para o jornal)
+  const day = (ts) => (info.days[dayKey(ts)] ||= { files: {}, tokens: { input: 0, output: 0, cacheRead: 0 } });
   const complete = (title, ts) => info.completions.push({ title: clip(title, 120), ts });
 
   const setTodos = (todos, ts) => {
@@ -193,7 +202,7 @@ async function parseSession(file) {
     let ts = 0;
     if (o.timestamp) {
       ts = Date.parse(o.timestamp) || 0;
-      if (ts) { if (!info.firstTs) info.firstTs = ts; if (ts > info.lastTs) info.lastTs = ts; }
+      if (ts) { if (!info.firstTs) info.firstTs = ts; if (ts > info.lastTs) info.lastTs = ts; day(ts); }
     }
     if (o.type === 'summary' && o.summary) info.title = o.summary;
     if ((o.type === 'custom-title' || o.type === 'ai-title' || o.type === 'title') && (o.title || o.customTitle || o.aiTitle))
@@ -219,12 +228,17 @@ async function parseSession(file) {
     if (o.type === 'user' && msg.role === 'user' && !o.isMeta) {
       const t = textOf(msg.content);
       if (isRealPrompt(t)) { endPlanTurn(ts); info.messages++; if (!info.firstPrompt) info.firstPrompt = t; info.lastPrompt = t; info.lastKind = 'prompt'; }
+      else if (/^\s*\[Request interrupted/.test(t)) info.lastKind = 'stop'; // parado pelo utilizador: ninguém está à espera
       if (Array.isArray(msg.content)) for (const c of msg.content) {
         if (c.type !== 'tool_result') continue;
         const p = pending.get(c.tool_use_id);
         pending.delete(c.tool_use_id);
         info.lastKind = 'result';
-        if (c.is_error && p) info.lastError = { ts, tool: p.name };
+        if (c.is_error && p) {
+          info.lastError = { ts, tool: p.name };
+          const text = textOf(c.content);
+          if (!REFUSED.test(text)) { info.errors.push({ ts, tool: p.name, sig: errorSig(p.name, text) }); if (info.errors.length > 20) info.errors.shift(); }
+        }
         if (pendingCreates.has(c.tool_use_id)) {
           const m = /#(\d+)/.exec(textOf(c.content) || String(c.content || ''));
           const tk = pendingCreates.get(c.tool_use_id); pendingCreates.delete(c.tool_use_id);
@@ -238,6 +252,10 @@ async function parseSession(file) {
         const u = msg.usage;
         info.tokens.input += u.input_tokens || 0; info.tokens.output += u.output_tokens || 0;
         info.tokens.cacheRead += u.cache_read_input_tokens || 0; info.tokens.cacheWrite += u.cache_creation_input_tokens || 0;
+        if (ts) {
+          const t = day(ts).tokens;
+          t.input += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0); t.output += u.output_tokens || 0; t.cacheRead += u.cache_read_input_tokens || 0;
+        }
       }
       if (msg.stop_reason) info.lastStop = msg.stop_reason;
       if (!Array.isArray(msg.content)) continue;
@@ -252,7 +270,10 @@ async function parseSession(file) {
         pending.set(c.id, { name: c.name, ts, label: d.label });
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
-        if (d.kind === 'edit' && d.file) info.files[d.file] = (info.files[d.file] || 0) + 1;
+        if (d.kind === 'edit' && d.file) {
+          info.files[d.file] = (info.files[d.file] || 0) + 1;
+          if (ts) { const f = day(ts).files; f[d.file] = (f[d.file] || 0) + 1; }
+        }
         if (Array.isArray(c.input.todos)) setTodos(c.input.todos, ts);
         else if (c.name === 'TaskCreate' || (/task/i.test(c.name) && /create/i.test(c.name))) {
           usedTaskTools = true;
@@ -308,6 +329,14 @@ async function tasksFromDisk(root, sessionId) {
 }
 
 const ATTENTION_MIN = 15_000, ATTENTION_MAX = 2 * 3600_000;
+const REPEAT_MIN = 3, REPEAT_WINDOW = 20 * 60_000;
+// o último erro já aconteceu pelo menos REPEAT_MIN vezes na mesma sessão, há pouco tempo?
+function repeatedError(errors, now) {
+  const last = errors[errors.length - 1];
+  if (!last || now - last.ts > 10 * 60_000) return null;
+  const n = errors.filter((e) => e.sig === last.sig && last.ts - e.ts < REPEAT_WINDOW).length;
+  return n >= REPEAT_MIN ? { n, tool: last.tool, ts: last.ts } : null;
+}
 async function scanClaudeCode() {
   const root = claudeDir();
   const projDir = path.join(root, 'projects');
@@ -355,7 +384,7 @@ async function scanClaudeCode() {
     const withTasks = list.find((s) => s.tasks && s.tasks.length);
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const files = {};
-    let subagents = 0; let attention = ''; let activeMs = 0; let prompts = 0; const commands = [];
+    let subagents = 0; let attention = ''; let attentionSince = 0; let activeMs = 0; let prompts = 0; const commands = [];
     for (const s of list) {
       for (const k in tokens) tokens[k] += s.tokens[k];
       activeMs += Math.min(8 * 3600_000, Math.max(0, s.lastTs - s.firstTs)); prompts += s.messages;
@@ -366,7 +395,11 @@ async function scanClaudeCode() {
         // comandos ainda sem resultado (a correr ou à espera de autorização): um bastidor cada
         for (const p of s.pending) if (COMMAND_TOOLS.has(p.name)) commands.push({ label: p.label, ts: p.ts });
         const blocked = s.pending.filter((p) => !SUBAGENT_TOOLS.has(p.name));
-        if (blocked.length && age > ATTENTION_MIN) attention = 'permission';
+        if (blocked.length && age > ATTENTION_MIN) {
+          attention = 'permission';
+          const since = Math.min(...blocked.map((p) => p.ts || s.lastTs));
+          if (!attentionSince || since < attentionSince) attentionSince = since;
+        }
       }
     }
     if (!attention && latest.lastKind === 'text' && !latest.pending.length && now - latest.lastTs < 10 * 60_000) attention = 'reply';
@@ -383,7 +416,10 @@ async function scanClaudeCode() {
       tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
       lastAction: actions[0] || null, actions,
       topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
-      tokens, attention, subagents, completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
+      tokens, attention, attentionSince, subagents,
+      // turno a meio sem nada pendente: o Claude devia estar a escrever (se parar aqui, encalhou)
+      turnOpen: ['prompt', 'result'].includes(latest.lastKind) && !latest.pending.length,
+      repeat: repeatedError(latest.errors, now), completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
       lastError: lastError && now - lastError.ts < 10 * 60_000 ? lastError : null,
       timeline: list.map((s) => [s.firstTs, s.lastTs]),
       activeMinutes: Math.round(activeMs / 60_000), prompts,
@@ -401,7 +437,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null,
+    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null,
     activeMinutes: 120, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -412,10 +448,10 @@ function demoProjects() {
     mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
       { description: 'Loja online de exemplo em React',
         ...(stage === 0
-          ? { actions: [{ kind: 'read', label: 'A ler Cart.tsx', ts: now - 5_000 }, { kind: 'search', label: 'A procurar no código', ts: now - 25_000 }, { kind: 'web', label: 'A pesquisar na web', ts: now - 50_000 }] }
-          : { action: { kind: 'edit', label: 'A editar Cart.tsx', ts: now - 20_000 } }), files: [{ file: 'Cart.tsx', edits: 14 }, { file: 'api.ts', edits: 6 }], subagents: stage === 0 ? 0 : stage === 1 ? 2 : 3, completions: stage ? [{ title: 'Carrinho de compras', ts: now - (c - .33) * 90_000 }] : [] }),
+          ? { actions: [{ kind: 'read', label: 'A ler Cart.tsx', file: 'Cart.tsx', ts: now - 5_000 }, { kind: 'search', label: 'A procurar no código', ts: now - 25_000 }, { kind: 'web', label: 'A pesquisar na web', ts: now - 50_000 }] }
+          : { action: { kind: 'edit', label: 'A editar Cart.tsx', file: 'Cart.tsx', ts: now - 20_000 } }), files: [{ file: 'Cart.tsx', edits: 14 }, { file: 'api.ts', edits: 6 }], subagents: stage === 0 ? 0 : stage === 1 ? 2 : 3, completions: stage ? [{ title: 'Carrinho de compras', ts: now - (c - .33) * 90_000 }] : [] }),
     mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
-      { description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
+      { description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', attentionSince: now - 12 * min, commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
     mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
       { description: 'API de reservas de salas', ago: 5 * day }),
     mk('receitas', 'app-receitas', [T('Ecrã de receitas', 'completed'), T('Lista de compras', 'in_progress', 'A fazer a lista de compras'), T('Modo offline', 'pending')],
@@ -429,8 +465,10 @@ function demoProjects() {
     mk('tese', 'relatorio-final', [T('Introdução', 'completed'), T('Estado da arte', 'in_progress', 'A rever o estado da arte'), T('Metodologia', 'pending'), T('Resultados', 'pending')],
       { description: 'Relatório académico em LaTeX', ago: 5 * 3600_000 }),
     mk('bot', 'bot-discord', [], { description: 'Bot de Discord para um servidor de amigos', ago: 3 * day, prompt: 'Explica-me como funcionam os slash commands' }),
+    mk('migracao', 'migracao-bd', [T('Exportar dados', 'completed'), T('Converter esquema', 'in_progress', 'A converter o esquema'), T('Validar', 'pending')],
+      { description: 'Migração de MySQL para PostgreSQL', ago: 14 * min, turnOpen: true, action: { kind: 'edit', label: 'A editar schema.sql', file: 'schema.sql', ts: now - 14 * min }, files: [{ file: 'schema.sql', edits: 9 }] }),
     mk('dados', 'analise-dados', [T('Limpar dados', 'completed'), T('Gráficos', 'in_progress', 'A gerar os gráficos')],
-      { description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null,
+      { description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null, repeat: stage === 2 ? { n: 4, tool: 'Bash', ts: now - 30_000 } : null,
         commands: stage < 2 ? [{ label: 'A correr python analise.py', ts: now - 8_000 }, { label: 'A correr npm test', ts: now - 3_000 }] : [] }),
     { ...mk('ideias', 'ideias-do-chat', [T('Juntar ideias', 'completed'), T('Escolher a melhor', 'in_progress', 'A escolher a melhor ideia'), T('Plano', 'pending')],
       { description: 'Projeto vindo de um chat da app Claude', ago: 40 * min }), source: 'chat', importedAt: now - (now % 90_000) },
@@ -514,6 +552,12 @@ function computeStatus(p) {
   else if (current && age < (p.source === 'chat' ? 3 * 86400_000 : 30 * 60_000)) status = 'working';
   else if (total) status = 'paused';
   else status = 'idle';
+  const attention = live || p.attention === 'permission' ? (p.attention || '') : '';
+  // encalhado: o mesmo erro repetido, ou turno a meio sem atividade nova (até 2 h, depois é só um projeto parado)
+  let stuck = null;
+  const limit = data.settings.stuckMin * 60_000;
+  if (limit && p.repeat) stuck = { kind: 'error', n: p.repeat.n, tool: p.repeat.tool, since: p.repeat.ts };
+  else if (limit && p.turnOpen && attention !== 'permission' && age > limit && age < ATTENTION_MAX) stuck = { kind: 'idle', since: p.lastActivity };
   const meta = data.projectsMeta[p.id] || {};
   const deadlineTs = parseDeadline(meta.deadline || p.deadline);
   const activity = p.lastAction && Date.now() - p.lastAction.ts < 30 * 60_000 ? p.lastAction.label : '';
@@ -521,7 +565,7 @@ function computeStatus(p) {
     ...p, status, live,
     archived: status === 'done' && data.settings.archiveDays > 0 && age > data.settings.archiveDays * 86400_000,
     stale: status === 'paused' && data.settings.staleDays > 0 && age > data.settings.staleDays * 86400_000,
-    attention: live || p.attention === 'permission' ? (p.attention || '') : '',
+    attention, stuck,
     subagents: live || Date.now() - p.lastActivity < 30 * 60_000 ? (p.subagents || 0) : 0,
     commands: age < ATTENTION_MAX ? (p.commands || []) : [],
     progress: { done, total, pct: total ? Math.round((done / total) * 100) : 0 },
@@ -572,6 +616,58 @@ function todayStats() {
   };
 }
 
+// jornal: o que se fez hoje e ontem (tarefas concluídas, projetos tocados, ficheiros mais mexidos, tokens)
+function buildJournal(projects) {
+  const yd = new Date(); yd.setDate(yd.getDate() - 1);
+  const keys = { today: dayKey(Date.now()), yesterday: dayKey(yd) };
+  if (data.settings.demo) return demoJournal(projects);
+  const visible = new Map(projects.filter((p) => !p.hidden).map((p) => [p.id, p]));
+  const out = {};
+  for (const [name, key] of Object.entries(keys)) {
+    const tokens = { input: 0, output: 0, cacheRead: 0 }; const files = []; const tasks = []; const touched = new Map();
+    const touch = (p) => { if (!touched.has(p.id)) touched.set(p.id, { id: p.id, name: p.displayName, done: 0, edits: 0 }); return touched.get(p.id); };
+    const byFile = new Map();
+    for (const s of lastScan.sessions || []) {
+      const p = visible.get('cc-' + shortHash(s.cwd || s.folder)); const d = s.days[key];
+      if (!p || !d) continue;
+      const t = touch(p);
+      for (const k in tokens) tokens[k] += d.tokens[k];
+      for (const [file, n] of Object.entries(d.files)) {
+        t.edits += n; const id = p.id + '|' + file;
+        if (!byFile.has(id)) { const f = { file, project: p.displayName, edits: 0 }; byFile.set(id, f); files.push(f); }
+        byFile.get(id).edits += n;
+      }
+      for (const c of s.completions) if (dayKey(c.ts) === key) { t.done++; tasks.push({ title: c.title, id: p.id, project: p.displayName, ts: c.ts }); }
+    }
+    for (const p of visible.values()) {
+      if (p.source !== 'chat') continue;
+      if (dayKey(p.lastActivity) === key) touch(p);
+      for (const c of p.completions || []) if (dayKey(c.ts) === key) { touch(p).done++; tasks.push({ title: c.title, id: p.id, project: p.displayName, ts: c.ts }); }
+    }
+    out[name] = {
+      done: tasks.length, tasks: tasks.sort((a, b) => b.ts - a.ts).slice(0, 15), tokens,
+      projects: [...touched.values()].sort((a, b) => b.done - a.done || b.edits - a.edits),
+      files: files.sort((a, b) => b.edits - a.edits).slice(0, 6),
+    };
+  }
+  return out;
+}
+function demoJournal(projects) {
+  const by = (id) => projects.find((p) => p.id === 'demo-' + id);
+  const mk = (tasks, files, tokens, at) => {
+    const touched = new Map();
+    const t = (p) => { if (!touched.has(p.id)) touched.set(p.id, { id: p.id, name: p.displayName, done: 0, edits: 0 }); return touched.get(p.id); };
+    const list = tasks.map(([id, title], i) => { t(by(id)).done++; return { title, id: by(id).id, project: by(id).displayName, ts: at - i * 50 * 60_000 }; });
+    const fl = files.map(([id, file, edits]) => { t(by(id)).edits += edits; return { file, project: by(id).displayName, edits }; });
+    return { done: list.length, tasks: list, files: fl, tokens, projects: [...touched.values()] };
+  };
+  const noon = new Date(); noon.setHours(12, 0, 0, 0);
+  return {
+    today: mk([['loja', 'Página de produto'], ['jogo', 'Níveis 1–3'], ['dados', 'Limpar dados']], [['loja', 'Cart.tsx', 14], ['migracao', 'schema.sql', 9], ['loja', 'api.ts', 6]], { input: 412000, output: 96000, cacheRead: 5200000 }, noon.getTime()),
+    yesterday: mk([['jogo', 'Física do salto'], ['tese', 'Introdução']], [['tese', 'intro.tex', 11], ['jogo', 'player.gd', 7]], { input: 268000, output: 71000, cacheRead: 3100000 }, noon.getTime() - 86400_000),
+  };
+}
+
 function buildState() {
   const meta = data.projectsMeta;
   const base = data.settings.demo ? demoProjects() : [...lastScan.projects, ...Object.values(data.chatProjects)];
@@ -582,7 +678,7 @@ function buildState() {
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -630,7 +726,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt]), t: st.today, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince]), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
@@ -733,6 +829,7 @@ const server = http.createServer(async (req, res) => {
       if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
       for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) if (typeof b[k] === 'boolean') s[k] = b[k];
       if (Number.isFinite(b.staleDays)) s.staleDays = Math.max(0, Math.min(365, Math.round(b.staleDays)));
+      if (Number.isFinite(b.stuckMin)) s.stuckMin = Math.max(0, Math.min(120, Math.round(b.stuckMin)));
       if (Number.isFinite(b.archiveDays)) s.archiveDays = Math.max(0, Math.min(365, Math.round(b.archiveDays)));
       if (Number.isFinite(b.minMinutes)) s.minMinutes = Math.max(0, Math.min(600, Math.round(b.minMinutes)));
       if (Number.isFinite(b.sceneScale)) s.sceneScale = Math.max(0.01, Math.min(100, b.sceneScale));
