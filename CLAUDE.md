@@ -46,6 +46,9 @@ public/
   js/main.js              cena three.js, estado, UI, zonas/lugares, arrastar, foco, notificações, dia/noite
   js/office.js            construção da sala, zonas, secretárias, quadro, ecrãs, objetos temáticos, céu
   js/workers.js           personagens: modelos, cores, acessórios, animações, reações, estagiários
+  js/rooms.js             salas da fila da frente (receção, biblioteca, copa, jogos, ginásio)
+  js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
+  js/ambient.js           som ambiente sintetizado (WebAudio)
   js/assets.js            carregamento/cache de GLB (Meshopt) e escala do mobiliário
   models/                 Kenney Furniture Kit + Kenney Mini Characters + Quaternius (todos CC0)
   vendor/                 three.js r187 (+ addons), Spark (3DGS)
@@ -76,6 +79,8 @@ public/
 - **Atenção:** `permission` = há `tool_use` sem `tool_result` há > 15 s e < 2 h (inclui comandos longos — é uma dedução); `reply` = a última coisa foi texto do assistente e a sessão está "ao vivo".
 - **Subagentes:** `tool_use` de `Task`/`Agent` pendentes. **Erros:** `tool_result.is_error` nos últimos 10 min.
 - **Divisões:** `stale` = em pausa há mais de `staleDays` (7) dias (sala de jogos); `today` = sessões/projetos de hoje (copa); `archived` = concluído há mais de `archiveDays` (3) dias; `commands` = `tool_use` de `Bash`/`PowerShell` sem resultado (< 2 h), com a etiqueta já filtrada de `describeTool`.
+- **Encalhado** (`stuck`): `{kind:'error', n, tool}` = o último erro repetiu-se ≥ 3 vezes em 20 min (`errorSig`: hash do texto sem números; o texto nunca sai do servidor; pedidos recusados não contam); `{kind:'idle', since}` = turno a meio (`turnOpen`: a última linha é um pedido ou um resultado, sem nada pendente) sem atividade há mais de `stuckMin` (10) min e menos de 2 h. `attentionSince` = quando começou o pedido por responder.
+- **Jornal** (`buildJournal`): hoje e ontem (dia local) a partir de `info.days` e `info.completions` de cada sessão; dos chats só entram as conclusões guardadas (5). Ficheiros mudados por comandos `Bash` não contam, só os das ferramentas de edição.
 - **Sessões curtas:** projetos do Claude Code com < `minMinutes` (10) de atividade, sem tarefas e sem estar ativos, ficam escondidos (`short: true`); o utilizador pode repô-los (`keep`).
 - O servidor vigia `~/.claude/projects` (fs.watch recursivo) e `inbox/`, e sincroniza também a cada 30 s.
 
@@ -87,8 +92,9 @@ public/
 - Lugares: `seatOf` (cliente) + `projectsMeta.zone/seat` (servidor). A sala é reconstruída (`office.build(spec)`) só quando muda o número de zonas/lugares.
 - **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; existem sempre (lugares mínimos: arquivo 4, reuniões 2 mesas, servidores 4) e crescem com a ocupação (decisão do Gonçalo a 2026-12-21). `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados não têm secretária (`station` null). Em reunião, os estagiários vão para `office.meetingInterns(i)`.
 - **Fila da frente** (`public/js/rooms.js`): receção, biblioteca, copa, sala de jogos, ginásio, ao longo de um corredor horizontal à frente do open space (que tem profundidade mínima igual à coluna da direita). Cada sala é construída em coordenadas locais pela classe `Kit` e devolve `{spots, tick(dt,t,occ,near), update(data)}`; `office.tickRooms` calcula a ocupação a partir de `office.actors()` e `office.updateRooms` passa chats, `today`, parados e ginásio. `frontSpots` (main.js) dá prioridade: arquivo > reunião > biblioteca > receção > jogos > ginásio > pausas. Lugares com `mode:'act'` tocam uma animação em ciclo (`act = {clip, rest, period, on, sync, phase}`; `sync` usa o relógio para dois jogadores de pingue-pongue ficarem certos). A cozinha passou para a copa; os lugares da copa entram em `loungeSpots`. A receção tem porta para a rua (`isOutside`, `entranceOut/In`); um chat novo nasce lá fora (`w.spawn`).
+- **Som ambiente:** `ambient.tick` só toca quem tem `w.typing`; o browser só deixa começar depois de um clique (`resume`). Objetos clicáveis da cena: `office.hotspots` (`{object, action}`), refeitos em cada `build`.
 - Nomes por omissão dos trabalhadores são atribuídos por ordem de id (estáveis).
-- `localStorage` é usado só para preferências de notificação/som, sempre dentro de try/catch.
+- `localStorage` é usado só para preferências de notificação/som/som ambiente, sempre dentro de try/catch.
 
 ## O que já está feito
 
@@ -99,6 +105,7 @@ public/
 - Painel do projeto: tarefas, atividade recente, concluídas há pouco, linha temporal (14 dias), tokens, ficheiros mais editados, zona, prazo, abrir no VS Code (`vscode://`), modo foco.
 - Divisões: corredor com arquivo dos concluídos (troféus), sala de reuniões (subagentes, TV) e sala de servidores (um bastidor por comando, vermelho se falhou); placas clicáveis e mini-mapa.
 - Fila da frente (2026-12-21): receção (porta da rua, correio dos chats), biblioteca (ler/procurar/web), copa (contador de sessões de hoje), sala de jogos (parados há muitos dias) e ginásio (pausas longas), todas animadas.
+- Jornal do dia (receção e barra), som ambiente, ecrãs com o trabalho real, “Retomar onde paraste”, ✋ com tempo de espera e alertas de encalhado (2026-12-23).
 - Zonas/salas, arrastar trabalhadores entre secretárias (troca se ocupada), tirar/esconder projetos, sessões curtas escondidas.
 - Personalização: 13 personagens, cores, acessórios (headphones, óculos, boné, caneca, gravata, capacete espacial, gorro, coroa), objeto da secretária (automático pelo tema: planeta, router, cartas, livros; troféu quando concluído).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
@@ -116,15 +123,6 @@ Os pontos 6, 7 e 8 ficam para depois (decisão do Gonçalo a 2026-12-21).
 8. **Terraço / varanda** — céu real; à noite os que estão em pausa vão ver as estrelas.
 
 Mobiliário disponível: o Kenney Furniture Kit completo (CC0) tem mais peças do que as copiadas; podem acrescentar-se GLB em `public/models/furniture/` (pacote npm usado: `cortico-world-coo-room-3d`, pasta `web/models`). Personagens extra: pacote `@netforge/asset-library-files` (`library/lowpoly`). Confirmar a licença CC0 de cada ficheiro novo e manter os créditos no README.
-
-## Ideias escolhidas (só fazer quando o Gonçalo disser — 2026-12-23)
-
-1. **Jornal do dia** — resumo de hoje e de ontem (tarefas concluídas, projetos tocados, ficheiros mais mexidos, tokens), na receção ou na copa.
-2. **Som ambiente** (opt-in) — teclados quando há gente a trabalhar, máquina de café, bola de pingue-pongue.
-3. **Ecrãs com o trabalho real** — o monitor da secretária mostra o ficheiro em edição e "código" a correr, ou um terminal quando há comandos.
-4. **Retomar onde paraste** — botão no painel que copia um resumo pronto a colar no Claude Code (última tarefa, tarefas por fazer, ficheiros mexidos).
-5. **Pedidos de autorização com tempo** — o ✋ mostra há quanto tempo espera; o mais antigo sobe ao topo da lista "Equipa".
-6. **Alertas de projeto encalhado** — aviso quando está "a trabalhar" sem atividade nova há X minutos, ou com o mesmo erro repetido.
 
 ## Pendentes que precisam de aprovação explícita (ver docs/proximos-passos.md)
 

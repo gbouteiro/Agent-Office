@@ -41,7 +41,8 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 
 ## Avisos e reações
 
-- **✋ Precisa de ti:** o Claude Code pediu uma autorização (ou está a correr um comando demorado). O trabalhador levanta a mão e o anel da secretária pisca.
+- **✋ Precisa de ti:** o Claude Code pediu uma autorização (ou está a correr um comando demorado). O trabalhador levanta a mão, o anel da secretária pisca e o ecrã fica laranja. O balão diz há quanto tempo espera, e quem espera há mais tempo fica no topo da lista “Equipa”.
+- **⚠ Encalhado:** o projeto está a meio do trabalho mas não há atividade nova há 10 minutos (ajustável nas Definições; 0 desliga), ou o mesmo erro já apareceu 3 ou mais vezes em 20 minutos.
 - **💬 À tua espera:** a sessão acabou a resposta há pouco.
 - **! Erro:** um comando falhou; o trabalhador abana a cabeça.
 - **Tarefa concluída:** o trabalhador levanta-se e celebra.
@@ -49,7 +50,16 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 - **Prazos:** a 3 dias ou menos, o balão avisa e o trabalhador escreve mais depressa. Os prazos também aparecem no quadro.
 - **Notificações e som:** botões 🔔 e 🔊 na barra de cima. As notificações do browser só aparecem quando a página não está à vista.
 
+- **Som ambiente:** botão da chávena, separado do som dos avisos. Teclados de quem está a escrever, a máquina de café e a bola de pingue-pongue, mais altos quanto mais perto estiver a câmara. É tudo gerado no browser.
+
+Os monitores mostram o que cada projeto está a fazer: o nome do ficheiro em edição, um terminal com o comando ou uma pesquisa. As linhas de “código” são inventadas; o conteúdo dos ficheiros nunca é lido.
+
 Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fazer (“A editar server.js”, “A correr npm test”). Dos comandos só aparecem as duas primeiras palavras, para não mostrar caminhos nem tokens.
+
+## Jornal e retomar
+
+- **Jornal:** botão na barra de cima, ou clicar no expositor da receção. Mostra hoje e ontem: tarefas concluídas, projetos tocados, ficheiros mais mexidos e tokens.
+- **Retomar onde paraste:** no painel de um projeto por acabar, copia um resumo (o que estava a meio, o que falta, os ficheiros mexidos e o teu último pedido) pronto a colar no Claude Code.
 
 ## Organizar
 
