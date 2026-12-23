@@ -312,6 +312,12 @@ export class Worker {
     else this.play('idle', instant ? 0 : .3);
   }
 
+  // tempo de espera curto: "3 min", "2 h 05"
+  static waited(ts) {
+    const m = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+    return m < 1 ? 'menos de 1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+  }
+
   updateLabel(p) {
     const el = this.labelEl; const L = this.look;
     el.querySelector('.nm i').style.background = STATUS_COLORS[p.status];
@@ -327,7 +333,9 @@ export class Worker {
     const badge = el.querySelector('.badge');
     const days = p.deadlineTs ? Math.ceil((p.deadlineTs - Date.now()) / 86400_000) : null;
     let b = null;
-    if (p.attention === 'permission') b = ['attn', '✋ Precisa de ti'];
+    if (p.attention === 'permission') b = ['attn', `✋ Precisa de ti${p.attentionSince ? ' · ' + Worker.waited(p.attentionSince) : ''}`];
+    else if (p.stuck?.kind === 'error') b = ['stuck', `🔁 Mesmo erro ${p.stuck.n}×`];
+    else if (p.stuck) b = ['stuck', `⚠ Encalhado há ${Worker.waited(p.stuck.since)}`];
     else if (p.lastError) b = ['err', `! Erro em ${p.lastError.tool}`];
     else if (p.attention === 'reply') b = ['reply', '💬 À tua espera'];
     else if (p.stale) { const d = Math.floor((Date.now() - p.lastActivity) / 86400_000); b = ['stale', `💤 Parado há ${d} dias`]; }

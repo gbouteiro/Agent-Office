@@ -111,6 +111,10 @@
         <span class="suffix">em pausa há mais de <input name="staleDays" type="number" min="0" max="365" style="width:80px" /> dias vão para a sala de jogos (0 = nunca)</span>
         <small>Lembrete de projetos esquecidos: ficam a jogar até voltares a pegar neles.</small>
       </label>
+      <label>Projetos encalhados
+        <span class="suffix">avisar ao fim de <input name="stuckMin" type="number" min="0" max="120" style="width:80px" /> min sem atividade a meio do trabalho (0 = não avisar)</span>
+        <small>Também avisa quando o mesmo erro aparece 3 ou mais vezes em 20 minutos.</small>
+      </label>
       <label class="check"><input type="checkbox" name="showLabels" /> Mostrar balões por cima dos trabalhadores</label>
       <label class="check"><input type="checkbox" name="dayNight" /> Céu e luzes seguem a hora do computador (dia/noite)</label>
       <label class="check"><input type="checkbox" name="demo" /> Modo demonstração: mostrar projetos fictícios em vez dos teus (para apresentações)</label>

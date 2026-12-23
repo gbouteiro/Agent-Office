@@ -298,3 +298,6 @@ body.focus-mode .rack-tag { opacity: .35; }
 @media (max-width: 1100px) { .minimap { left: 268px; } }
 @media (max-width: 760px) { .minimap { left: auto; right: 14px; bottom: auto; top: 86px; } }
 .label .badge.stale { background: #ece4f7; color: #5b3f7a; }
+.label .badge.stuck { background: #7a3b8f; color: #fff; }
+.chip.stuck { background: #ecdcf2; color: #6a2f7e; }
+.alert.stuck { background: #ecdcf2; color: #57256a; }

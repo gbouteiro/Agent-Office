@@ -84,7 +84,7 @@ let stationByKey = new Map();
 let selected = null, focusId = null;
 let showHidden = false;
 let specKey = '', zonesKey = '';
-const seenCompletion = new Map(), prevAttention = new Map(), prevError = new Map();
+const seenCompletion = new Map(), prevAttention = new Map(), prevError = new Map(), prevStuck = new Map();
 let firstApply = true;
 
 // aparência por omissão estável: os nomes não mudam quando aparecem projetos novos
@@ -342,7 +342,14 @@ function reactTo(p, w) {
   const err = p.lastError?.ts || 0;
   if (!firstApply && err && err !== prevError.get(p.id)) notify(name, `Um comando falhou (${p.lastError.tool}).`, 'error', p.id);
   prevError.set(p.id, err);
+  // encalhado: avisa uma vez quando começa, não a cada erro novo
+  const stuck = p.stuck?.kind || '';
+  if (!firstApply && stuck && stuck !== prevStuck.get(p.id)) notify(name, stuckText(p), 'error', p.id);
+  prevStuck.set(p.id, stuck);
 }
+const stuckText = (p) => p.stuck.kind === 'error'
+  ? `Parece encalhado: o mesmo erro (${p.stuck.tool}) já apareceu ${p.stuck.n} vezes.`
+  : `Parece encalhado: está a meio do trabalho, sem atividade nova há ${Worker.waited(p.stuck.since)}.`;
 function renderAlertButtons() {
   $('#btn-notify').classList.toggle('on', notifyOn); $('#btn-notify').title = notifyOn ? 'Notificações ligadas' : 'Ligar notificações do browser';
   $('#btn-sound').classList.toggle('on', soundOn); $('#btn-sound').title = soundOn ? 'Som ligado' : 'Ligar som';
@@ -423,9 +430,10 @@ function sparkline(p, w = 70, h = 16) {
 
 function badgesFor(p) {
   const out = [];
-  if (p.attention === 'permission') out.push('<span class="chip attn">✋ precisa de ti</span>');
+  if (p.attention === 'permission') out.push(`<span class="chip attn">✋ precisa de ti${p.attentionSince ? ' · ' + Worker.waited(p.attentionSince) : ''}</span>`);
   else if (p.attention === 'reply') out.push('<span class="chip reply">💬 à tua espera</span>');
-  if (p.lastError) out.push('<span class="chip err">! erro</span>');
+  if (p.stuck) out.push(`<span class="chip stuck">${p.stuck.kind === 'error' ? `🔁 mesmo erro ${p.stuck.n}×` : `⚠ encalhado há ${Worker.waited(p.stuck.since)}`}</span>`);
+  else if (p.lastError) out.push('<span class="chip err">! erro</span>');
   if (p.subagents) out.push(`<span class="chip">${p.subagents} subagente${p.subagents > 1 ? 's' : ''}</span>`);
   if (p.deadlineTs && p.status !== 'done') {
     const d = Math.ceil((p.deadlineTs - Date.now()) / 86400_000);
@@ -437,7 +445,9 @@ function badgesFor(p) {
 function renderRoster() {
   const list = $('#roster-list');
   const off = (p) => p.hidden || p.short;
-  const ps = state.projects.filter((p) => showHidden || !off(p));
+  // quem espera uma autorização há mais tempo fica no topo; o resto mantém a ordem do servidor
+  const waiting = (p) => (p.attention === 'permission' && !off(p) ? p.attentionSince || Date.now() : Infinity);
+  const ps = state.projects.filter((p) => showHidden || !off(p)).sort((a, b) => { const x = waiting(a), y = waiting(b); return x === y ? 0 : x - y; });
   const nOff = state.projects.filter(off).length;
   $('#hidden-count').textContent = nOff ? `(${nOff})` : '';
   list.innerHTML = ps.map((p) => {
@@ -573,6 +583,27 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 
 function vscodeUrl(p) { return 'vscode://file/' + encodeURI(String(p).replace(/\\/g, '/').replace(/^\/?/, '')); }
 
+// resumo para retomar um projeto: última tarefa, o que falta e os ficheiros mexidos
+function resumeText(p) {
+  const by = (st) => p.tasks.filter((t) => t.status === st).map((t) => t.title);
+  const list = (title, items) => (items.length ? `\n${title}:\n${items.map((x) => `- ${x}`).join('\n')}\n` : '');
+  const current = by('in_progress'), done = by('completed');
+  return `Vamos retomar o projeto "${p.name}"${p.branch ? ` (branch ${p.branch})` : ''}.\n`
+    + (current.length ? list('Estava a meio de', current) : list('Última tarefa concluída', p.completions?.length ? [p.completions[0].title] : done.slice(-1)))
+    + list('Por fazer', by('pending'))
+    + list('Já feito', done)
+    + list('Próximo passo', p.nextStep ? [p.nextStep] : [])
+    + list('Ficheiros mais mexidos', (p.topFiles || []).map((f) => f.file))
+    + (p.lastPrompt ? `\nO meu último pedido foi: "${p.lastPrompt}"\n` : '')
+    + '\nConfirma primeiro o estado atual do projeto e diz-me por onde vais continuar.';
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* tenta à moda antiga */ }
+  const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+  document.body.append(ta); ta.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { ta.remove(); }
+}
+
 function renderDrawer() {
   const p = state.projects.find((x) => x.id === selected); if (!p) return;
   const lk = look(p);
@@ -587,14 +618,19 @@ function renderDrawer() {
   $('#d-current').textContent = p.currentTask || p.nextStep || (p.lastPrompt ? '“' + p.lastPrompt + '”' : '');
   // avisos
   const notes = [];
-  if (p.attention === 'permission') notes.push(['attn', '<b>À espera de ti.</b> O Claude Code pediu uma autorização ou está a correr um comando demorado. Vai ao terminal ou à app.']);
+  if (p.attention === 'permission') notes.push(['attn', `<b>À espera de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}.</b> O Claude Code pediu uma autorização ou está a correr um comando demorado. Vai ao terminal ou à app.`]);
   else if (p.attention === 'reply') notes.push(['reply', '<b>Terminou a resposta</b> e está à espera da tua próxima mensagem.']);
+  if (p.stuck) notes.push(['stuck', esc(stuckText(p)) + ' Vale a pena ir ver a sessão.']);
   if (p.lastError) notes.push(['err', `<b>Um comando falhou</b> (${esc(p.lastError.tool)}) ${ago(p.lastError.ts)}.`]);
   if (p.subagents) notes.push(['info', `${p.subagents} subagente${p.subagents > 1 ? 's' : ''} a trabalhar em paralelo.`]);
   $('#d-alerts').innerHTML = notes.map(([k, t]) => `<p class="alert ${k}">${t}</p>`).join('');
   // ações rápidas
-  $('#d-actions').innerHTML = `${p.source === 'claude-code' && p.path && !state.sync.demo ? `<a class="btn small" href="${esc(vscodeUrl(p.path))}" title="Abre a pasta no Visual Studio Code (o browser pede confirmação)">Abrir no VS Code</a>` : ''}
+  $('#d-actions').innerHTML = `${p.status !== 'done' ? '<button class="btn small" id="d-resume" title="Copia um resumo do projeto, pronto a colar no Claude Code">Retomar onde paraste</button>' : ''}
+    ${p.source === 'claude-code' && p.path && !state.sync.demo ? `<a class="btn small" href="${esc(vscodeUrl(p.path))}" title="Abre a pasta no Visual Studio Code (o browser pede confirmação)">Abrir no VS Code</a>` : ''}
     <button class="btn small ${focusId === p.id ? 'primary' : ''}" id="d-focus">${focusId === p.id ? 'Sair do modo foco' : 'Modo foco'}</button>`;
+  $('#d-resume')?.addEventListener('click', async () => {
+    toast(await copyText(resumeText(p)) ? 'Resumo copiado. Cola-o no Claude Code para continuar.' : 'O browser não deixou copiar o resumo.');
+  });
   $('#d-focus').addEventListener('click', () => toggleFocus(p.id));
   if (tab === 'tasks') renderTasks(p);
   if (tab === 'custom') renderCustom(p, lk);
@@ -781,7 +817,7 @@ addEventListener('drop', async (e) => {
 const dlgSet = $('#dlg-settings'); const sf = $('#settings-form');
 $('#btn-settings').addEventListener('click', () => {
   const s = state.settings;
-  for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'archiveDays', 'staleDays', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
+  for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'archiveDays', 'staleDays', 'stuckMin', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
   for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) sf.elements[k].checked = !!s[k];
   dlgSet.showModal();
 });
@@ -791,7 +827,7 @@ sf.addEventListener('submit', async (e) => {
   try {
     const wasDemo = state.settings.demo;
     const st = await api('PUT', '/api/settings', {
-      claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), archiveDays: Number(el.archiveDays.value), staleDays: Number(el.staleDays.value), syncIntervalSec: Number(el.syncIntervalSec.value),
+      claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), archiveDays: Number(el.archiveDays.value), staleDays: Number(el.staleDays.value), stuckMin: Number(el.stuckMin.value), syncIntervalSec: Number(el.syncIntervalSec.value),
       showLabels: el.showLabels.checked, sceneFile: el.sceneFile.value, sceneScale: Number(el.sceneScale.value) || 1,
       sceneRotY: Number(el.sceneRotY.value) || 0, hideLowPoly: el.hideLowPoly.checked, sceneFlip: el.sceneFlip.checked,
       demo: el.demo.checked, dayNight: el.dayNight.checked,
