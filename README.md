@@ -28,26 +28,29 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 
 ## Divisões
 
-À direita do open space há um corredor com três salas e, à frente, outro corredor com mais cinco. Estão sempre visíveis (vazias quando não há nada a acontecer; crescem quando há mais gente). Carrega no nome por cima da porta, ou na sala no mini-mapa (canto inferior), e a câmara vai até lá. *Vista geral* volta ao escritório inteiro.
+À direita do open space há um corredor com o arquivo, as reuniões, os servidores e o planeamento e, à frente, outro corredor com mais cinco salas e o terraço. Estão sempre visíveis (vazias quando não há nada a acontecer; crescem quando há mais gente). Carrega no nome por cima da porta, ou na sala no mini-mapa (canto inferior), e a câmara vai até lá. *Vista geral* volta ao escritório inteiro.
 
 - **Arquivo:** projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desliga) saem do open space. O troféu fica na estante e o trabalhador fica ao lado dele.
 - **Sala de reuniões:** quando o Claude Code tem subagentes ativos, o trabalhador senta-se à mesa com os estagiários e a TV mostra quantos são. A secretária fica guardada.
-- **Sala de servidores:** cada comando ainda a correr (Bash/PowerShell) é um bastidor com LEDs verdes e a etiqueta “projeto · comando”. Um comando que falhou nos últimos 10 minutos fica vermelho. Um comando à espera de autorização também aparece aqui, porque as sessões não guardam a diferença.
+- **Sala de servidores:** cada comando ainda a correr (Bash/PowerShell) é um bastidor com LEDs verdes e a etiqueta “projeto · comando”. Um comando que falhou fica vermelho até o problema ser ultrapassado. Um comando à espera de autorização também aparece aqui.
 - **Receção:** é a porta da rua. Um chat acabado de importar (ou atualizado) entra pelas portas de vidro, espera no balcão durante uns 45 s e um envelope voa para o cacifo do correio, onde fica um por chat. O painel tem um relógio e a contagem dos chats.
 - **Biblioteca:** quando a maior parte do que o Claude fez nos últimos 2 minutos foi ler ficheiros, procurar ou ir à web, o trabalhador vai para lá (fica pelo menos 45 s). Ler: senta-se à mesa com um livro aberto ou no cadeirão. Procurar: vai às estantes. Web: usa o posto de pesquisa.
 - **Copa:** substitui a cozinha da sala de estar. A máquina de café mostra as sessões de hoje e o quadro de giz resume o dia (sessões, projetos, hora do primeiro café). As pausas normais passam por aqui: café, água, frigorífico e mesas com canecas a fumegar.
 - **Sala de jogos:** projetos em pausa há mais de 7 dias (ajustável nas Definições) vão jogar, como lembrete. Um sozinho joga na arcada; dois jogam pingue-pongue; há matraquilhos e TV com pufes. O quadro de cortiça diz quantos dias estão parados.
-- **Ginásio:** pausas de mais de 3 horas. Passadeira, bicicleta, saco de boxe, pesos, corda e alongamentos, cada um com a sua animação; o quadro mostra há quanto tempo dura cada pausa.
+- **Ginásio:** onde o código treina. Quem está a correr testes, verificações (lint, tipos) ou builds vai para lá, e fica mais uns 45 s com o resultado no balão. O placar mostra os treinos de hoje por projeto: ✓ passaram, ✗ falharam e ? quando o comando não deixa saber (por exemplo, com `| tail`). Comandos em segundo plano não contam.
+- **Planeamento:** quem tem um prazo a 7 dias ou menos (e não está a trabalhar) vem para aqui. Na parede, o calendário do mês com os prazos e o mapa das horas em que trabalhas; por cima, o próximo prazo. Clicar nos quadros abre a *Agenda* e o *Ritmo*.
+- **Terraço:** cada projeto tem um vaso. A planta cresce com as tarefas feitas, dá flor quando está tudo concluído e murcha se o projeto ficar parado. Clicar num vaso abre o projeto. À noite há estrelas, a lua na fase certa e um telescópio, e parte das pausas passa-se cá fora.
 
 ## Avisos e reações
 
-- **✋ Precisa de ti:** o Claude Code pediu uma autorização (ou está a correr um comando demorado). O trabalhador levanta a mão, o anel da secretária pisca e o ecrã fica laranja. O balão diz há quanto tempo espera, e quem espera há mais tempo fica no topo da lista “Equipa”.
+- **✋ Precisa de ti:** o Claude Code fez-te uma pergunta ou pediu uma autorização. Um comando demorado não conta: esse trabalhador continua a trabalhar. Quem espera por ti levanta a mão, o anel da secretária pisca e o ecrã fica laranja. O balão diz há quanto tempo espera, e quem espera há mais tempo fica no topo da lista “Equipa”.
 - **⚠ Encalhado:** o projeto está a meio do trabalho mas não há atividade nova há 10 minutos (ajustável nas Definições; 0 desliga), ou o mesmo erro já apareceu 3 ou mais vezes em 20 minutos.
 - **💬 À tua espera:** a sessão acabou a resposta há pouco.
-- **! Erro:** um comando falhou; o trabalhador abana a cabeça.
+- **! Erro:** um comando falhou; o trabalhador abana a cabeça. O aviso (e o bastidor vermelho) sai quando o mesmo comando já corre bem, depois de 3 ações bem-sucedidas, quando o turno acaba ou quando envias outro pedido; no máximo, ao fim de 10 minutos.
 - **Tarefa concluída:** o trabalhador levanta-se e celebra.
 - **Subagentes:** quando o Claude Code delega trabalho, aparecem estagiários à volta da secretária.
 - **Prazos:** a 3 dias ou menos, o balão avisa e o trabalhador escreve mais depressa. Os prazos também aparecem no quadro.
+- **Bica, a gata:** passeia pelo escritório e dorme a sesta. Quando alguém precisa de ti, senta-se ao lado de quem espera há mais tempo; clicar nela faz-lhe uma festa e abre esse projeto. Desliga-se nas Definições.
 - **Notificações e som:** botões 🔔 e 🔊 na barra de cima. As notificações do browser só aparecem quando a página não está à vista.
 
 - **Som ambiente:** botão da chávena, separado do som dos avisos. Teclados de quem está a escrever, a máquina de café e a bola de pingue-pongue, mais altos quanto mais perto estiver a câmara. É tudo gerado no browser.
@@ -60,6 +63,15 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 
 - **Jornal:** botão na barra de cima, ou clicar no expositor da receção. Mostra hoje e ontem: tarefas concluídas, projetos tocados, ficheiros mais mexidos e tokens.
 - **Retomar onde paraste:** no painel de um projeto por acabar, copia um resumo (o que estava a meio, o que falta, os ficheiros mexidos e o teu último pedido) pronto a colar no Claude Code.
+
+## Agenda, ritmo e foco
+
+- **Agenda:** calendário do mês com os prazos de todos os projetos, que podes marcar ali mesmo.
+- **Ritmo:** minutos ativos por hora e por projeto, dias seguidos e tarefas feitas. Conta blocos de 10 minutos com atividade nas sessões do Claude Code, até 14 dias.
+- **Pomodoro:** 25/5 ou 50/10. Durante o foco só és interrompido por pedidos de autorização; o resto chega num resumo no fim.
+- **Pesquisa (Ctrl+K):** salta para um projeto, uma sala ou uma ação.
+- **Modo cinema:** a câmara passeia sozinha pelos projetos, bom para um segundo ecrã. Abre-se pela pesquisa; sai com Esc.
+- **Nota:** no painel do projeto podes deixar um recado para ti. Fica um post-it no monitor da secretária.
 
 ## Organizar
 
@@ -93,7 +105,7 @@ Se tiveres uma captura Gaussian Splatting de um espaço real (`.spz`, `.ply`, `.
 
 ## Definições
 
-Modo demonstração (projetos fictícios, para mostrar o escritório sem expor as tuas sessões), ciclo dia/noite, pasta do Claude Code (se não estiver em `~/.claude`), janela de dias para considerar um projeto ativo (14 por omissão), intervalo de sincronização e balões ligados/desligados.
+Modo demonstração (projetos fictícios, para mostrar o escritório sem expor as tuas sessões), ciclo dia/noite, pasta do Claude Code (se não estiver em `~/.claude`), janela de dias para considerar um projeto ativo (14 por omissão), intervalo de sincronização balões ligados/desligados, a gata e a decoração da época (Natal, 25 de Abril, Santos Populares e Halloween; automática pela data, fixa ou nenhuma).
 
 ## Diagnóstico
 

@@ -47,6 +47,12 @@ public/
   js/office.js            construção da sala, zonas, secretárias, quadro, ecrãs, objetos temáticos, céu
   js/workers.js           personagens: modelos, cores, acessórios, animações, reações, estagiários
   js/rooms.js             salas da fila da frente (receção, biblioteca, copa, jogos, ginásio)
+  js/kit.js               peças comuns das salas (Kit, canvasTex, instances)
+  js/planeamento.js       sala de planeamento (calendário, ritmo, próximo prazo)
+  js/terraco.js           terraço (vasos dos projetos, céu, lua, telescópio)
+  js/season.js            decoração da época   js/cat.js  a Bica (gata)
+  js/ui.js                $, esc, api e outros auxiliares   js/prazos.js  dias até ao prazo
+  js/agenda.js, ritmo.js, palette.js, pomodoro.js, cinema.js   diálogos e modos
   js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
   js/ambient.js           som ambiente sintetizado (WebAudio)
   js/assets.js            carregamento/cache de GLB (Meshopt) e escala do mobiliário
@@ -64,7 +70,7 @@ public/
 | `POST /api/sync` | força a leitura das sessões e da inbox |
 | `POST /api/import` | importa projeto(s) de chat (JSON) |
 | `PUT /api/workers/:id` | aparência do trabalhador (`{reset:true}` repõe) |
-| `PUT /api/projects/:id` | `displayName`, `hidden`, `keep`, `zone`, `deadline`, `tasks` (só chats) |
+| `PUT /api/projects/:id` | `displayName`, `hidden`, `keep`, `zone`, `deadline`, `note` (≤ 500 caracteres), `tasks` (só chats) |
 | `DELETE /api/projects/:id` | remove projeto de chat / esconde projeto do Claude Code |
 | `PUT /api/seats` | `{seats:[{id,zone,seat}]}` — usado ao arrastar |
 | `PUT /api/settings` | definições |
@@ -76,11 +82,13 @@ public/
 - **Tarefas:** reconstruídas de `TodoWrite` (`input.todos`), `TaskCreate`/`TaskUpdate` (incluindo o id em "Task #N" no resultado), `toolUseResult.newTodos` e `toolUseResult.task`; prevalecem `~/.claude/tasks/<sessionId>/*.json` ou `~/.claude/todos/<sessionId>*.json` se existirem. Usa-se a sessão mais recente que tem tarefas.
   **Na app desktop (Code)** a lista de tarefas é `mcp__ccd_turn__update_plan`: `items` substitui a lista, `advance` conclui o passo em curso e começa o seguinte, `done:[n]`/`start:n` (1-based); o último passo fica `in_progress` e a app dá-o como concluído quando o turno acaba (o servidor deduz isso: prompt seguinte ou fim da sessão em texto). É isto que as sessões reais do Gonçalo usam (confirmado a 2026-12-21).
 - **Estado:** `working` (sessão com atividade < 4 min, ou tarefa em curso recente), `done` (todas feitas), `paused` (tarefas por acabar), `idle` (sem tarefas).
-- **Atenção:** `permission` = há `tool_use` sem `tool_result` há > 15 s e < 2 h (inclui comandos longos — é uma dedução); `reply` = a última coisa foi texto do assistente e a sessão está "ao vivo".
-- **Subagentes:** `tool_use` de `Task`/`Agent` pendentes. **Erros:** `tool_result.is_error` nos últimos 10 min.
+- **Atenção:** `permission` (`waitingSince`) = há uma ferramenta que só acaba com resposta do utilizador (`ASKS_USER`), ou `~/.claude/sessions/<pid>.json` diz `status: "waiting"`. Se a sessão está aberta e diz `busy`/`idle`, não é um pedido. Sem esse ficheiro: se alguma ferramenta pendente tem linha `call-started` está a correr; senão, há > 15 s (3 min em modo `auto`) conta como pedido. **Nunca voltar a deduzir só pela duração**: o Gonçalo usa o modo `auto` e quase um terço dos `Bash` passa dos 15 s. `busy` também mantém o projeto a trabalhar durante comandos longos. Dos `sessions/*.json` só se leem `sessionId`, `status` e `statusUpdatedAt`; nunca abrir os `.key`. `reply` = a última coisa foi texto do assistente e a sessão está "ao vivo".
+- **Subagentes:** `tool_use` de `Task`/`Agent` pendentes. **Erros:** `tool_result.is_error` nos últimos 10 min, enquanto não for ultrapassado (`succeeded`/`forgetErrors`): a mesma ação corre bem, `ERROR_PASSED` (3) ações com sucesso depois dele, fim de turno (`end_turn`) ou pedido novo. O repetido só sai com `REPEAT_PASSED` (8) sucessos, porque entre tentativas há edições.
+- **Verificações** (`checkOf` → `p.checks`): testes, lint/tipos e builds reconhecidos pelo comando; do servidor só saem o tipo, o resultado e as contas de hoje. `ok: null` quando a saída não é a da verificação (`| tail`, `; …`). São a função do ginásio.
 - **Divisões:** `stale` = em pausa há mais de `staleDays` (7) dias (sala de jogos); `today` = sessões/projetos de hoje (copa); `archived` = concluído há mais de `archiveDays` (3) dias; `commands` = `tool_use` de `Bash`/`PowerShell` sem resultado (< 2 h), com a etiqueta já filtrada de `describeTool`.
 - **Encalhado** (`stuck`): `{kind:'error', n, tool}` = o último erro repetiu-se ≥ 3 vezes em 20 min (`errorSig`: hash do texto sem números; o texto nunca sai do servidor; pedidos recusados não contam); `{kind:'idle', since}` = turno a meio (`turnOpen`: a última linha é um pedido ou um resultado, sem nada pendente) sem atividade há mais de `stuckMin` (10) min e menos de 2 h. `attentionSince` = quando começou o pedido por responder.
 - **Jornal** (`buildJournal`): hoje e ontem (dia local) a partir de `info.days` e `info.completions` de cada sessão; dos chats só entram as conclusões guardadas (5). Ficheiros mudados por comandos `Bash` não contam, só os das ferramentas de edição.
+- **Ritmo** (`buildStats` → `state.stats`): blocos de 10 min com atividade (`info.slots`), por dia/hora; sessões em paralelo contam uma vez no total e uma vez em cada projeto. Vai até 14 dias, limitado por `activeDays`.
 - **Sessões curtas:** projetos do Claude Code com < `minMinutes` (10) de atividade, sem tarefas e sem estar ativos, ficam escondidos (`short: true`); o utilizador pode repô-los (`keep`).
 - O servidor vigia `~/.claude/projects` (fs.watch recursivo) e `inbox/`, e sincroniza também a cada 30 s.
 
@@ -91,7 +99,11 @@ public/
 - Eixos para levantar o braço: mini `arm-right` eixo x −2.6; humano `UpperArmR` eixo y −2.6.
 - Lugares: `seatOf` (cliente) + `projectsMeta.zone/seat` (servidor). A sala é reconstruída (`office.build(spec)`) só quando muda o número de zonas/lugares.
 - **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; existem sempre (lugares mínimos: arquivo 4, reuniões 2 mesas, servidores 4) e crescem com a ocupação (decisão do Gonçalo a 2026-12-21). `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados não têm secretária (`station` null). Em reunião, os estagiários vão para `office.meetingInterns(i)`.
-- **Fila da frente** (`public/js/rooms.js`): receção, biblioteca, copa, sala de jogos, ginásio, ao longo de um corredor horizontal à frente do open space (que tem profundidade mínima igual à coluna da direita). Cada sala é construída em coordenadas locais pela classe `Kit` e devolve `{spots, tick(dt,t,occ,near), update(data)}`; `office.tickRooms` calcula a ocupação a partir de `office.actors()` e `office.updateRooms` passa chats, `today`, parados e ginásio. `frontSpots` (main.js) dá prioridade: arquivo > reunião > biblioteca > receção > jogos > ginásio > pausas. Lugares com `mode:'act'` tocam uma animação em ciclo (`act = {clip, rest, period, on, sync, phase}`; `sync` usa o relógio para dois jogadores de pingue-pongue ficarem certos). A cozinha passou para a copa; os lugares da copa entram em `loungeSpots`. A receção tem porta para a rua (`isOutside`, `entranceOut/In`); um chat novo nasce lá fora (`w.spawn`).
+- **Fila da frente** (`public/js/rooms.js`): receção, biblioteca, copa, sala de jogos, ginásio, ao longo de um corredor horizontal à frente do open space (que tem profundidade mínima igual à coluna da direita). Cada sala é construída em coordenadas locais pela classe `Kit` e devolve `{spots, tick(dt,t,occ,near), update(data)}`; `office.tickRooms` calcula a ocupação a partir de `office.actors()` e `office.updateRooms` passa chats, `today`, parados e verificações (ginásio). `frontSpots` (main.js) dá prioridade: arquivo > reunião > ginásio > biblioteca > receção > planeamento > terraço (noite) > jogos > pausas. Lugares com `mode:'act'` tocam uma animação em ciclo (`act = {clip, rest, period, on, sync, phase}`; `sync` usa o relógio para dois jogadores de pingue-pongue ficarem certos). A cozinha passou para a copa; os lugares da copa entram em `loungeSpots`. A receção tem porta para a rua (`isOutside`, `entranceOut/In`); um chat novo nasce lá fora (`w.spawn`).
+- **Planeamento e terraço:** o planeamento (`side:'back'`) fica à direita da coluna da direita; o terraço (`open:true`) estica até ao fim do corredor. `frontSpots` manda para o planeamento quem tem prazo ≤ `PLAN_DAYS` (7) e, à noite, parte das pausas para o terraço.
+- **Prazos:** contam-se sempre com `daysTo` (`prazos.js`), em dias de calendário. Na Agenda a data só grava ao sair do campo.
+- **Desempenho:** objetos pequenos repetidos (lâmpadas, vasos, bandeirolas) usam `instances()` ou geometria fundida; não acrescentar uma malha por peça.
+- **Época:** mudar de época reconstrói a sala (entra na chave de `office.build`).
 - **Som ambiente:** `ambient.tick` só toca quem tem `w.typing`; o browser só deixa começar depois de um clique (`resume`). Objetos clicáveis da cena: `office.hotspots` (`{object, action}`), refeitos em cada `build`.
 - Nomes por omissão dos trabalhadores são atribuídos por ordem de id (estáveis).
 - `localStorage` é usado só para preferências de notificação/som/som ambiente, sempre dentro de try/catch.
@@ -104,10 +116,11 @@ public/
 - Notificações do browser + som (opt-in), ciclo dia/noite real, pausas variadas (café, plantas, janela, conversas a dois).
 - Painel do projeto: tarefas, atividade recente, concluídas há pouco, linha temporal (14 dias), tokens, ficheiros mais editados, zona, prazo, abrir no VS Code (`vscode://`), modo foco.
 - Divisões: corredor com arquivo dos concluídos (troféus), sala de reuniões (subagentes, TV) e sala de servidores (um bastidor por comando, vermelho se falhou); placas clicáveis e mini-mapa.
-- Fila da frente (2026-12-21): receção (porta da rua, correio dos chats), biblioteca (ler/procurar/web), copa (contador de sessões de hoje), sala de jogos (parados há muitos dias) e ginásio (pausas longas), todas animadas.
+- Fila da frente (2026-12-21): receção (porta da rua, correio dos chats), biblioteca (ler/procurar/web), copa (contador de sessões de hoje), sala de jogos (parados há muitos dias) e ginásio, todas animadas. O ginásio era para pausas longas; desde 2026-12-23 é para testes, verificações e builds (o Gonçalo achou-o igual à sala de jogos).
 - Jornal do dia (receção e barra), som ambiente, ecrãs com o trabalho real, “Retomar onde paraste”, ✋ com tempo de espera e alertas de encalhado (2026-12-23).
 - Zonas/salas, arrastar trabalhadores entre secretárias (troca se ocupada), tirar/esconder projetos, sessões curtas escondidas.
 - Personalização: 13 personagens, cores, acessórios (headphones, óculos, boné, caneca, gravata, capacete espacial, gorro, coroa), objeto da secretária (automático pelo tema: planeta, router, cartas, livros; troféu quando concluído).
+- Planeamento, terraço, gata, épocas, Agenda, Ritmo, notas, pomodoro, pesquisa (Ctrl+K) e modo cinema (2026-12-23).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Próximo trabalho: novas divisões (aprovado pelo Gonçalo — todas)
@@ -116,11 +129,11 @@ Ideia geral: deixar de ser uma sala única e passar a **corredor com portas e sa
 
 1. ~~Arquivo~~, ~~Sala de reuniões~~, ~~Sala de servidores~~ e navegação (placas + mini-mapa) — feitos a 2026-12-21.
 4. ~~Biblioteca~~, 5. ~~Receção~~, 9. ~~Sala de jogos~~, 10. ~~Ginásio~~ e 11. ~~Copa maior~~ — feitos a 2026-12-21 (o Gonçalo pediu salas mais ricas e animadas do que as três primeiras).
-Os pontos 6, 7 e 8 ficam para depois (decisão do Gonçalo a 2026-12-21).
+O 8 (terraço) e os prazos do 6 foram feitos a 2026-12-23. O 7 e o resto do 6 ficam para depois.
 
 6. **Sala de aula / zona do mestrado** — quadro de giz com prazos das cadeiras, calendário.
 7. **Zona de entrevistas** — mesa a dois e quadro branco (preparação LeetCode / ofertas).
-8. **Terraço / varanda** — céu real; à noite os que estão em pausa vão ver as estrelas.
+8. ~~Terraço / varanda~~ — feito.
 
 Mobiliário disponível: o Kenney Furniture Kit completo (CC0) tem mais peças do que as copiadas; podem acrescentar-se GLB em `public/models/furniture/` (pacote npm usado: `cortico-world-coo-room-3d`, pasta `web/models`). Personagens extra: pacote `@netforge/asset-library-files` (`library/lowpoly`). Confirmar a licença CC0 de cada ficheiro novo e manter os créditos no README.
 

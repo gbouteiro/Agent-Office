@@ -28,6 +28,12 @@
     <ul class="stats" id="stats"></ul>
     <div class="actions">
       <span class="sync-state" id="sync-state"><i></i><span>—</span></span>
+      <button class="btn icon" id="btn-search" title="Pesquisa rápida (Ctrl+K)" aria-label="Pesquisa rápida" aria-keyshortcuts="Control+K">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm5-1.5L20 20"/></svg>
+      </button>
+      <button class="btn icon pomo" id="btn-pomodoro" aria-label="Pomodoro">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 21a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15Zm0-11.500V13.500l2.500 1.500M9.500 2.800h5"/></svg><span></span>
+      </button>
       <button class="btn icon" id="btn-notify" aria-label="Notificações">
         <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
       </button>
@@ -36,6 +42,12 @@
       </button>
       <button class="btn icon" id="btn-ambient" aria-label="Som ambiente">
         <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M4 9h13v2h1.5a3 3 0 0 1 0 6h-1.7A5 5 0 0 1 12 20H9a5 5 0 0 1-5-5V9Zm13 4v2h1.5a1 1 0 0 0 0-2H17ZM7.5 3c1 1.2 1 2.2 0 3.5h1.7c1-1.3 1-2.3 0-3.5H7.5Zm4 0c1 1.2 1 2.2 0 3.5h1.7c1-1.3 1-2.3 0-3.5h-1.7Z"/></svg>
+      </button>
+      <button class="btn icon" id="btn-agenda" title="Agenda: prazos de todos os projetos" aria-label="Agenda">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M7 2v2H4v17h16V4h-3V2h-2v2H9V2H7Zm-1 8h12v9H6v-9Zm2 2v3h3v-3H8Z"/></svg>
+      </button>
+      <button class="btn icon" id="btn-ritmo" title="Ritmo: quando trabalhas e em quê" aria-label="Ritmo de trabalho">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M4 13h3.500v8H4v-8Zm6.200-9h3.500v17h-3.500V4Zm6.300 5H20v12h-3.500V9Z"/></svg>
       </button>
       <button class="btn" id="btn-journal" title="O que se fez hoje e ontem">Jornal</button>
       <button class="btn" id="btn-sync" title="Ler agora as sessões do Claude Code e a pasta inbox">Sincronizar</button>
@@ -78,6 +90,8 @@
     </div>
     <div class="d-alerts" id="d-alerts"></div>
     <div class="d-actions" id="d-actions"></div>
+    <label class="d-note">Nota para ti <small>(só fica neste computador)</small>
+      <textarea id="d-note" rows="2" maxlength="500" placeholder="Ex.: falta decidir o nome antes de publicar"></textarea></label>
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="tasks" class="active">Tarefas</button>
       <button role="tab" data-tab="custom">Personalizar</button>
@@ -121,6 +135,8 @@
       </label>
       <label class="check"><input type="checkbox" name="showLabels" /> Mostrar balões por cima dos trabalhadores</label>
       <label class="check"><input type="checkbox" name="dayNight" /> Céu e luzes seguem a hora do computador (dia/noite)</label>
+      <label class="check"><input type="checkbox" name="pet" /> A Bica, a gata do escritório, anda por cá</label>
+      <label>Decoração da época <select name="season" id="season-select"></select></label>
       <label class="check"><input type="checkbox" name="demo" /> Modo demonstração: mostrar projetos fictícios em vez dos teus (para apresentações)</label>
       <fieldset>
         <legend>Cena 3DGS (opcional)</legend>
@@ -148,6 +164,31 @@
     <footer><button class="btn primary" id="journal-close" type="button">Fechar</button></footer>
   </dialog>
 
+  <dialog id="dlg-agenda" class="dialog wide" aria-labelledby="agenda-month">
+    <header><button class="btn icon" id="agenda-prev" type="button" aria-label="Mês anterior">‹</button><h2 id="agenda-month" aria-live="polite"></h2><button class="btn icon" id="agenda-next" type="button" aria-label="Mês seguinte">›</button></header>
+    <div id="agenda-body"></div>
+    <footer><button class="btn primary" id="agenda-close" type="button">Fechar</button></footer>
+  </dialog>
+
+  <dialog id="dlg-ritmo" class="dialog wide" aria-labelledby="ritmo-title">
+    <header><h2 id="ritmo-title">Ritmo de trabalho</h2></header>
+    <div id="ritmo-body"></div>
+    <footer><button class="btn primary" id="ritmo-close" type="button">Fechar</button></footer>
+  </dialog>
+
+  <dialog id="dlg-palette" class="dialog palette" aria-label="Pesquisa rápida">
+    <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-label="Procurar" placeholder="Projeto, sala ou ação…" autocomplete="off" spellcheck="false" />
+    <ul id="palette-list" role="listbox" aria-label="Resultados"></ul>
+  </dialog>
+
+  <dialog id="dlg-pomodoro" class="dialog small" aria-labelledby="pomo-title">
+    <h2 id="pomo-title">Pomodoro</h2>
+    <div id="pomo-idle"><p>Durante o foco, os avisos ficam guardados e vês um resumo no fim. Os pedidos de autorização passam sempre.</p>
+      <div class="row-actions"><button class="btn primary" type="button" data-work="25" data-rest="5">25 min + 5 de pausa</button><button class="btn" type="button" data-work="50" data-rest="10">50 min + 10 de pausa</button></div></div>
+    <div id="pomo-run" hidden><p class="big" id="pomo-left"></p><p id="pomo-phase"></p><div class="row-actions"><button class="btn danger" type="button" id="pomo-stop">Parar</button></div></div>
+    <footer><button class="btn ghost" type="button" id="pomo-close">Fechar</button></footer>
+  </dialog>
+
   <dialog id="dlg-import" class="dialog">
     <form method="dialog" id="import-form">
       <h2>Importar projeto de um chat</h2>
@@ -167,6 +208,7 @@
     <canvas width="200" height="150" title="Clica numa divisão para lá ir"></canvas>
     <button class="btn small" id="mm-overview" type="button">Vista geral</button>
   </nav>
+  <div class="cinema-cap" id="cinema-cap" hidden><b></b><span></span></div>
   <div class="toast" id="toast" role="status"></div>
   <div class="loading" id="loading"><div class="loader"></div><p>A montar as secretárias…</p></div>
 

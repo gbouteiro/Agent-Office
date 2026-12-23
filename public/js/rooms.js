@@ -1,59 +1,14 @@
-// Salas da fila da frente: receção, biblioteca, copa, sala de jogos e ginásio.
+// Salas da fila da frente: receção, biblioteca, copa, sala de jogos, ginásio e terraço (e a de planeamento, atrás).
 // Cada sala é construída em coordenadas locais (x de 0 a W, z de 0 a D, porta para o corredor em z = 0)
 // e devolve: spots (lugares para os trabalhadores, em coordenadas do mundo), tick (animações) e update (dados).
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { piece, loadGLTF } from './assets.js';
+import { loadGLTF } from './assets.js';
+import { Kit, canvasTex, rng, roundRect } from './kit.js';
+import { planeamento } from './planeamento.js';
+import { terraco } from './terraco.js';
 
 export const FRONT_DEPTH = 5.6;
-
-// aleatório previsível (as estantes ficam sempre iguais)
-function rng(seed) { return () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; }
-
-function canvasTex(w, h) {
-  const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
-  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  return { canvas, g: canvas.getContext('2d'), tex };
-}
-
-function roundRect(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
-
-// ajuda a construir uma sala em coordenadas locais
-class Kit {
-  constructor(office, r, group) {
-    this.office = office; this.r = r; this.group = group;
-    this.W = r.x1 - r.x0; this.D = r.z1 - r.z0;
-  }
-  mat(color, o = {}) { return new THREE.MeshStandardMaterial({ color, roughness: .8, ...o }); }
-  add(o, x, y, z, ry = 0) { o.position.set(x, y, z); o.rotation.y = ry; this.group.add(o); return o; }
-  mesh(geo, m, x, y, z, ry = 0) {
-    const o = new THREE.Mesh(geo, m.isMaterial ? m : this.mat(m));
-    o.castShadow = o.receiveShadow = true; return this.add(o, x, y, z, ry);
-  }
-  box(w, h, d, m, x, y, z, ry = 0) { return this.mesh(new THREE.BoxGeometry(w, h, d), m, x, y, z, ry); }
-  cyl(rt, rb, h, m, x, y, z, seg = 16) { return this.mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m, x, y, z); }
-  ball(rad, m, x, y, z, seg = 16) { return this.mesh(new THREE.SphereGeometry(rad, seg, Math.max(8, seg * .7 | 0)), m, x, y, z); }
-  piece(name, x, z, ry = 0, y = 0) { return this.add(piece(name), x, y, z, ry); }
-  world(x, z, y = 0) { return new THREE.Vector3(this.r.x0 + x, y, this.r.z0 + z); }
-  // lugar para um trabalhador (por omissão: de pé, forçado pela sala)
-  spot(x, z, face, extra = {}) { return { pos: this.world(x, z, extra.y || 0), face, mode: 'stand', force: true, ...extra }; }
-  light(color, intensity, dist, x, y, z) {
-    const l = new THREE.PointLight(color, intensity, dist, 1.6); l.position.set(x, y, z); l.userData.base = intensity;
-    this.group.add(l); this.office.lights.push(l); return l;
-  }
-  // ecrã/quadro com textura de canvas (não é afetado pela luz)
-  screen(w, h, cw, ch, x, y, z, ry = 0) {
-    const c = canvasTex(cw, ch);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: c.tex, toneMapped: false }));
-    this.add(m, x, y, z, ry); return { ...c, mesh: m };
-  }
-  floor(draw, size, tile) {
-    const c = canvasTex(size, size); draw(c.g, size);
-    c.tex.wrapS = c.tex.wrapT = THREE.RepeatWrapping; c.tex.repeat.set(this.W / tile, this.D / tile);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(this.W, this.D), new THREE.MeshStandardMaterial({ map: c.tex, roughness: .85 }));
-    m.rotation.x = -Math.PI / 2; m.receiveShadow = true; this.add(m, this.W / 2, .003, this.D / 2);
-  }
-}
 
 // personagem fixa da sala (rececionista)
 async function npc(model) {
@@ -756,7 +711,7 @@ function ginasio(k) {
   }, 128, 1.0);
   const metal = k.mat('#9aa0a8', { metalness: .7, roughness: .3 }), black = k.mat('#1d1d20', { roughness: .5 }), red = k.mat('#a3322e', { roughness: .55 });
 
-  // espelho e quadro das pausas longas
+  // espelho e placar das verificações
   for (const x of [.3, 1.9]) k.box(.06, 2.2, .06, black, x, 1.1, .12);
   k.box(1.66, 1.5, .05, black, 1.1, 1.4, .1);
   const mirror = k.screen(1.56, 1.4, 128, 128, 1.1, 1.4, .13);
@@ -766,15 +721,18 @@ function ginasio(k) {
   for (const x of [4.15, 5.75]) k.box(.06, 2.3, .06, black, x, 1.15, .14);
   k.box(1.7, 1.1, .05, black, 4.95, 1.75, .12);
   const board = k.screen(1.6, 1.0, 320, 200, 4.95, 1.75, .15);
+  // placar: por projeto, o que está a correr e as verificações de hoje (✓ passaram, ✗ falharam, ? sem resultado claro)
   const drawBoard = (list) => {
-    const g = board.g; g.fillStyle = '#1d1d20'; g.fillRect(0, 0, 320, 200);
-    g.fillStyle = '#e8692c'; g.fillRect(0, 0, 320, 40); g.fillStyle = '#fff'; g.font = '800 22px "Space Grotesk", sans-serif'; g.fillText('PAUSAS LONGAS', 16, 28);
-    g.font = '24px sans-serif'; g.fillText('💪', 276, 30);
-    if (!list.length) { g.fillStyle = '#9aa0a8'; g.font = '500 18px "Space Grotesk", sans-serif'; g.fillText('Ginásio vazio', 16, 90); }
+    const g = board.g, sans = '"Space Grotesk", sans-serif'; g.fillStyle = '#1d1d20'; g.fillRect(0, 0, 320, 200);
+    g.fillStyle = '#e8692c'; g.fillRect(0, 0, 320, 40); g.fillStyle = '#fff'; g.font = `800 22px ${sans}`; g.fillText('TREINOS DE HOJE', 16, 28);
+    if (!list.length) { g.fillStyle = '#9aa0a8'; g.font = `500 17px ${sans}`; g.fillText('Ainda sem testes nem builds', 16, 90); }
     list.slice(0, 4).forEach((it, i) => {
-      const y = 72 + i * 34; g.fillStyle = '#f0f0f0'; g.font = '500 18px "Space Grotesk", sans-serif';
-      let n = it.name; while (g.measureText(n).width > 190 && n.length > 4) n = n.slice(0, -2); g.fillText(n === it.name ? n : n + '…', 16, y);
-      g.fillStyle = '#7fe0a0'; g.font = '600 17px "JetBrains Mono", monospace'; g.textAlign = 'right'; g.fillText(it.h < 24 ? `${it.h} h` : `${Math.floor(it.h / 24)} d`, 304, y); g.textAlign = 'left';
+      const y = 72 + i * 34; let x = 304; g.font = '600 17px "JetBrains Mono", monospace'; g.textAlign = 'right';
+      const parts = [[it.unknown, '?', '#9aa0a8'], [it.failed, '✗', '#ff8a7a'], [it.passed, '✓', '#7fe0a0']].filter(([n]) => n);
+      for (const [n, s, c] of parts) { g.fillStyle = c; g.fillText(s + n, x, y); x -= g.measureText(s + n).width + 10; }
+      if (it.running) { g.fillStyle = '#ffc48a'; g.beginPath(); g.arc(20, y - 6, 5, 0, 7); g.fill(); }
+      g.textAlign = 'left'; g.fillStyle = '#f0f0f0'; g.font = `500 18px ${sans}`;
+      const max = x - 38; let n = it.name; while (g.measureText(n).width > max && n.length > 4) n = n.slice(0, -2); g.fillText(n === it.name ? n : n + '…', 34, y);
     });
     board.tex.needsUpdate = true;
   };
@@ -841,12 +799,12 @@ function ginasio(k) {
   k.light('#e8f0ff', 5, 7, W / 2, 2.4, 2.8);
 
   const spots = [
-    k.spot(tx - .15, tz, Math.PI / 2, { mode: 'act', act: { clip: 'run' }, y: .17 }),
-    k.spot(bx - .22, bz, Math.PI / 2, { mode: 'act', act: { clip: 'drive', sit: true }, y: .38 }),
-    k.spot(W - 1.65, 1.3, Math.PI / 2, { mode: 'act', act: { clip: 'punch', rest: 'punchL', period: .9, on: .45 } }),
-    k.spot(lx, lz, 0, { mode: 'act', act: { clip: 'hold' } }),
-    k.spot(1.4, 4.85, 0, { mode: 'act', act: { clip: 'jump' } }),
-    k.spot(2.75, 4.85, 0, { mode: 'act', act: { clip: 'crouch', rest: 'idle', period: 4, on: 2.2 } }),
+    k.spot(tx - .15, tz, Math.PI / 2, { kind: 'ginasio', mode: 'act', act: { clip: 'run' }, y: .17 }),
+    k.spot(bx - .22, bz, Math.PI / 2, { kind: 'ginasio', mode: 'act', act: { clip: 'drive', sit: true }, y: .38 }),
+    k.spot(W - 1.65, 1.3, Math.PI / 2, { kind: 'ginasio', mode: 'act', act: { clip: 'punch', rest: 'punchL', period: .9, on: .45 } }),
+    k.spot(lx, lz, 0, { kind: 'ginasio', mode: 'act', act: { clip: 'hold' } }),
+    k.spot(1.4, 4.85, 0, { kind: 'ginasio', mode: 'act', act: { clip: 'jump' } }),
+    k.spot(2.75, 4.85, 0, { kind: 'ginasio', mode: 'act', act: { clip: 'crouch', rest: 'idle', period: 4, on: 2.2 } }),
   ];
   let acc = 0;
   return {
@@ -877,7 +835,12 @@ export const FRONT_ROOMS = [
   { id: 'copa', name: 'Copa', width: 5.4, color: '#c8775a', build: copa },
   { id: 'jogos', name: 'Sala de jogos', width: 6.0, color: '#2b2d4a', build: jogos },
   { id: 'ginasio', name: 'Ginásio', width: 6.0, color: '#2a2a2c', build: ginasio },
+  // o terraço é ao ar livre (sem paredes) e estica até à ponta do corredor
+  { id: 'terraco', name: 'Terraço', width: 5.6, color: '#a9c49a', open: true, build: terraco },
 ].map((d) => ({ ...d, depth: FRONT_DEPTH }));
+
+// sala de planeamento: do outro lado do corredor da frente, à direita da coluna de salas (porta em z = profundidade)
+export const PLAN_ROOM = { id: 'planeamento', name: 'Planeamento', width: 6.4, depth: FRONT_DEPTH, color: '#8fa3b8', build: planeamento };
 
 export function buildFrontRoom(office, r, def) {
   const group = new THREE.Group(); group.position.set(r.x0, 0, r.z0); office.lowpoly.add(group);

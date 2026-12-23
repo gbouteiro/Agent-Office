@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { loadGLTF } from './assets.js';
+import { daysTo } from './prazos.js';
 
 const MINI = {
   scale: 1.65, head: 'head', headCenter: [0, .16, .0], headR: .19,
@@ -331,11 +332,13 @@ export class Worker {
     el.querySelector('.bar span').style.background = STATUS_COLORS[p.status];
     // avisos: precisa de ti, erro, prazo
     const badge = el.querySelector('.badge');
-    const days = p.deadlineTs ? Math.ceil((p.deadlineTs - Date.now()) / 86400_000) : null;
+    const days = p.deadlineTs ? daysTo(p.deadlineTs) : null;
     let b = null;
     if (p.attention === 'permission') b = ['attn', `✋ Precisa de ti${p.attentionSince ? ' · ' + Worker.waited(p.attentionSince) : ''}`];
     else if (p.stuck?.kind === 'error') b = ['stuck', `🔁 Mesmo erro ${p.stuck.n}×`];
     else if (p.stuck) b = ['stuck', `⚠ Encalhado há ${Worker.waited(p.stuck.since)}`];
+    else if (this.spot?.kind === 'ginasio' && p.checks?.running) b = ['check', `🏋 A correr: ${p.checks.running.kind}`];
+    else if (this.spot?.kind === 'ginasio' && p.checks?.last) { const c = p.checks.last; b = c.ok === null ? ['check', `🏋 ${c.kind}: acabou`] : c.ok ? ['pass', `✓ ${c.kind}: passou`] : ['err', `✗ ${c.kind}: falhou`]; }
     else if (p.lastError) b = ['err', `! Erro em ${p.lastError.tool}`];
     else if (p.attention === 'reply') b = ['reply', '💬 À tua espera'];
     else if (p.stale) { const d = Math.floor((Date.now() - p.lastActivity) / 86400_000); b = ['stale', `💤 Parado há ${d} dias`]; }
