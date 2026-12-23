@@ -32,12 +32,12 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 
 - **Arquivo:** projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desliga) saem do open space. O troféu fica na estante e o trabalhador fica ao lado dele.
 - **Sala de reuniões:** quando o Claude Code tem subagentes ativos, o trabalhador senta-se à mesa com os estagiários e a TV mostra quantos são. A secretária fica guardada.
-- **Sala de servidores:** cada comando ainda a correr (Bash/PowerShell) é um bastidor com LEDs verdes e a etiqueta “projeto · comando”. Um comando que falhou nos últimos 10 minutos fica vermelho. Um comando à espera de autorização também aparece aqui, porque as sessões não guardam a diferença.
+- **Sala de servidores:** cada comando ainda a correr (Bash/PowerShell) é um bastidor com LEDs verdes e a etiqueta “projeto · comando”. Um comando que falhou fica vermelho até o problema ser ultrapassado. Um comando à espera de autorização também aparece aqui, porque as sessões não guardam a diferença.
 - **Receção:** é a porta da rua. Um chat acabado de importar (ou atualizado) entra pelas portas de vidro, espera no balcão durante uns 45 s e um envelope voa para o cacifo do correio, onde fica um por chat. O painel tem um relógio e a contagem dos chats.
 - **Biblioteca:** quando a maior parte do que o Claude fez nos últimos 2 minutos foi ler ficheiros, procurar ou ir à web, o trabalhador vai para lá (fica pelo menos 45 s). Ler: senta-se à mesa com um livro aberto ou no cadeirão. Procurar: vai às estantes. Web: usa o posto de pesquisa.
 - **Copa:** substitui a cozinha da sala de estar. A máquina de café mostra as sessões de hoje e o quadro de giz resume o dia (sessões, projetos, hora do primeiro café). As pausas normais passam por aqui: café, água, frigorífico e mesas com canecas a fumegar.
 - **Sala de jogos:** projetos em pausa há mais de 7 dias (ajustável nas Definições) vão jogar, como lembrete. Um sozinho joga na arcada; dois jogam pingue-pongue; há matraquilhos e TV com pufes. O quadro de cortiça diz quantos dias estão parados.
-- **Ginásio:** pausas de mais de 3 horas. Passadeira, bicicleta, saco de boxe, pesos, corda e alongamentos, cada um com a sua animação; o quadro mostra há quanto tempo dura cada pausa.
+- **Ginásio:** onde o código treina. Quem está a correr testes, verificações (lint, tipos) ou builds vai para lá, e fica mais uns 45 s com o resultado no balão. O placar mostra os treinos de hoje por projeto: ✓ passaram, ✗ falharam e ? quando o comando não deixa saber (por exemplo, com `| tail`). Comandos em segundo plano não contam.
 - **Planeamento:** quem tem um prazo a 7 dias ou menos (e não está a trabalhar) vem para aqui. Na parede, o calendário do mês com os prazos e o mapa das horas em que trabalhas; por cima, o próximo prazo. Clicar nos quadros abre a *Agenda* e o *Ritmo*.
 - **Terraço:** cada projeto tem um vaso. A planta cresce com as tarefas feitas, dá flor quando está tudo concluído e murcha se o projeto ficar parado. Clicar num vaso abre o projeto. À noite há estrelas, a lua na fase certa e um telescópio, e parte das pausas passa-se cá fora.
 
@@ -46,7 +46,7 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 - **✋ Precisa de ti:** o Claude Code pediu uma autorização (ou está a correr um comando demorado). O trabalhador levanta a mão, o anel da secretária pisca e o ecrã fica laranja. O balão diz há quanto tempo espera, e quem espera há mais tempo fica no topo da lista “Equipa”.
 - **⚠ Encalhado:** o projeto está a meio do trabalho mas não há atividade nova há 10 minutos (ajustável nas Definições; 0 desliga), ou o mesmo erro já apareceu 3 ou mais vezes em 20 minutos.
 - **💬 À tua espera:** a sessão acabou a resposta há pouco.
-- **! Erro:** um comando falhou; o trabalhador abana a cabeça.
+- **! Erro:** um comando falhou; o trabalhador abana a cabeça. O aviso (e o bastidor vermelho) sai quando o mesmo comando já corre bem, depois de 3 ações bem-sucedidas, quando o turno acaba ou quando envias outro pedido; no máximo, ao fim de 10 minutos.
 - **Tarefa concluída:** o trabalhador levanta-se e celebra.
 - **Subagentes:** quando o Claude Code delega trabalho, aparecem estagiários à volta da secretária.
 - **Prazos:** a 3 dias ou menos, o balão avisa e o trabalhador escreve mais depressa. Os prazos também aparecem no quadro.

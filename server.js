@@ -115,6 +115,26 @@ const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
 const PLAN_TOOL = 'mcp__ccd_turn__update_plan';
 const COMMAND_TOOLS = new Set(['Bash', 'PowerShell']);
 
+// Verificações: comandos que põem o código à prova (o ginásio). Só sai daqui o tipo e o resultado, nunca o comando.
+const RUNNER = '(?:(?:npx|bunx|uv run|poetry run|pnpm exec|yarn exec)\\s+(?:--?\\S+\\s+)*)?';
+const SCRIPT = '(?:npm|pnpm|yarn|bun)\\s+(?:--?\\S+\\s+)*(?:run\\s+)?';
+const CHECKS = [
+  ['testes', `(?:${SCRIPT}(?:test|t|e2e)(?![\\w-])|${RUNNER}(?:pytest|jest|vitest|playwright\\s+test|cypress\\s+run|mocha)\\b|(?:python3?|py)\\s+-m\\s+(?:pytest|unittest)\\b|(?:go|cargo|dotnet|deno|make|mvn|gradle|\\./gradlew|\\./mvnw)\\s+(?:test|nextest)\\b|node\\s+--test\\b|ctest\\b|phpunit\\b|rspec\\b)`],
+  ['verificação', `(?:${SCRIPT}(?:lint|typecheck|type-check|check)(?![\\w-])|${RUNNER}(?:eslint|tsc|mypy|ruff|pyright)\\b|cargo\\s+(?:check|clippy)\\b|go\\s+vet\\b|node\\s+--check\\b)`],
+  ['build', `(?:${SCRIPT}build(?![\\w-])|${RUNNER}(?:vite|next|webpack)\\s+build\\b|(?:go|cargo|dotnet|make|gradle|\\./gradlew)\\s+build\\b)`],
+].map(([kind, src]) => [kind, new RegExp(`^${src}`)]);
+// { kind, sure }: `sure` = o resultado do comando é mesmo o da verificação (com "| tail" ou "; …" a seguir, não é)
+function checkOf(name, input) {
+  if (!COMMAND_TOOLS.has(name) || input.run_in_background) return null;
+  const parts = String(input.command || '').slice(0, 2000).split(/(&&|\|\||[;|\n])/);
+  for (let i = 0; i < parts.length; i += 2) {
+    const cmd = parts[i].trim().replace(/^(?:\w+=\S*\s+)+/, '');
+    const hit = CHECKS.find(([, re]) => re.test(cmd));
+    if (hit) return { kind: hit[0], sure: !parts.slice(i + 1).some((x, j) => j % 2 === 0 && x !== '&&') };
+  }
+  return null;
+}
+
 // Descrição curta e sem dados sensíveis do que uma ferramenta está a fazer
 function describeTool(name, input = {}) {
   const file = baseName(input.file_path || input.notebook_path || input.path || '');
@@ -141,6 +161,8 @@ async function parseSession(file) {
     firstPrompt: '', lastPrompt: '', lastTs: 0, firstTs: 0, tasks: null, messages: 0,
     actions: [], files: {}, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     days: {}, slots: new Set(), errors: [],
+    checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
+    sinceError: 0,           // ações bem-sucedidas desde o último erro
     pending: [], lastError: null, completions: [], lastKind: '', lastStop: '',
     diag: { types: {}, tools: {}, resultKeys: {} },
   };
@@ -148,6 +170,15 @@ async function parseSession(file) {
   const pendingCreates = new Map(); // tool_use_id -> tarefa
   const pending = new Map();        // tool_use_id -> { name, ts }
   const seenMsg = new Set();
+  // o erro ficou para trás: pedido novo ou turno acabado
+  const forgetErrors = () => { info.lastError = null; info.errors = []; };
+  // uma ação começada depois do erro correu bem: ou é a mesma (corrigido), ou o trabalho já vai mais à frente
+  const succeeded = (p) => {
+    info.errors = info.errors.filter((e) => e.key !== p.key || e.ts > p.ts);
+    if (!info.lastError || p.ts < info.lastError.ts) { if (!info.lastError) info.sinceError++; return; }
+    info.sinceError++;
+    if (p.key === info.errorKey || info.sinceError >= ERROR_PASSED) info.lastError = null;
+  };
   // o que aconteceu em cada dia (para o jornal)
   const day = (ts) => (info.days[dayKey(ts)] ||= { files: {}, tokens: { input: 0, output: 0, cacheRead: 0 } });
   const complete = (title, ts) => info.completions.push({ title: clip(title, 120), ts });
@@ -230,17 +261,22 @@ async function parseSession(file) {
     const msg = o.message; if (!msg) continue;
     if (o.type === 'user' && msg.role === 'user' && !o.isMeta) {
       const t = textOf(msg.content);
-      if (isRealPrompt(t)) { endPlanTurn(ts); info.messages++; if (!info.firstPrompt) info.firstPrompt = t; info.lastPrompt = t; info.lastKind = 'prompt'; }
+      if (isRealPrompt(t)) { endPlanTurn(ts); forgetErrors(); info.messages++; if (!info.firstPrompt) info.firstPrompt = t; info.lastPrompt = t; info.lastKind = 'prompt'; }
       else if (/^\s*\[Request interrupted/.test(t)) info.lastKind = 'stop'; // parado pelo utilizador: ninguém está à espera
       if (Array.isArray(msg.content)) for (const c of msg.content) {
         if (c.type !== 'tool_result') continue;
         const p = pending.get(c.tool_use_id);
         pending.delete(c.tool_use_id);
         info.lastKind = 'result';
+        const text = c.is_error ? textOf(c.content) : '', refused = REFUSED.test(text);
+        if (p?.check && !refused) {
+          info.checks.push({ kind: p.check.kind, ts, ok: c.is_error ? false : p.check.sure ? true : null });
+          if (info.checks.length > 200) info.checks.shift();
+        }
+        if (p && !c.is_error && p.kind !== 'plan') succeeded(p);
         if (c.is_error && p) {
-          info.lastError = { ts, tool: p.name };
-          const text = textOf(c.content);
-          if (!REFUSED.test(text)) { info.errors.push({ ts, tool: p.name, sig: errorSig(p.name, text) }); if (info.errors.length > 20) info.errors.shift(); }
+          info.lastError = { ts, tool: p.name }; info.errorKey = p.key; info.sinceError = 0;
+          if (!refused) { info.errors.push({ ts, tool: p.name, key: p.key, sig: errorSig(p.name, text) }); if (info.errors.length > 20) info.errors.shift(); }
         }
         if (pendingCreates.has(c.tool_use_id)) {
           const m = /#(\d+)/.exec(textOf(c.content) || String(c.content || ''));
@@ -261,6 +297,7 @@ async function parseSession(file) {
         }
       }
       if (msg.stop_reason) info.lastStop = msg.stop_reason;
+      if (msg.stop_reason === 'end_turn') forgetErrors();
       if (!Array.isArray(msg.content)) continue;
       for (const c of msg.content) {
         if (c.type === 'text' && c.text) info.lastKind = 'text';
@@ -270,7 +307,8 @@ async function parseSession(file) {
         if (c.name === PLAN_TOOL) { applyPlan(c.input, ts); continue; }
         info.lastKind = 'tool';
         const d = describeTool(c.name, c.input);
-        pending.set(c.id, { name: c.name, ts, label: d.label });
+        // key: reconhece a mesma ação repetida (só o hash, para não guardar o comando)
+        pending.set(c.id, { name: c.name, ts, label: d.label, kind: d.kind, check: checkOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
         if (d.kind === 'edit' && d.file) {
@@ -333,8 +371,11 @@ async function tasksFromDisk(root, sessionId) {
 
 const ATTENTION_MIN = 15_000, ATTENTION_MAX = 2 * 3600_000;
 const REPEAT_MIN = 3, REPEAT_WINDOW = 20 * 60_000;
+// quantas ações bem-sucedidas depois de um erro para o dar como ultrapassado (o repetido precisa de mais: entre tentativas há edições)
+const ERROR_PASSED = 3, REPEAT_PASSED = 8;
 // o último erro já aconteceu pelo menos REPEAT_MIN vezes na mesma sessão, há pouco tempo?
-function repeatedError(errors, now) {
+function repeatedError({ errors, sinceError }, now) {
+  if (sinceError >= REPEAT_PASSED) return null;
   const last = errors[errors.length - 1];
   if (!last || now - last.ts > 10 * 60_000) return null;
   const n = errors.filter((e) => e.sig === last.sig && last.ts - e.ts < REPEAT_WINDOW).length;
@@ -409,7 +450,11 @@ async function scanClaudeCode() {
     const actions = list.flatMap((s) => s.actions).sort((a, b) => b.ts - a.ts).slice(0, 8);
     const completions = list.flatMap((s) => s.completions).sort((a, b) => b.ts - a.ts).slice(0, 5);
     const lastError = list.map((s) => s.lastError).filter(Boolean).sort((a, b) => b.ts - a.ts)[0] || null;
+    // verificações: a que está a correr, a última e a conta de hoje
+    const today = dayKey(now), checks = list.flatMap((s) => s.checks).sort((a, b) => b.ts - a.ts), ofToday = checks.filter((c) => dayKey(c.ts) === today);
+    const running = list.filter((s) => now - s.lastTs < ATTENTION_MAX).flatMap((s) => s.pending).filter((p) => p.check).sort((a, b) => b.ts - a.ts)[0];
     projects.push({
+      checks: { running: running ? { kind: running.check.kind, ts: running.ts } : null, last: checks[0] || null, passed: ofToday.filter((c) => c.ok).length, failed: ofToday.filter((c) => c.ok === false).length, unknown: ofToday.filter((c) => c.ok === null).length },
       id: 'cc-' + shortHash(cwd), source: 'claude-code', name: baseName(cwd) || cwd, path: cwd,
       description: latest.title || clip(latest.firstPrompt, 140),
       branch: latest.branch, sessions: list.length,
@@ -422,7 +467,7 @@ async function scanClaudeCode() {
       tokens, attention, attentionSince, subagents,
       // turno a meio sem nada pendente: o Claude devia estar a escrever (se parar aqui, encalhou)
       turnOpen: ['prompt', 'result'].includes(latest.lastKind) && !latest.pending.length,
-      repeat: repeatedError(latest.errors, now), completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
+      repeat: repeatedError(latest, now), completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
       lastError: lastError && now - lastError.ts < 10 * 60_000 ? lastError : null,
       timeline: list.map((s) => [s.firstTs, s.lastTs]),
       activeMinutes: Math.round(activeMs / 60_000), prompts,
@@ -440,7 +485,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null,
+    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, checks: extra.checks || null,
     activeMinutes: 120, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -472,6 +517,7 @@ function demoProjects() {
       { description: 'Migração de MySQL para PostgreSQL', ago: 14 * min, turnOpen: true, action: { kind: 'edit', label: 'A editar schema.sql', file: 'schema.sql', ts: now - 14 * min }, files: [{ file: 'schema.sql', edits: 9 }] }),
     mk('dados', 'analise-dados', [T('Limpar dados', 'completed'), T('Gráficos', 'in_progress', 'A gerar os gráficos')],
       { description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null, repeat: stage === 2 ? { n: 4, tool: 'Bash', ts: now - 30_000 } : null,
+        checks: { running: stage === 0 ? { kind: 'testes', ts: now - 3_000 } : null, last: { kind: 'testes', ts: now - (stage === 0 ? 20 * min : (c - .33) * 90_000), ok: true }, passed: stage ? 5 : 4, failed: 2, unknown: 0 },
         commands: stage < 2 ? [{ label: 'A correr python analise.py', ts: now - 8_000 }, { label: 'A correr npm test', ts: now - 3_000 }] : [] }),
     { ...mk('ideias', 'ideias-do-chat', [T('Juntar ideias', 'completed'), T('Escolher a melhor', 'in_progress', 'A escolher a melhor ideia'), T('Plano', 'pending')],
       { description: 'Projeto vindo de um chat da app Claude', ago: 40 * min }), source: 'chat', importedAt: now - (now % 90_000) },
@@ -784,7 +830,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);

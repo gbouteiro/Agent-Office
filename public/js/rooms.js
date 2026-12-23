@@ -711,7 +711,7 @@ function ginasio(k) {
   }, 128, 1.0);
   const metal = k.mat('#9aa0a8', { metalness: .7, roughness: .3 }), black = k.mat('#1d1d20', { roughness: .5 }), red = k.mat('#a3322e', { roughness: .55 });
 
-  // espelho e quadro das pausas longas
+  // espelho e placar das verificações
   for (const x of [.3, 1.9]) k.box(.06, 2.2, .06, black, x, 1.1, .12);
   k.box(1.66, 1.5, .05, black, 1.1, 1.4, .1);
   const mirror = k.screen(1.56, 1.4, 128, 128, 1.1, 1.4, .13);
@@ -721,15 +721,18 @@ function ginasio(k) {
   for (const x of [4.15, 5.75]) k.box(.06, 2.3, .06, black, x, 1.15, .14);
   k.box(1.7, 1.1, .05, black, 4.95, 1.75, .12);
   const board = k.screen(1.6, 1.0, 320, 200, 4.95, 1.75, .15);
+  // placar: por projeto, o que está a correr e as verificações de hoje (✓ passaram, ✗ falharam, ? sem resultado claro)
   const drawBoard = (list) => {
-    const g = board.g; g.fillStyle = '#1d1d20'; g.fillRect(0, 0, 320, 200);
-    g.fillStyle = '#e8692c'; g.fillRect(0, 0, 320, 40); g.fillStyle = '#fff'; g.font = '800 22px "Space Grotesk", sans-serif'; g.fillText('PAUSAS LONGAS', 16, 28);
-    g.font = '24px sans-serif'; g.fillText('💪', 276, 30);
-    if (!list.length) { g.fillStyle = '#9aa0a8'; g.font = '500 18px "Space Grotesk", sans-serif'; g.fillText('Ginásio vazio', 16, 90); }
+    const g = board.g, sans = '"Space Grotesk", sans-serif'; g.fillStyle = '#1d1d20'; g.fillRect(0, 0, 320, 200);
+    g.fillStyle = '#e8692c'; g.fillRect(0, 0, 320, 40); g.fillStyle = '#fff'; g.font = `800 22px ${sans}`; g.fillText('TREINOS DE HOJE', 16, 28);
+    if (!list.length) { g.fillStyle = '#9aa0a8'; g.font = `500 17px ${sans}`; g.fillText('Ainda sem testes nem builds', 16, 90); }
     list.slice(0, 4).forEach((it, i) => {
-      const y = 72 + i * 34; g.fillStyle = '#f0f0f0'; g.font = '500 18px "Space Grotesk", sans-serif';
-      let n = it.name; while (g.measureText(n).width > 190 && n.length > 4) n = n.slice(0, -2); g.fillText(n === it.name ? n : n + '…', 16, y);
-      g.fillStyle = '#7fe0a0'; g.font = '600 17px "JetBrains Mono", monospace'; g.textAlign = 'right'; g.fillText(it.h < 24 ? `${it.h} h` : `${Math.floor(it.h / 24)} d`, 304, y); g.textAlign = 'left';
+      const y = 72 + i * 34; let x = 304; g.font = '600 17px "JetBrains Mono", monospace'; g.textAlign = 'right';
+      const parts = [[it.unknown, '?', '#9aa0a8'], [it.failed, '✗', '#ff8a7a'], [it.passed, '✓', '#7fe0a0']].filter(([n]) => n);
+      for (const [n, s, c] of parts) { g.fillStyle = c; g.fillText(s + n, x, y); x -= g.measureText(s + n).width + 10; }
+      if (it.running) { g.fillStyle = '#ffc48a'; g.beginPath(); g.arc(20, y - 6, 5, 0, 7); g.fill(); }
+      g.textAlign = 'left'; g.fillStyle = '#f0f0f0'; g.font = `500 18px ${sans}`;
+      const max = x - 38; let n = it.name; while (g.measureText(n).width > max && n.length > 4) n = n.slice(0, -2); g.fillText(n === it.name ? n : n + '…', 34, y);
     });
     board.tex.needsUpdate = true;
   };
@@ -796,12 +799,12 @@ function ginasio(k) {
   k.light('#e8f0ff', 5, 7, W / 2, 2.4, 2.8);
 
   const spots = [
-    k.spot(tx - .15, tz, Math.PI / 2, { mode: 'act', act: { clip: 'run' }, y: .17 }),
-    k.spot(bx - .22, bz, Math.PI / 2, { mode: 'act', act: { clip: 'drive', sit: true }, y: .38 }),
-    k.spot(W - 1.65, 1.3, Math.PI / 2, { mode: 'act', act: { clip: 'punch', rest: 'punchL', period: .9, on: .45 } }),
-    k.spot(lx, lz, 0, { mode: 'act', act: { clip: 'hold' } }),
-    k.spot(1.4, 4.85, 0, { mode: 'act', act: { clip: 'jump' } }),
-    k.spot(2.75, 4.85, 0, { mode: 'act', act: { clip: 'crouch', rest: 'idle', period: 4, on: 2.2 } }),
+    k.spot(tx - .15, tz, Math.PI / 2, { kind: 'ginasio', mode: 'act', act: { clip: 'run' }, y: .17 }),
+    k.spot(bx - .22, bz, Math.PI / 2, { kind: 'ginasio', mode: 'act', act: { clip: 'drive', sit: true }, y: .38 }),
+    k.spot(W - 1.65, 1.3, Math.PI / 2, { kind: 'ginasio', mode: 'act', act: { clip: 'punch', rest: 'punchL', period: .9, on: .45 } }),
+    k.spot(lx, lz, 0, { kind: 'ginasio', mode: 'act', act: { clip: 'hold' } }),
+    k.spot(1.4, 4.85, 0, { kind: 'ginasio', mode: 'act', act: { clip: 'jump' } }),
+    k.spot(2.75, 4.85, 0, { kind: 'ginasio', mode: 'act', act: { clip: 'crouch', rest: 'idle', period: 4, on: 2.2 } }),
   ];
   let acc = 0;
   return {

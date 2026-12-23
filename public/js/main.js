@@ -165,10 +165,12 @@ function roomsFor(vis) {
   };
 }
 
-// salas da frente: biblioteca, receção, planeamento, terraço (à noite), sala de jogos e ginásio (por esta prioridade)
+// salas da frente: ginásio, biblioteca, receção, planeamento, terraço (à noite), sala de jogos (por esta prioridade)
 const LIB_KINDS = new Set(['read', 'search', 'web']);
 const PLAN_DAYS = 7; // prazo a esta distância (ou menos): quem está em pausa vai para a sala de planeamento
-const LONG_PAUSE = 3 * 3600_000, VISIT_MS = 45_000, LIB_STAY = 45_000;
+const GYM_STAY = 45_000; // depois de uma verificação acabar, ainda fica um bocado no ginásio
+const gymSeat = new Map(); // id -> lugar no ginásio, para ninguém trocar de aparelho a meio
+const VISIT_MS = 45_000, LIB_STAY = 45_000;
 const libStay = new Map(); // id -> { kind, until }: quem foi ler fica pelo menos LIB_STAY
 // a ler, a procurar ou na web: a maior parte das ações dos últimos 2 min
 function readingKind(p, now) {
@@ -183,8 +185,15 @@ function frontSpots(desk, meeting) {
   const now = Date.now(), out = new Map(), busy = new Set(meeting.map((p) => p.id));
   const lib = office.frontRoom('biblioteca'), rec = office.frontRoom('rececao'), games = office.frontRoom('jogos'), gym = office.frontRoom('ginasio');
   const plan = office.frontRoom('planeamento'), terrace = office.frontRoom('terraco');
-  const res = { spots: out, visitors: [], stale: [], gym: [], terrace: [] };
+  const res = { spots: out, visitors: [], stale: [], terrace: [] };
   if (!lib) return res;
+  // ginásio: a correr testes, verificações ou builds (ou acabou agora)
+  const training = desk.filter((p) => !busy.has(p.id) && (p.checks?.running || (p.status === 'working' && now - (p.checks?.last?.ts || 0) < GYM_STAY)));
+  for (const id of gymSeat.keys()) if (!training.some((p) => p.id === id)) gymSeat.delete(id);
+  for (const p of training) {
+    if (!gymSeat.has(p.id)) { const used = new Set(gymSeat.values()), i = gym.spots.findIndex((_, j) => !used.has(j)); if (i < 0) continue; gymSeat.set(p.id, i); }
+    out.set(p.id, gym.spots[gymSeat.get(p.id)]); busy.add(p.id);
+  }
   const taken = new Set();
   for (const p of desk) {
     if (busy.has(p.id)) continue;
@@ -211,9 +220,6 @@ function frontSpots(desk, meeting) {
   res.stale = desk.filter((p) => !busy.has(p.id) && p.stale);
   const order = games.order(res.stale.length);
   res.stale.forEach((p, i) => { if (order[i] !== undefined) { out.set(p.id, games.spots[order[i]]); busy.add(p.id); } });
-  // ginásio: pausas longas
-  res.gym = desk.filter((p) => !busy.has(p.id) && p.status === 'paused' && now - p.lastActivity > LONG_PAUSE).slice(0, gym.spots.length);
-  res.gym.forEach((p, i) => { out.set(p.id, gym.spots[i]); busy.add(p.id); });
   return res;
 }
 const seenImport = new Map();
@@ -299,7 +305,8 @@ async function doApply(st) {
     deadlines: agendaProjects().filter((p) => p.deadlineTs).map((p) => ({ name: p.name, color: p.color, ts: p.deadlineTs, done: p.done })).sort((a, b) => a.ts - b.ts),
     plants: rooms.desk.map((p) => ({ id: p.id, name: p.displayName, color: look(p).accent || look(p).shirt, ...plantOf(p, st.settings.staleDays) })),
     stale: front.stale.map((p) => ({ name: p.displayName, days: Math.floor((now - p.lastActivity) / 86400_000) })),
-    gym: front.gym.map((p) => ({ name: p.displayName, h: Math.floor((now - p.lastActivity) / 3600_000) })),
+    gym: vis.filter((p) => p.checks && (p.checks.running || p.checks.passed + p.checks.failed + p.checks.unknown)).map((p) => ({ name: p.displayName, ...p.checks }))
+      .sort((a, b) => !!b.running - !!a.running || (b.last?.ts || 0) - (a.last?.ts || 0)),
   });
   office.drawMeeting(rooms.meeting.map((p) => ({ name: p.displayName, n: p.subagents })));
   office.setTrophies(rooms.archived.map((p) => ({ name: p.displayName, color: look(p).accent || look(p).shirt })), rooms.archivedExtra);

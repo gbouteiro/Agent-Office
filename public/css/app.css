@@ -299,6 +299,8 @@ body.focus-mode .rack-tag { opacity: .35; }
 @media (max-width: 760px) { .minimap { left: auto; right: 14px; bottom: auto; top: 86px; } }
 .label .badge.stale { background: #ece4f7; color: #5b3f7a; }
 .label .badge.stuck { background: #7a3b8f; color: #fff; }
+.label .badge.check { background: #2a2a2c; color: #ffc48a; }
+.label .badge.pass { background: #dff3e6; color: #1f6b43; }
 .chip.stuck { background: #ecdcf2; color: #6a2f7e; }
 .alert.stuck { background: #ecdcf2; color: #57256a; }
 
