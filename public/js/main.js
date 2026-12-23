@@ -13,6 +13,8 @@ import { createTelejornal } from './telejornal.js';
 import { createRoda, wheelItems } from './roda.js';
 import { Pizza, lasted } from './pizza.js';
 import { Blimp } from './dirigivel.js';
+import { createDeclutter } from './etiquetas.js';
+import { createPortraits } from './retratos.js';
 import { $, esc, api, store, toast, fmtTokens } from './ui.js';
 import { createAgenda } from './agenda.js';
 import { createRitmo } from './ritmo.js';
@@ -47,6 +49,7 @@ const labelRenderer = new CSS2DRenderer();
 labelRenderer.setSize(innerWidth, innerHeight);
 Object.assign(labelRenderer.domElement.style, { position: 'absolute', inset: '0', pointerEvents: 'none' });
 stage.appendChild(labelRenderer.domElement);
+const declutter = createDeclutter(labelRenderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#2a2622');
@@ -391,15 +394,15 @@ function chime(kind) {
   } catch { /* sem som */ }
 }
 function notify(title, body, kind, id) {
-  if (pomodoro.hold(kind, title.split(' · ').pop())) return;
-  toast(`${title} — ${body}`);
+  if (pomodoro.hold(kind, title)) return;
+  toast(`${title}: ${body}`);
   chime(kind);
   if (notifyOn && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
     try { const n = new Notification(title, { body, tag: id + kind }); n.onclick = () => { window.focus(); if (id) select(id); }; } catch { /* ignorado */ }
   }
 }
 function reactTo(p, w) {
-  const name = (w.look?.name || 'Alguém') + ' · ' + p.displayName;
+  const name = `${w.look?.name || 'Alguém'} (${p.displayName})`;
   const newest = p.completions?.[0]?.ts || 0;
   if (!seenCompletion.has(p.id)) seenCompletion.set(p.id, newest);
   else if (newest > seenCompletion.get(p.id)) {
@@ -471,26 +474,20 @@ async function loadSplatScene(s) {
 // ----------------------------------------------------------- interface
 function renderTop() {
   const vis = visibleProjects();
-  const c = { working: 0, paused: 0, done: 0, idle: 0 }; let td = 0, tt = 0, att = 0;
-  for (const p of vis) { c[p.status]++; td += p.progress.done; tt += p.progress.total; if (p.attention === 'permission') att++; }
-  $('#stats').innerHTML = [
-    `<li><b>${vis.length}</b> projetos</li>`,
-    `<li><span class="dot" style="background:${STATUS_COLORS.working}"></span><b>${c.working}</b> a trabalhar</li>`,
-    `<li><span class="dot" style="background:${STATUS_COLORS.paused}"></span><b>${c.paused}</b> em pausa</li>`,
-    `<li><b>${td}/${tt}</b> tarefas</li>`,
-    att ? `<li class="attn"><b>${att}</b> à tua espera</li>` : '',
-  ].join('');
-  $('#brand-sub').textContent = state.sync.demo ? 'modo demonstração (dados fictícios)' : state.sync.ok ? `${state.projects.filter((p) => p.source === 'claude-code').length} do Claude Code · ${state.projects.filter((p) => p.source === 'chat').length} de chats` : 'Claude Code não encontrado';
+  const wait = vis.filter((p) => p.attention === 'permission').length, bw = $('#btn-waiting');
+  bw.hidden = !wait; bw.textContent = wait === 1 ? '1 precisa de ti' : `${wait} precisam de ti`;
+  $('#brand-sub').textContent = state.sync.demo ? 'modo demonstração (dados fictícios)' : state.sync.ok ? `${state.projects.filter((p) => p.source === 'claude-code').length} do Claude Code, ${state.projects.filter((p) => p.source === 'chat').length} de chats` : 'Claude Code não encontrado';
   const wx = $('#mm-wx'), [icon, name] = WEATHER[weather.kind]; wx.hidden = !world.on; wx.innerHTML = `<b>${icon} ${name}</b> ${esc(weather.why)}`;
   updateSyncBadge();
 }
 function updateSyncBadge(busy) {
-  const el = $('#sync-state');
+  const el = $('#btn-sync');
   el.className = 'sync-state ' + (busy ? 'busy' : state?.sync.ok ? 'ok' : 'err');
-  el.querySelector('span').textContent = busy ? 'a sincronizar…' : state?.sync.demo ? 'demonstração' : state?.sync.ok ? `sincronizado ${ago(state.sync.at)}` : 'sem Claude Code';
-  el.title = state?.sync.error || state?.sync.root || '';
+  $('#sync-text').textContent = busy ? 'a sincronizar…' : state?.sync.demo ? 'demonstração' : state?.sync.ok ? `sincronizado ${ago(state.sync.at)}` : 'sem Claude Code';
+  el.title = state?.sync.error || 'Ler agora as sessões do Claude Code e a pasta inbox';
 }
 setInterval(() => updateSyncBadge(), 5000);
+$('#btn-waiting').addEventListener('click', () => { const p = visibleProjects().filter((x) => x.attention === 'permission').sort((a, b) => (a.attentionSince || 0) - (b.attentionSince || 0))[0]; if (p) select(p.id); });
 
 function initials(n) { return n.split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase(); }
 
@@ -507,15 +504,11 @@ function dayBuckets(p, days) {
   }
   return out;
 }
-function sparkline(p, w = 70, h = 16) {
-  const days = 14; const b = dayBuckets(p, days); const max = Math.max(30, ...b);
-  const bw = w / days;
-  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="Atividade nos últimos 14 dias">${b.map((v, i) => `<rect x="${i * bw + .5}" y="${h - Math.max(v ? 2 : 1, (v / max) * h)}" width="${bw - 1}" height="${Math.max(v ? 2 : 1, (v / max) * h)}" rx="1" fill="${v ? STATUS_COLORS[p.status] : '#e3d8c7'}"/>`).join('')}</svg>`;
-}
-
+// cores claras levam a inicial a escuro
+const isPale = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(String(hex).slice(i, i + 2), 16) / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b > .18; };
 function badgesFor(p) {
   const out = [];
-  if (p.attention === 'permission') out.push(`<span class="chip attn">✋ precisa de ti${p.attentionSince ? ' · ' + Worker.waited(p.attentionSince) : ''}</span>`);
+  if (p.attention === 'permission') out.push(`<span class="chip attn">✋ precisa de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}</span>`);
   else if (p.attention === 'reply') out.push('<span class="chip reply">💬 à tua espera</span>');
   if (p.stuck) out.push(`<span class="chip stuck">${p.stuck.kind === 'error' ? `🔁 mesmo erro ${p.stuck.n}×` : `⚠ encalhado há ${Worker.waited(p.stuck.since)}`}</span>`);
   else if (p.lastError) out.push('<span class="chip err">! erro</span>');
@@ -535,21 +528,26 @@ function renderRoster() {
   const waiting = (p) => (p.attention === 'permission' && !off(p) ? p.attentionSince || Date.now() : Infinity);
   const ps = state.projects.filter((p) => showHidden || !off(p)).sort((a, b) => { const x = waiting(a), y = waiting(b); return x === y ? 0 : x - y; });
   const nOff = state.projects.filter(off).length;
-  $('#hidden-count').textContent = nOff ? `(${nOff})` : '';
-  list.innerHTML = ps.map((p) => {
-    const lk = look(p);
-    const b = badgesFor(p);
-    const why = p.hidden ? 'escondido por ti' : p.short ? `pouca atividade (${p.activeMinutes || 0} min)` : '';
+  $('#hidden-count').textContent = nOff ? `(${nOff})` : ''; $('#toggle-hidden').hidden = !nOff && !showHidden;
+  $('#roster-count').textContent = ps.length ? `${ps.length} ${ps.length === 1 ? 'projeto' : 'projetos'}` : '';
+  const card = (p) => {
+    const lk = look(p), b = badgesFor(p), why = p.hidden ? 'escondido por ti' : p.short ? `pouca atividade (${p.activeMinutes || 0} min)` : '';
+    const doing = why || p.currentTask || p.nextStep || p.activity || '';
     return `<li class="card ${p.id === selected ? 'selected' : ''} ${off(p) ? 'is-hidden' : ''}" data-id="${esc(p.id)}">
-      ${off(p) ? `<button class="card-act show" data-show="${esc(p.id)}" title="Voltar a pôr no escritório">Mostrar</button>` : `<button class="card-act rm" data-rm="${esc(p.id)}" title="${p.source === 'chat' ? 'Remover este projeto' : 'Tirar do escritório (as sessões do Claude Code não são apagadas)'}" aria-label="Remover do escritório">×</button>`}
-      <div class="av" style="background:${esc(lk.accent || lk.shirt)}">${esc(initials(lk.name))}<i style="background:${STATUS_COLORS[p.status]}"></i></div>
-      <div><h3>${esc(p.displayName)}</h3>
-        <p class="who">${esc(lk.name)} · ${why ? esc(why) : STATUS_LABELS[p.status]}${p.live ? ' · ao vivo' : ''}${p.zone ? ' · ' + esc(p.zone) : ''}</p>
-        ${b ? `<div class="chips-row">${b}</div>` : ''}
-        <div class="bar"><span style="width:${p.progress.pct}%;background:${STATUS_COLORS[p.status]}"></span></div>
-        <div class="row"><span>${p.progress.total ? `${p.progress.done}/${p.progress.total} tarefas` : esc(p.activity || 'sem tarefas')}</span>${sparkline(p)}</div>
-      </div></li>`;
-  }).join('');
+      <div class="av ${isPale(lk.accent || lk.shirt) ? 'pale' : ''}" style="background:${esc(lk.accent || lk.shirt)}" aria-hidden="true">${esc(initials(lk.name))}</div>
+      <div class="card-top"><button type="button" class="card-name" title="${esc(p.displayName)}">${esc(p.displayName)}</button>${p.progress.total ? `<span class="count" title="tarefas feitas">${p.progress.done}/${p.progress.total}</span>` : ''}</div>
+      <p class="doing"><b>${esc(lk.name)}</b> ${esc(doing)}</p>
+      ${b ? `<div class="chips-row">${b}</div>` : ''}
+      ${p.progress.total && !off(p) ? `<div class="bar"><span style="width:${p.progress.pct}%;background:${STATUS_COLORS[p.status]}"></span></div>` : ''}
+      ${off(p) ? `<button class="card-act show" data-show="${esc(p.id)}" title="Voltar a pôr no escritório">Mostrar</button>` : `<button class="card-act rm" data-rm="${esc(p.id)}" title="${p.source === 'chat' ? 'Remover este projeto' : 'Tirar do escritório (as sessões do Claude Code não são apagadas)'}" aria-label="Tirar ${esc(p.displayName)} do escritório">×</button>`}
+    </li>`;
+  };
+  // por grupos: primeiro quem precisa de ti
+  const groups = [['Precisam de ti', 'attn', (p) => p.attention === 'permission'], ['A trabalhar', 'working', (p) => p.status === 'working'], ['Em pausa', 'paused', (p) => p.status === 'paused'], ['Sem tarefas', 'idle', (p) => p.status === 'idle'], ['Concluídos', 'done', () => true]];
+  const left = new Set(ps.filter((p) => !off(p))), focus = list.contains(document.activeElement) && document.activeElement.className === 'card-name' && document.activeElement.closest('.card').dataset.id;
+  list.innerHTML = groups.map(([name, kind, is]) => { const g = [...left].filter(is); for (const p of g) left.delete(p); return g.length ? `<li class="group ${kind}"><h3>${name}</h3><span>${g.length}</span></li>${g.map(card).join('')}` : ''; }).join('')
+    + (ps.some(off) ? `<li class="group"><h3>Escondidos</h3><span>${ps.filter(off).length}</span></li>${ps.filter(off).map(card).join('')}` : '');
+  if (focus) [...list.querySelectorAll('.card')].find((c) => c.dataset.id === focus)?.querySelector('.card-name').focus({ preventScroll: true });
   const empty = !state.projects.length;
   $('#roster-empty').hidden = !empty;
   $('#empty-path').textContent = state.sync.ok ? `A ler ${state.sync.root}` : state.sync.error;
@@ -597,10 +595,11 @@ function flyToOverview() {
 // mini-mapa: clicar numa leva a câmara até lá
 const mm = $('#minimap'), mmc = mm.querySelector('canvas');
 let mmView = null;
+// os nomes das salas não cabem aqui: aparecem ao passar o rato
 function drawMinimap() {
   mm.hidden = !office.rooms.length;
   if (mm.hidden) return;
-  const b = office.bounds, dpr = devicePixelRatio || 1, W = 200, pad = 6;
+  const b = office.bounds, dpr = devicePixelRatio || 1, W = 236, pad = 4;
   const s = (W - pad * 2) / (b.xMax - b.xMin), H = Math.round((b.zMax - b.zMin) * s + pad * 2);
   if (mmc.height !== H * dpr) { mmc.width = W * dpr; mmc.height = H * dpr; mmc.style.height = H + 'px'; }
   const g = mmc.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -608,34 +607,27 @@ function drawMinimap() {
   mmView = { X, Z, s, pad, b };
   g.clearRect(0, 0, W, H);
   const m = office.main, h = office.hall;
-  g.fillStyle = '#c99a6b'; g.fillRect(X(m.xMin), Z(m.zMin), (m.xMax - m.xMin) * s, (m.zMax - m.zMin) * s);
-  g.fillStyle = '#d9d2c5'; g.fillRect(X(h.x0), Z(m.zMin), (h.x1 - h.x0) * s, (h.z1 - m.zMin) * s);
+  g.fillStyle = '#dbe6f4'; g.fillRect(X(m.xMin), Z(m.zMin), (m.xMax - m.xMin) * s, (m.zMax - m.zMin) * s);
+  g.fillStyle = '#eef3fa'; g.fillRect(X(h.x0), Z(m.zMin), (h.x1 - h.x0) * s, (h.z1 - m.zMin) * s);
   g.fillRect(X(m.xMin), Z(h.z0), (h.xEnd - m.xMin) * s, (h.z1 - h.z0) * s);
-  g.font = '600 9px "Space Grotesk", sans-serif'; g.textAlign = 'center';
   for (const r of office.rooms) {
-    g.fillStyle = r.color; g.fillRect(X(r.x0), Z(r.z0), (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
-    g.strokeStyle = '#5b4636'; g.lineWidth = 1; g.strokeRect(X(r.x0) + .5, Z(r.z0) + .5, (r.x1 - r.x0) * s - 1, (r.z1 - r.z0) * s - 1);
-    // nome encurtado até caber; em salas escuras, letras claras
-    let name = r.name.replace('Sala de ', ''); const room = (r.x1 - r.x0) * s - 4;
-    while (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -2) + '.';
-    if (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -1);
-    g.fillStyle = ['biblioteca', 'jogos', 'ginasio', 'arquivo', 'reunioes', 'servidores'].includes(r.id) ? '#f4f1e8' : '#1d1b19';
-    g.fillText(name, X((r.x0 + r.x1) / 2), Z((r.z0 + r.z1) / 2) + 3);
+    g.fillStyle = '#ffffff'; g.fillRect(X(r.x0), Z(r.z0), (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
+    g.strokeStyle = '#2450a4'; g.lineWidth = 1; g.strokeRect(X(r.x0) + .5, Z(r.z0) + .5, (r.x1 - r.x0) * s - 1, (r.z1 - r.z0) * s - 1);
   }
   for (const w of workers.values()) {
     const p = w.group.position;
     g.fillStyle = STATUS_COLORS[w.project?.status] || '#8d8a86';
-    g.beginPath(); g.arc(X(p.x), Z(p.z), 3, 0, 7); g.fill();
-    g.strokeStyle = '#fbf6ee'; g.lineWidth = 1; g.stroke();
+    g.beginPath(); g.arc(X(p.x), Z(p.z), 4, 0, 7); g.fill();
+    g.strokeStyle = '#ffffff'; g.lineWidth = 1.5; g.stroke();
   }
 }
+const mmPoint = (e) => { const rect = mmc.getBoundingClientRect(), { s, pad, b } = mmView; return new THREE.Vector3((e.clientX - rect.left - pad) / s + b.xMin, 0, (e.clientY - rect.top - pad) / s + b.zMin); };
+mmc.addEventListener('pointermove', (e) => { if (mmView) mmc.title = office.roomAt(mmPoint(e))?.name || 'Open space'; });
 mmc.addEventListener('click', (e) => {
   if (!mmView) return;
-  const rect = mmc.getBoundingClientRect(), { s, pad, b } = mmView;
-  const x = (e.clientX - rect.left - pad) / s + b.xMin, z = (e.clientY - rect.top - pad) / s + b.zMin;
-  const r = office.roomAt(new THREE.Vector3(x, 0, z));
+  const at = mmPoint(e), r = office.roomAt(at);
   if (r) return flyToRoom(r);
-  camPos = null; camGoal = new THREE.Vector3(x, 0, z); camDist = 14;
+  camPos = null; camGoal = at; camDist = 14;
 });
 $('#mm-overview').addEventListener('click', flyToOverview);
 setInterval(drawMinimap, 400);
@@ -709,12 +701,12 @@ function renderDrawer() {
   const lk = look(p);
   renderDrawerHead(p);
   $('#d-name').textContent = p.displayName;
-  $('#d-meta').textContent = p.source === 'chat' ? `chat · atualizado ${ago(p.lastActivity)}` : `${p.path}${p.branch ? ' · ' + p.branch : ''}`;
+  $('#d-meta').textContent = p.source === 'chat' ? 'Projeto de um chat' : `${p.path}${p.branch ? ` (${p.branch})` : ''}`;
   const pct = p.progress.total ? p.progress.pct : (p.status === 'done' ? 100 : 0);
   $('#d-ring .val').style.strokeDashoffset = 97.4 * (1 - pct / 100);
   $('#d-ring .val').style.stroke = STATUS_COLORS[p.status];
   $('#d-ring span').textContent = p.progress.total ? pct + '%' : '—';
-  $('#d-status').innerHTML = `<i style="background:${STATUS_COLORS[p.status]}"></i>${STATUS_LABELS[p.status]}${p.live ? ' · sessão ativa agora' : ''} <span class="muted">· ${ago(p.lastActivity)}</span>`;
+  $('#d-status').innerHTML = `<i style="background:${STATUS_COLORS[p.status]}"></i>${STATUS_LABELS[p.status]} <span>${p.live ? 'sessão ativa' : 'última atividade'} ${ago(p.lastActivity)}</span>`;
   $('#d-current').textContent = p.currentTask || p.nextStep || (p.lastPrompt ? '“' + p.lastPrompt + '”' : '');
   // avisos
   const notes = [];
@@ -725,10 +717,10 @@ function renderDrawer() {
   if (p.subagents) notes.push(['info', `${p.subagents} subagente${p.subagents > 1 ? 's' : ''} a trabalhar em paralelo.`]);
   $('#d-alerts').innerHTML = notes.map(([k, t]) => `<p class="alert ${k}">${t}</p>`).join('');
   // ações rápidas
-  $('#d-actions').innerHTML = `${p.status !== 'done' ? '<button class="btn small" id="d-resume" title="Copia um resumo do projeto, pronto a colar no Claude Code">Retomar onde paraste</button>' : ''}
+  $('#d-actions').innerHTML = `${p.status !== 'done' ? '<button class="btn small primary" id="d-resume" title="Copia um resumo do projeto, pronto a colar no Claude Code">Retomar onde paraste</button>' : ''}
     ${p.source === 'claude-code' && p.path && !state.sync.demo ? `<a class="btn small" href="${esc(vscodeUrl(p.path))}" title="Abre a pasta no Visual Studio Code (o browser pede confirmação)">Abrir no VS Code</a>` : ''}
-    <button class="btn small ${focusId === p.id ? 'primary' : ''}" id="d-focus">${focusId === p.id ? 'Sair do modo foco' : 'Modo foco'}</button>
-    ${world.on ? '<button class="btn small" id="d-city" title="O edifício deste projeto">Ver na cidade</button>' : ''}`;
+    <button class="btn small ${focusId === p.id ? 'on' : ''}" id="d-focus">${focusId === p.id ? 'Sair do modo foco' : 'Modo foco'}</button>
+    ${world.on ? '<button class="btn small" id="d-city" title="O edifício deste projeto">Cidade</button>' : ''}`;
   $('#d-city')?.addEventListener('click', () => flyToTower(p.id));
   $('#d-resume')?.addEventListener('click', async () => {
     toast(await copyText(resumeText(p)) ? 'Resumo copiado. Cola-o no Claude Code para continuar.' : 'O browser não deixou copiar o resumo.');
@@ -788,7 +780,7 @@ function timelineSvg(p) {
   const W = 330, H = 70, bw = W / days;
   const lbl = (i) => { const d = new Date(); d.setDate(d.getDate() - (days - 1 - i)); return d.toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' }); };
   return `<svg class="timeline" viewBox="0 0 ${W} ${H + 16}" role="img" aria-label="Minutos de atividade por dia">
-    ${b.map((v, i) => { const h = v ? Math.max(3, (v / max) * H) : 2; return `<rect x="${i * bw + 1}" y="${H - h}" width="${bw - 2}" height="${h}" rx="2" fill="${v ? STATUS_COLORS[p.status] : '#e3d8c7'}"><title>${lbl(i)}: ${Math.round(v)} min</title></rect>`; }).join('')}
+    ${b.map((v, i) => { const h = v ? Math.max(3, (v / max) * H) : 2; return `<rect x="${i * bw + 1}" y="${H - h}" width="${bw - 2}" height="${h}" rx="2" fill="${v ? STATUS_COLORS[p.status] : '#cfdaea'}"><title>${lbl(i)}: ${Math.round(v)} min</title></rect>`; }).join('')}
     <text x="0" y="${H + 13}" class="tl-t">${lbl(0)}</text><text x="${W}" y="${H + 13}" text-anchor="end" class="tl-t">hoje</text></svg>`;
 }
 
@@ -846,15 +838,16 @@ function saveWorker(id, patch) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => api('PUT', `/api/workers/${id}`, p.worker).catch((e) => toast(e.message)), 350);
 }
-function renderDrawerHead(p) { const lk = look(p); $('#d-avatar').style.background = lk.accent || lk.shirt; $('#d-avatar').textContent = initials(lk.name); $('#d-worker').textContent = `${lk.name} · ${lk.role}`; }
+function renderDrawerHead(p) { const lk = look(p); $('#d-avatar').classList.toggle('pale', isPale(lk.accent || lk.shirt)); $('#d-avatar').style.background = lk.accent || lk.shirt; $('#d-avatar').textContent = initials(lk.name); $('#d-worker').textContent = `${lk.name}, ${lk.role}`; }
 
+const portraits = createPortraits(renderer);
 function renderCustom(p, lk) {
   const el = $('#tab-custom');
   const isHuman = lk.model === 'base_human';
   el.innerHTML = `<div class="form-grid">
     <div class="grid2"><label>Nome<input type="text" id="c-name" value="${esc(lk.name)}" maxlength="32" /></label>
     <label>Função<input type="text" id="c-role" value="${esc(lk.role)}" maxlength="40" /></label></div>
-    <label>Personagem<div class="models">${models.map((m) => `<button type="button" data-m="${m}" class="${m === lk.model ? 'active' : ''}" title="${m}">${MODEL_LABELS[m] || m}</button>`).join('')}</div></label>
+    <label>Personagem<div class="models">${models.map((m) => `<button type="button" data-m="${m}" class="${m === lk.model ? 'active' : ''}" aria-pressed="${m === lk.model}" aria-label="Personagem ${MODEL_LABELS[m] || m}">${MODEL_LABELS[m] || m}</button>`).join('')}</div></label>
     <label>Acessório<div class="chips">${state.options.accessories.map((a) => `<button type="button" data-a="${a}" class="${a === (lk.accessory || 'nenhum') ? 'active' : ''}">${ACCESSORY_LABELS[a] || a}</button>`).join('')}</div></label>
     <label>Objeto na secretária<div class="chips">${state.options.decor.map((a) => `<button type="button" data-d="${a}" class="${a === (lk.decor || 'auto') ? 'active' : ''}">${DECOR_LABELS[a] || a}</button>`).join('')}</div></label>
     ${isHuman ? `<div class="colors">${[['skin', 'Pele'], ['hair', 'Cabelo'], ['shirt', 'Camisola'], ['pants', 'Calças']].map(([k, l]) => `<label class="color"><input type="color" data-c="${k}" value="${lk[k]}" />${l}</label>`).join('')}</div>`
@@ -864,6 +857,7 @@ function renderCustom(p, lk) {
     <label class="color"><input type="color" data-c="accent" value="${lk.accent || '#d9774b'}" />Cor de destaque (acessório, objeto, avatar)</label>
     <div class="row-actions"><button class="btn ghost" id="c-reset" type="button">Repor aparência original</button></div>
   </div>`;
+  portraits(el);
   $('#c-name').addEventListener('input', (e) => saveWorker(p.id, { name: e.target.value || lk.name }));
   $('#c-role').addEventListener('input', (e) => saveWorker(p.id, { role: e.target.value }));
   el.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { model: b.dataset.m }); renderCustom(p, look(p)); }));
@@ -896,7 +890,7 @@ function connect() {
     if (st.rev === lastRev && state) { state.sync = st.sync; updateSyncBadge(); return; }
     lastRev = st.rev; applyState(st);
   });
-  es.onerror = () => { $('#sync-state').className = 'sync-state err'; $('#sync-state span').textContent = 'servidor desligado'; };
+  es.onerror = () => { $('#btn-sync').className = 'sync-state err'; $('#sync-text').textContent = 'servidor desligado'; };
 }
 
 // ------------------------------------------------------ jornal do dia
@@ -948,7 +942,7 @@ const cinema = createCinema({
   shots: () => [
     ...visibleProjects().filter((p) => workers.has(p.id) && (p.status === 'working' || p.attention)).map((p) => ({
       title: p.displayName, urgent: p.attention === 'permission', dist: 9, pos: () => (workers.get(p.id)?.group.position || controls.target).clone().setY(0),
-      sub: `${look(p).name} · ${p.attention === 'permission' ? 'precisa de ti' : p.currentTask || STATUS_LABELS[p.status]}`,
+      sub: `${look(p).name}, ${p.attention === 'permission' ? 'precisa de ti' : p.currentTask || STATUS_LABELS[p.status]}`,
     })),
     ...office.rooms.map((r) => ({ title: r.name, sub: roomCount(r), dist: 12, pos: () => new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2) })),
     ...(world.on && world.towers.size ? [{ title: 'A cidade', sub: weather.why, dist: 34, pos: () => new THREE.Vector3((office.bounds.xMin + office.bounds.xMax) / 2, -6, office.bounds.zMin - 14) }] : []),
@@ -986,7 +980,7 @@ const roda = createRoda({ items: wheelNow, onPick: (id) => select(id), onSpin: (
 function openRoda() { if (replay.on) return toast('Sai de “Rever o dia” para rodar.'); roda.open(); }
 const palette = createPalette({
   items: () => [
-    ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name} · ${STATUS_LABELS[p.status]}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
+    ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name}, ${STATUS_LABELS[p.status].toLowerCase()}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
     ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
@@ -1170,7 +1164,7 @@ renderer.setAnimationLoop(() => {
   document.body.classList.toggle('far', camera.position.distanceTo(controls.target) > 20);
   for (const w of workers.values()) w.labelEl.classList.toggle('compact', far && !walk.on && w.id !== selected);
   renderer.render(scene, camera);
-  labelRenderer.render(scene, camera);
+  labelRenderer.render(scene, camera); declutter();
 });
 
 // --------------------------------------------------------------- arranque

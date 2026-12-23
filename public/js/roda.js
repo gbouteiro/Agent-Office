@@ -14,10 +14,10 @@ export function drawWheel(g, R, items) {
   const total = items.reduce((n, x) => n + x.weight, 0) || 1; let a = -Math.PI / 2; g.clearRect(0, 0, R * 2, R * 2);
   if (!items.length) { g.fillStyle = '#b9ad9c'; g.beginPath(); g.arc(R, R, R - 4, 0, 7); g.fill(); }
   for (const it of items) {
-    const b = a + it.weight / total * Math.PI * 2; g.beginPath(); g.moveTo(R, R); g.arc(R, R, R - 4, a, b); g.closePath(); g.fillStyle = it.color; g.fill(); g.strokeStyle = '#fbf6ee'; g.lineWidth = 4; g.stroke();
+    const b = a + it.weight / total * Math.PI * 2; g.beginPath(); g.moveTo(R, R); g.arc(R, R, R - 4, a, b); g.closePath(); g.fillStyle = it.color; g.fill(); g.strokeStyle = '#f7fafd'; g.lineWidth = 4; g.stroke();
     g.save(); g.translate(R, R); g.rotate((a + b) / 2); g.textAlign = 'right'; g.textBaseline = 'middle'; g.font = `700 ${Math.round(R * .085)}px "Space Grotesk", sans-serif`; let s = it.name; while (g.measureText(s).width > R * .62 && s.length > 4) s = s.slice(0, -2) + '…'; g.lineWidth = 5; g.strokeStyle = 'rgba(20,16,12,.55)'; g.lineJoin = 'round'; g.strokeText(s, R * .9, 0); g.fillStyle = '#fff'; g.fillText(s, R * .9, 0); g.restore(); a = b;
   }
-  g.fillStyle = '#fbf6ee'; g.beginPath(); g.arc(R, R, R * .13, 0, 7); g.fill(); g.fillStyle = '#e8692c'; g.beginPath(); g.arc(R, R, R * .07, 0, 7); g.fill();
+  g.fillStyle = '#f7fafd'; g.beginPath(); g.arc(R, R, R * .13, 0, 7); g.fill(); g.fillStyle = '#f3b52e'; g.beginPath(); g.arc(R, R, R * .07, 0, 7); g.fill();
 }
 export function createRoda({ items, onPick, onSpin }) {
   const dlg = $('#dlg-roda'), cv = $('#roda-canvas'), out = $('#roda-out'), spin = $('#roda-spin'), go = $('#roda-go'); let list = [], angle = 0, picked = null, timer = 0;

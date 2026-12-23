@@ -182,7 +182,7 @@ export class World {
       const err = p.lastError || p.stuck?.kind === 'error';
       t.crane.visible = p.status === 'working'; t.flag.visible = p.status === 'done'; t.beam.visible = p.attention === 'permission'; t.smoke.visible = !!err;
       const h = hoursOf(p); t.tag.innerHTML = '<b></b><span></span>'; t.tag.querySelector('b').textContent = p.displayName;
-      t.tag.querySelector('span').textContent = `${h < 1 ? '< 1 h' : Math.round(h) + ' h'}${p.progress.total ? ` · ${p.progress.done}/${p.progress.total}` : ''}`;
+      t.tag.querySelector('span').textContent = `${h < 1 ? '< 1 h' : Math.round(h) + ' h'}${p.progress.total ? `, ${p.progress.done}/${p.progress.total}` : ''}`;
     });
     this.hits = [...this.towers.values()].map((t) => t.hit); this.applyTint();
   }

@@ -89,7 +89,7 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Roda da sorte:** para quando não sabes por onde pegar. Sorteia um projeto parado e mostra a próxima tarefa dele; quanto mais perto o prazo, maior a fatia.
 - **Piza:** ao fim de 90 minutos seguidos a fazer pedidos ao Claude (sem uma pausa de meia hora), um estafeta deixa uma piza à porta da receção para te lembrar de parar. Não aparece durante o foco do pomodoro e desliga-se nas Definições.
 
-Os botões estão por baixo do mini-mapa e na pesquisa (Ctrl+K). A cidade e o tempo desligam-se nas Definições.
+Os botões estão por baixo do mini-mapa (alguns em “Mais para ver”) e na pesquisa (Ctrl+K). A cidade e o tempo desligam-se nas Definições.
 
 ## Organizar
 

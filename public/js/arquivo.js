@@ -16,9 +16,9 @@ export function createArquivo({ copy, toast, colorOf, onProject }) {
     let r; try { r = await api('GET', '/api/conversas?q=' + encodeURIComponent(q)); } catch (e) { if (n === seq) info.textContent = 'Não consegui abrir o arquivo. Reinicia o servidor e tenta outra vez.'; return; }
     if (n !== seq) return; items = r.items;
     info.textContent = q ? `${r.found} de ${r.total} conversas${r.found > items.length ? `, a mostrar as ${items.length} mais recentes` : ''}` : `${r.total} conversas guardadas${r.total > items.length ? `, a mostrar as ${items.length} mais recentes` : ''}`;
-    list.innerHTML = items.length ? items.map((s, i) => `<li style="--tc:${esc(colorOf(s.projectId) || '#847b72')}">
+    list.innerHTML = items.length ? items.map((s, i) => `<li style="--tc:${esc(colorOf(s.projectId) || '#56678a')}">
       <div><b>${mark(s.title || 'Sem título', words)}</b><p>“${mark(s.excerpt.text, words)}”</p>
-        <small>${colorOf(s.projectId) ? `<button type="button" data-p="${i}">${esc(s.project)}</button>` : esc(s.project)} · ${when(s.end)} · ${s.count} ${s.count === 1 ? 'pedido' : 'pedidos'}</small></div>
+        <small>${colorOf(s.projectId) ? `<button type="button" data-p="${i}">${esc(s.project)}</button>` : esc(s.project)}, ${when(s.end)}, ${s.count} ${s.count === 1 ? 'pedido' : 'pedidos'}</small></div>
       ${s.id ? `<button class="btn small" type="button" data-c="${i}" title="Copia o comando para continuar esta conversa no terminal">Copiar comando</button>` : ''}</li>`).join('') : '<li class="none">Nenhuma conversa com essas palavras. Experimenta menos palavras ou outra forma de o dizer.</li>';
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 220); });

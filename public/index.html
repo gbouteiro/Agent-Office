@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Escritório Claude</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23d9774b'/><rect x='8' y='12' width='16' height='10' rx='2' fill='%23fff4e6'/><rect x='12' y='22' width='8' height='3' fill='%23fff4e6'/></svg>" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><rect width='40' height='40' fill='%23f7fafd'/><g fill='%232450a4'><path d='M0 0h14A14 14 0 0 1 0 14Z'/><path d='M40 0v14A14 14 0 0 1 26 0Z'/><path d='M40 40H26a14 14 0 0 1 14-14Z'/><path d='M0 40V26a14 14 0 0 1 14 14Z'/><path d='M20 7l4 9 9 4-9 4-4 9-4-9-9-4 9-4Z'/></g><circle cx='20' cy='20' r='4' fill='%23f3b52e'/></svg>" />
   <link rel="stylesheet" href="/css/app.css" />
   <script type="importmap">
     { "imports": {
@@ -25,12 +25,15 @@
         <p id="brand-sub">a preparar o escritório…</p>
       </div>
     </div>
-    <ul class="stats" id="stats"></ul>
+    <button class="search" id="btn-search" type="button" aria-label="Pesquisa rápida" aria-keyshortcuts="Control+K"><svg viewBox="0 0 24 24" width="17" height="17"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm5-1.5L20 20"/></svg><span>Procurar projeto, sala ou ação</span><kbd>Ctrl K</kbd></button>
+    <nav class="views" aria-label="Resumos">
+      <button class="btn flat" id="btn-agenda" title="Prazos de todos os projetos"><svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M7 2v2H4v17h16V4h-3V2h-2v2H9V2H7Zm-1 8h12v9H6v-9Zm2 2v3h3v-3H8Z"/></svg><span>Agenda</span></button>
+      <button class="btn flat" id="btn-ritmo" title="Quando trabalhas e em quê"><svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M4 13h3.500v8H4v-8Zm6.200-9h3.500v17h-3.500V4Zm6.300 5H20v12h-3.500V9Z"/></svg><span>Ritmo</span></button>
+      <button class="btn flat" id="btn-journal" title="O que se fez hoje e ontem"><svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M3 4h14v13a2 2 0 0 0 2 2H5a2 2 0 0 1-2-2V4Zm3 3v4h5V7H6Zm7 0v1.600h2V7h-2Zm0 2.400V11h2V9.400h-2ZM6 13v1.600h9V13H6Zm13-5h2v9a1 1 0 0 1-2 0V8Z"/></svg><span>Jornal</span></button>
+    </nav>
     <div class="actions">
-      <span class="sync-state" id="sync-state"><i></i><span>—</span></span>
-      <button class="btn icon" id="btn-search" title="Pesquisa rápida (Ctrl+K)" aria-label="Pesquisa rápida" aria-keyshortcuts="Control+K">
-        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm5-1.5L20 20"/></svg>
-      </button>
+      <button class="waiting" id="btn-waiting" type="button" hidden></button>
+      <button class="sync-state" id="btn-sync" type="button" title="Ler agora as sessões do Claude Code e a pasta inbox"><i id="sync-dot"></i><span id="sync-text">—</span></button>
       <button class="btn icon pomo" id="btn-pomodoro" aria-label="Pomodoro">
         <svg viewBox="0 0 24 24" width="17" height="17"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 21a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15Zm0-11.500V13.500l2.500 1.500M9.500 2.800h5"/></svg><span></span>
       </button>
@@ -43,15 +46,6 @@
       <button class="btn icon" id="btn-ambient" aria-label="Som ambiente">
         <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M4 9h13v2h1.5a3 3 0 0 1 0 6h-1.7A5 5 0 0 1 12 20H9a5 5 0 0 1-5-5V9Zm13 4v2h1.5a1 1 0 0 0 0-2H17ZM7.5 3c1 1.2 1 2.2 0 3.5h1.7c1-1.3 1-2.3 0-3.5H7.5Zm4 0c1 1.2 1 2.2 0 3.5h1.7c1-1.3 1-2.3 0-3.5h-1.7Z"/></svg>
       </button>
-      <button class="btn icon" id="btn-agenda" title="Agenda: prazos de todos os projetos" aria-label="Agenda">
-        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M7 2v2H4v17h16V4h-3V2h-2v2H9V2H7Zm-1 8h12v9H6v-9Zm2 2v3h3v-3H8Z"/></svg>
-      </button>
-      <button class="btn icon" id="btn-ritmo" title="Ritmo: quando trabalhas e em quê" aria-label="Ritmo de trabalho">
-        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M4 13h3.500v8H4v-8Zm6.200-9h3.500v17h-3.500V4Zm6.300 5H20v12h-3.500V9Z"/></svg>
-      </button>
-      <button class="btn" id="btn-journal" title="O que se fez hoje e ontem">Jornal</button>
-      <button class="btn" id="btn-sync" title="Ler agora as sessões do Claude Code e a pasta inbox">Sincronizar</button>
-      <button class="btn" id="btn-import" title="Importar um projeto (.json) vindo de um chat">Importar chat</button>
       <button class="btn icon" id="btn-settings" title="Definições" aria-label="Definições">
         <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7.43-2.53.03-.97-.03-.97 2.11-1.65a.5.5 0 0 0 .12-.64l-2-3.46a.5.5 0 0 0-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.38-2.65A.49.49 0 0 0 14 2h-4a.49.49 0 0 0-.49.42l-.38 2.65c-.61.25-1.17.58-1.69.98l-2.49-1a.5.5 0 0 0-.61.22l-2 3.46a.49.49 0 0 0 .12.64L4.57 11l-.03.97.03.97-2.11 1.65a.5.5 0 0 0-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.58 1.69-.98l2.49 1c.22.08.49 0 .61-.22l2-3.46a.5.5 0 0 0-.12-.64l-2.11-1.65Z"/></svg>
       </button>
@@ -59,24 +53,25 @@
   </header>
 
   <aside class="roster" id="roster">
-    <div class="roster-head">
-      <h2>Equipa</h2>
-      <label class="toggle-hidden"><input type="checkbox" id="show-hidden" /> mostrar escondidos <span id="hidden-count"></span></label>
-    </div>
+    <div class="roster-head"><h2>Equipa</h2><span id="roster-count"></span></div>
     <ol id="roster-list"></ol>
     <div class="empty" id="roster-empty" hidden>
       <strong>O escritório está vazio.</strong>
       <p>Abre um projeto no Claude Code (ou importa um chat) e ele aparece aqui com uma secretária.</p>
       <p class="muted" id="empty-path"></p>
     </div>
+    <div class="roster-foot">
+      <button class="btn small" id="btn-import" title="Importar um projeto (.json) vindo de um chat">Importar um chat</button>
+      <label class="toggle-hidden" id="toggle-hidden"><input type="checkbox" id="show-hidden" /> Ver escondidos <span id="hidden-count"></span></label>
+    </div>
   </aside>
 
   <section class="drawer" id="drawer" aria-hidden="true">
-    <button class="drawer-close" id="drawer-close" aria-label="Fechar">×</button>
+    <button class="close" id="drawer-close" aria-label="Fechar">×</button>
     <header class="drawer-head">
       <div class="avatar" id="d-avatar"></div>
       <div class="drawer-title">
-        <p class="eyebrow" id="d-worker"></p>
+        <p class="who" id="d-worker"></p>
         <h2 id="d-name"></h2>
         <p class="meta" id="d-meta"></p>
       </div>
@@ -104,106 +99,83 @@
 
   <dialog id="dlg-settings" class="dialog">
     <form method="dialog" id="settings-form">
-      <h2>Definições</h2>
-      <label>Pasta do Claude Code
-        <input name="claudeDir" placeholder="vazio = ~/.claude" />
-        <small>Onde o Claude Code guarda as sessões (subpasta <code>projects</code>).</small>
-      </label>
-      <div class="grid2">
-        <label>Projetos ativos nos últimos
-          <span class="suffix"><input name="activeDays" type="number" min="1" max="365" /> dias</span>
-        </label>
-        <label>Sincronizar a cada
-          <span class="suffix"><input name="syncIntervalSec" type="number" min="5" max="3600" /> s</span>
-        </label>
+      <header><h2>Definições</h2></header>
+      <div class="set-body">
+        <fieldset><legend>Que projetos aparecem</legend>
+          <label>Recentes <span class="suffix">com atividade nos últimos <input name="activeDays" type="number" min="1" max="365" /> dias</span></label>
+          <label>Sessões curtas <span class="suffix">esconder com menos de <input name="minMinutes" type="number" min="0" max="600" /> minutos</span><small>Continuam à vista se tiverem tarefas ou estiverem ativas. 0 mostra todas.</small></label>
+          <label>Concluídos <span class="suffix">saem do escritório ao fim de <input name="archiveDays" type="number" min="0" max="365" /> dias</span><small>Ficam na cidade, no edifício com a bandeira. 0 deixa-os cá.</small></label>
+          <label>Esquecidos <span class="suffix">vão para a sala de jogos ao fim de <input name="staleDays" type="number" min="0" max="365" /> dias</span><small>Conta o tempo em pausa. 0 desliga.</small></label>
+        </fieldset>
+        <fieldset><legend>Avisos</legend>
+          <label>Encalhados <span class="suffix">avisar ao fim de <input name="stuckMin" type="number" min="0" max="120" /> minutos parados a meio</span><small>Também avisa quando o mesmo erro se repete 3 vezes em 20 minutos. 0 desliga.</small></label>
+          <label class="check"><input type="checkbox" name="breaks" /><span>Piza ao fim de 90 minutos seguidos<small>Um lembrete para fazeres uma pausa.</small></span></label>
+        </fieldset>
+        <fieldset><legend>Escritório</legend>
+          <label class="check"><input type="checkbox" name="showLabels" /><span>Balões por cima dos trabalhadores</span></label>
+          <label class="check"><input type="checkbox" name="dayNight" /><span>Céu e luzes seguem a hora do computador</span></label>
+          <label class="check"><input type="checkbox" name="world" /><span>Cidade e tempo lá fora<small>Desliga se o computador ficar lento.</small></span></label>
+          <label class="check"><input type="checkbox" name="pet" /><span>Bica, a gata do escritório</span></label>
+          <label>Decoração da época <select name="season" id="season-select"></select></label>
+        </fieldset>
+        <fieldset><legend>Leitura das sessões</legend>
+          <label>Pasta do Claude Code <input name="claudeDir" placeholder="vazio = ~/.claude" /><small>Onde ficam as sessões (subpasta <code>projects</code>).</small></label>
+          <label>Sincronizar <span class="suffix">a cada <input name="syncIntervalSec" type="number" min="5" max="3600" /> segundos</span></label>
+          <label class="check"><input type="checkbox" name="demo" /><span>Modo demonstração<small>Mostra projetos fictícios em vez dos teus, para apresentações.</small></span></label>
+        </fieldset>
+        <details><summary>Cena 3DGS (opcional)</summary>
+          <label>Ficheiro <input name="sceneFile" placeholder="ex.: scenes/escritorio.spz" /><small>Captura Gaussian Splatting (.spz, .ply, .splat, .ksplat), guardada em <code>public/scenes</code>.</small></label>
+          <div class="grid2"><label>Escala <input name="sceneScale" type="number" step="0.1" /></label><label>Rotação (graus) <input name="sceneRotY" type="number" step="5" /></label></div>
+          <label class="check"><input type="checkbox" name="sceneFlip" /><span>Virar ao contrário<small>Muitas capturas vêm de pernas para o ar.</small></span></label>
+          <label class="check"><input type="checkbox" name="hideLowPoly" /><span>Esconder paredes e mobiliário low-poly</span></label>
+        </details>
       </div>
-      <label>Esconder projetos com pouca atividade
-        <span class="suffix">menos de <input name="minMinutes" type="number" min="0" max="600" style="width:80px" /> minutos no total (0 = mostrar todos)</span>
-        <small>Sessões rápidas ficam fora do escritório, a não ser que tenham tarefas ou estejam ativas agora. Vês e repões em “mostrar escondidos”.</small>
-      </label>
-      <label>Projetos acabados
-        <span class="suffix">concluídos há mais de <input name="archiveDays" type="number" min="0" max="365" style="width:80px" /> dias saem do escritório (0 = nunca)</span>
-        <small>Deixam a secretária livre e ficam só na cidade, no edifício com a bandeira.</small>
-      </label>
-      <label>Sala de jogos
-        <span class="suffix">em pausa há mais de <input name="staleDays" type="number" min="0" max="365" style="width:80px" /> dias vão para a sala de jogos (0 = nunca)</span>
-        <small>Lembrete de projetos esquecidos: ficam a jogar até voltares a pegar neles.</small>
-      </label>
-      <label>Projetos encalhados
-        <span class="suffix">avisar ao fim de <input name="stuckMin" type="number" min="0" max="120" style="width:80px" /> min sem atividade a meio do trabalho (0 = não avisar)</span>
-        <small>Também avisa quando o mesmo erro aparece 3 ou mais vezes em 20 minutos.</small>
-      </label>
-      <label class="check"><input type="checkbox" name="showLabels" /> Mostrar balões por cima dos trabalhadores</label>
-      <label class="check"><input type="checkbox" name="dayNight" /> Céu e luzes seguem a hora do computador (dia/noite)</label>
-      <label class="check"><input type="checkbox" name="pet" /> A Bica, a gata do escritório, anda por cá</label>
-      <label class="check"><input type="checkbox" name="breaks" /> Mandar vir piza ao fim de 90 minutos seguidos, para eu fazer uma pausa</label>
-      <label class="check"><input type="checkbox" name="world" /> Cidade dos projetos e tempo lá fora (desliga se o computador ficar lento)</label>
-      <label>Decoração da época <select name="season" id="season-select"></select></label>
-      <label class="check"><input type="checkbox" name="demo" /> Modo demonstração: mostrar projetos fictícios em vez dos teus (para apresentações)</label>
-      <fieldset>
-        <legend>Cena 3DGS (opcional)</legend>
-        <label>Ficheiro (guarda-o na pasta public/scenes)
-          <input name="sceneFile" placeholder="ex.: scenes/escritorio.spz" />
-          <small>Uma captura Gaussian Splatting (.spz, .ply, .splat, .ksplat) aparece junto do escritório low-poly.</small>
-        </label>
-        <div class="grid2">
-          <label>Escala <input name="sceneScale" type="number" step="0.1" /></label>
-          <label>Rotação (graus) <input name="sceneRotY" type="number" step="5" /></label>
-        </div>
-        <label class="check"><input type="checkbox" name="sceneFlip" /> Virar a cena ao contrário (muitas capturas vêm de pernas para o ar)</label>
-        <label class="check"><input type="checkbox" name="hideLowPoly" /> Esconder paredes e mobiliário low-poly</label>
-      </fieldset>
       <footer>
-        <button value="cancel" class="btn ghost">Cancelar</button>
+        <button value="cancel" class="btn">Cancelar</button>
         <button value="save" class="btn primary">Guardar</button>
       </footer>
     </form>
   </dialog>
 
   <dialog id="dlg-journal" class="dialog journal" aria-labelledby="journal-title">
-    <header><h2 id="journal-title">O Escritório</h2><p id="journal-date"></p></header>
+    <header><h2 id="journal-title">O Escritório</h2><p id="journal-date"></p><button class="close" id="journal-close" type="button" aria-label="Fechar">×</button></header>
     <div id="journal-body"></div>
-    <footer><button class="btn primary" id="journal-close" type="button">Fechar</button></footer>
   </dialog>
 
   <dialog id="dlg-agenda" class="dialog wide" aria-labelledby="agenda-month">
-    <header><button class="btn icon" id="agenda-prev" type="button" aria-label="Mês anterior">‹</button><h2 id="agenda-month" aria-live="polite"></h2><button class="btn icon" id="agenda-next" type="button" aria-label="Mês seguinte">›</button></header>
+    <header><button class="btn icon" id="agenda-prev" type="button" aria-label="Mês anterior">‹</button><h2 id="agenda-month" aria-live="polite"></h2><button class="btn icon" id="agenda-next" type="button" aria-label="Mês seguinte">›</button><button class="close" id="agenda-close" type="button" aria-label="Fechar">×</button></header>
     <div id="agenda-body"></div>
-    <footer><button class="btn primary" id="agenda-close" type="button">Fechar</button></footer>
   </dialog>
 
   <dialog id="dlg-ritmo" class="dialog wide" aria-labelledby="ritmo-title">
-    <header><h2 id="ritmo-title">Ritmo de trabalho</h2></header>
+    <header><h2 id="ritmo-title">Ritmo de trabalho</h2><button class="close" id="ritmo-close" type="button" aria-label="Fechar">×</button></header>
     <div id="ritmo-body"></div>
-    <footer><button class="btn primary" id="ritmo-close" type="button">Fechar</button></footer>
   </dialog>
 
   <dialog id="dlg-energia" class="dialog wide" aria-labelledby="energia-title">
-    <header><h2 id="energia-title">Energia</h2></header>
+    <header><h2 id="energia-title">Energia</h2><button class="close" id="energia-close" type="button" aria-label="Fechar">×</button></header>
     <div id="energia-body"></div>
-    <footer><button class="btn primary" id="energia-close" type="button">Fechar</button></footer>
   </dialog>
 
   <dialog id="dlg-tv" class="dialog wide" aria-labelledby="tv-title">
-    <header><h2 id="tv-title">Pombo TV</h2></header>
+    <header><h2 id="tv-title">Pombo TV</h2><button class="close" id="tv-close" type="button" aria-label="Fechar">×</button></header>
     <canvas id="tv-canvas" width="1280" height="720" aria-hidden="true"></canvas>
     <p class="sr-only" id="tv-now" aria-live="polite"></p>
-    <footer><button class="btn" id="tv-next" type="button">Próxima notícia</button><button class="btn primary" id="tv-close" type="button">Fechar</button></footer>
+    <footer><button class="btn" id="tv-next" type="button">Próxima notícia</button></footer>
   </dialog>
 
   <dialog id="dlg-roda" class="dialog wide" aria-labelledby="roda-title">
-    <header><h2 id="roda-title">O que faço agora?</h2></header>
+    <header><h2 id="roda-title">O que faço agora?</h2><button class="close" id="roda-close" type="button" aria-label="Fechar">×</button></header>
     <div class="roda"><i aria-hidden="true"></i><canvas id="roda-canvas" width="640" height="640" aria-hidden="true"></canvas></div>
     <p id="roda-out" role="status"></p>
-    <footer><button class="btn" id="roda-close" type="button">Fechar</button><button class="btn" id="roda-go" type="button" hidden>Abrir o projeto</button><button class="btn primary" id="roda-spin" type="button">Rodar</button></footer>
+    <footer><button class="btn" id="roda-go" type="button" hidden>Abrir o projeto</button><button class="btn primary" id="roda-spin" type="button">Rodar</button></footer>
   </dialog>
 
   <dialog id="dlg-arquivo" class="dialog wide" aria-labelledby="arq-title">
-    <header><h2 id="arq-title">Arquivo de conversas</h2></header>
+    <header><h2 id="arq-title">Arquivo de conversas</h2><button class="close" id="arq-close" type="button" aria-label="Fechar">×</button></header>
     <form id="arq-form" role="search"><input type="search" id="arq-q" aria-label="Procurar nas conversas" placeholder="O que é que pediste? Ex.: carrinho IVA" autocomplete="off" spellcheck="false" /></form>
     <p class="hint" id="arq-info" role="status"></p>
     <ul id="arq-list"></ul>
-    <footer><button class="btn primary" id="arq-close" type="button">Fechar</button></footer>
   </dialog>
 
   <dialog id="dlg-palette" class="dialog palette" aria-label="Pesquisa rápida">
@@ -212,18 +184,17 @@
   </dialog>
 
   <dialog id="dlg-pomodoro" class="dialog small" aria-labelledby="pomo-title">
-    <h2 id="pomo-title">Pomodoro</h2>
+    <header><h2 id="pomo-title">Pomodoro</h2><button class="close" type="button" id="pomo-close" aria-label="Fechar">×</button></header>
     <div id="pomo-idle"><p>Durante o foco, os avisos ficam guardados e vês um resumo no fim. Os pedidos de autorização passam sempre.</p>
       <div class="row-actions"><button class="btn primary" type="button" data-work="25" data-rest="5">25 min + 5 de pausa</button><button class="btn" type="button" data-work="50" data-rest="10">50 min + 10 de pausa</button></div></div>
     <div id="pomo-run" hidden><p class="big" id="pomo-left"></p><p id="pomo-phase"></p><div class="row-actions"><button class="btn danger" type="button" id="pomo-stop">Parar</button></div></div>
-    <footer><button class="btn ghost" type="button" id="pomo-close">Fechar</button></footer>
   </dialog>
 
   <dialog id="dlg-postal" class="dialog wide" aria-labelledby="postal-title">
-    <header><h2 id="postal-title">Postal do dia</h2></header>
+    <header><h2 id="postal-title">Postal do dia</h2><button class="close" id="postal-close" type="button" aria-label="Fechar">×</button></header>
     <canvas id="postal-canvas" role="img" aria-label="Postal com o escritório, a cidade e o resumo de hoje"></canvas>
     <p class="hint">O resumo só leva números, sem nomes de projetos nem de tarefas.</p>
-    <footer><button class="btn ghost" type="button" id="postal-close">Fechar</button><button class="btn primary" type="button" id="postal-save">Guardar imagem</button></footer>
+    <footer><button class="btn primary" type="button" id="postal-save">Guardar imagem</button></footer>
   </dialog>
 
   <dialog id="dlg-import" class="dialog">
@@ -242,18 +213,22 @@
 
   <div class="dropping" id="dropping" hidden><div>Larga o .json para adicionar o projeto ao escritório</div></div>
   <nav class="minimap" id="minimap" aria-label="Mapa do escritório" hidden>
-    <canvas width="200" height="150" title="Clica numa divisão para lá ir"></canvas>
+    <canvas width="236" height="170" title="Clica numa divisão para lá ir"></canvas>
     <p class="mm-wx" id="mm-wx" title="O tempo lá fora mostra como estão os projetos" hidden></p>
     <div class="mm-row">
-      <button class="btn small" id="mm-overview" type="button">Vista geral</button>
-      <button class="btn small" id="mm-city" type="button" title="Cada edifício é um projeto">Cidade</button>
-      <button class="btn small" id="mm-walk" type="button" title="Andar pelo escritório em primeira pessoa">Passear</button>
-      <button class="btn small" id="mm-replay" type="button" title="Repetir o dia em câmara rápida">Rever o dia</button>
-      <button class="btn small" id="mm-radio" type="button" aria-pressed="false" title="Música composta na hora, conforme o trabalho">Rádio</button>
-      <button class="btn small" id="mm-postal" type="button" title="Imagem com o resumo de hoje, para guardar">Postal</button>
-      <button class="btn small" id="mm-tv" type="button" title="O ecrã gigante do largo, com notícias inventadas">Telejornal</button>
-      <button class="btn small" id="mm-roda" type="button" title="Escolhe por ti a próxima tarefa">Roda da sorte</button>
+        <button class="btn small" id="mm-overview" type="button">Vista geral</button>
+        <button class="btn small" id="mm-city" type="button" title="Cada edifício é um projeto">Cidade</button>
+        <button class="btn small" id="mm-walk" type="button" title="Andar pelo escritório em primeira pessoa">Passear</button>
     </div>
+    <details class="mm-more"><summary>Mais para ver</summary>
+      <div class="mm-row">
+        <button class="btn small" id="mm-replay" type="button" title="Repetir o dia em câmara rápida">Rever o dia</button>
+        <button class="btn small" id="mm-tv" type="button" title="O ecrã gigante do largo, com notícias inventadas">Telejornal</button>
+        <button class="btn small" id="mm-roda" type="button" title="Escolhe por ti a próxima tarefa">Roda da sorte</button>
+        <button class="btn small" id="mm-radio" type="button" aria-pressed="false" title="Música composta na hora, conforme o trabalho">Rádio</button>
+        <button class="btn small" id="mm-postal" type="button" title="Imagem com o resumo de hoje, para guardar">Postal</button>
+      </div>
+    </details>
   </nav>
   <section class="replay" id="replay" aria-label="Rever o dia" hidden>
     <button class="btn icon" id="rp-play" type="button" aria-label="Parar">❚❚</button>
