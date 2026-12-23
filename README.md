@@ -71,6 +71,7 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Pomodoro:** 25/5 ou 50/10. Durante o foco só és interrompido por pedidos de autorização; o resto chega num resumo no fim.
 - **Pesquisa (Ctrl+K):** salta para um projeto, uma sala ou uma ação.
 - **Modo cinema:** a câmara passeia sozinha pelos projetos, bom para um segundo ecrã. Abre-se pela pesquisa; sai com Esc.
+- **Nota:** no painel do projeto podes deixar um recado para ti. Fica um post-it no monitor da secretária.
 
 ## O mundo à volta
 
@@ -83,7 +84,6 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Postal do dia:** imagem para guardar com o escritório, a cidade e os números de hoje, sem nomes de projetos no resumo.
 
 Os botões estão por baixo do mini-mapa e na pesquisa (Ctrl+K). A cidade e o tempo desligam-se nas Definições.
-- **Nota:** no painel do projeto podes deixar um recado para ti. Fica um post-it no monitor da secretária.
 
 ## Organizar
 
