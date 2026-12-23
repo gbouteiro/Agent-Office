@@ -1,7 +1,8 @@
 // O escritório: sala, zonas, mobiliário, secretárias, quadro, ecrãs e ciclo dia/noite
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { piece } from './assets.js';
+import { piece, recolor } from './assets.js';
+import { SHADES, chevron, commonArea, rugTex, tileDado } from './comum.js';
 import { WorkScreen, workOf } from './screens.js';
 import { RIGHT_ROOMS } from './salas.js';
 import { largo } from './largo.js';
@@ -14,29 +15,6 @@ export const DESK_DZ = 3.0;   // espaço entre filas (z)
 
 const STATUS_COLORS = { working: '#3f9b6b', paused: '#d9a23f', idle: '#8d8a86', done: '#4f7fd1', attention: '#e8692c' };
 const ZONE_COLORS = ['#d9774b', '#4f7fd1', '#3f9b6b', '#8a5cc2', '#c9a227', '#c2485d'];
-
-function woodTexture() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
-  const g = c.getContext('2d');
-  const base = ['#c99a6b', '#c4935f', '#cfa274', '#c08c5a', '#caa06f'];
-  const plank = 64;
-  for (let y = 0; y < 512; y += plank) {
-    let x = -((y / plank) % 2) * 128;
-    while (x < 512) {
-      const w = 160 + ((x * 7 + y * 3) % 5) * 30;
-      g.fillStyle = base[((x + y) / 32 | 0) % base.length];
-      g.fillRect(x, y, w, plank);
-      g.strokeStyle = 'rgba(80,50,25,.25)'; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, w - 2, plank - 2);
-      g.globalAlpha = .07;
-      for (let i = 0; i < 6; i++) { g.fillStyle = i % 2 ? '#fff' : '#5a3a1c'; g.fillRect(x, y + 6 + i * 9, w, 2); }
-      g.globalAlpha = 1;
-      x += w;
-    }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  return t;
-}
 
 // paletas do céu ao longo do dia (hora local)
 const SKY = [
@@ -119,7 +97,7 @@ export class Office {
     this.stations = [];
     this.loungeSpots = [];
     this.lights = [];
-    this.wood = woodTexture();
+    this.wood = chevron();
     this.skyCanvas = document.createElement('canvas'); this.skyCanvas.width = 64; this.skyCanvas.height = 256;
     this.sky = new THREE.CanvasTexture(this.skyCanvas); this.sky.colorSpace = THREE.SRGBColorSpace;
     this.drawSky(20.5);
@@ -210,40 +188,42 @@ export class Office {
     const deskL = clusters[0].x0, deskR = clusters[clusters.length - 1].x0 + (clusters[clusters.length - 1].cols - 1) * DESK_DX;
     const xMin = deskL - 2.6, loungeX0 = deskR + 2.2, xMax = loungeX0 + 5.4;
     const zMin = -2.9, zMax = Math.max((rows - 1) * DESK_DZ + 2.6, 6.2, zMin + minDepth);
-    this.bounds = { xMin, xMax, zMin, zMax, rows };
+    this.bounds = { xMin, xMax, zMin, zMax, rows, pass: loungeX0 - .5 }; // pass: passagem livre entre as secretárias e o estar
     const W = xMax - xMin, D = zMax - zMin, cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
 
     // chão
-    this.wood.repeat.set(W / 4, D / 4);
+    this.wood.repeat.set(W / 3, D / 3);
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: this.wood, roughness: .8 }));
     floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0, cz); floor.receiveShadow = true; floor.name = 'floor';
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(W + .3, .5, D + .3), new THREE.MeshStandardMaterial({ color: '#5b4636', roughness: 1 }));
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(W + .3, .5, D + .3), new THREE.MeshStandardMaterial({ color: '#cbbd9f', roughness: 1 }));
     slab.position.set(cx, -.26, cz);
     if (this._floorParts) for (const o of this._floorParts) this.root.remove(o);
     this.root.add(floor, slab); this.floor = floor; this._floorParts = [floor, slab];
 
     // paredes: fundo (z = zMin) e esquerda (x = xMin), cortadas para se ver lá dentro
-    const wallMat = new THREE.MeshStandardMaterial({ color: '#efe5d6', roughness: .95 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: SHADES.wall, roughness: .95 });
     const H = 3.1, T = .18;
     const back = new THREE.Mesh(new THREE.BoxGeometry(W + T, H, T), wallMat);
     back.position.set(cx, H / 2, zMin - T / 2); back.receiveShadow = true;
     const left = new THREE.Mesh(new THREE.BoxGeometry(T, H, D), wallMat);
     left.position.set(xMin - T / 2, H / 2, cz); left.receiveShadow = true;
     this.lowpoly.add(back, left);
-    const skirtMat = new THREE.MeshStandardMaterial({ color: '#8a6a4f' });
+    tileDado(this.lowpoly, { xMin, xMax, zMin, zMax });
+    const skirtMat = new THREE.MeshStandardMaterial({ color: '#f7f3e8' });
     const sk1 = new THREE.Mesh(new THREE.BoxGeometry(W, .14, .04), skirtMat); sk1.position.set(cx, .07, zMin + .02);
     const sk2 = new THREE.Mesh(new THREE.BoxGeometry(.04, .14, D), skirtMat); sk2.position.set(xMin + .02, .07, cz);
     this.lowpoly.add(sk1, sk2);
 
     // janelas na parede esquerda
     const glass = new THREE.MeshBasicMaterial({ map: this.sky });
-    const frameMat = new THREE.MeshStandardMaterial({ color: '#3d3530', roughness: .6 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: SHADES.blue, roughness: .6 }), stone = new THREE.MeshStandardMaterial({ color: '#fbfaf5', roughness: .8 });
     for (let z = zMin + 2; z < zMax - 1; z += 3.2) {
       const win = new THREE.Group();
       const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.5), glass); pane.rotation.y = Math.PI / 2; pane.position.x = .01;
       const fr = [[0, .78, 2, .08], [0, -.78, 2, .08], [.97, 0, .08, 1.6], [-.97, 0, .08, 1.6], [0, 0, .05, 1.5]];
-      for (const [zz, yy, w, h] of fr) { const b = new THREE.Mesh(new THREE.BoxGeometry(.06, h, w), frameMat); b.position.set(.02, yy, zz); win.add(b); }
-      win.add(pane); win.position.set(xMin + .005, 1.75, z);
+      for (const [zz, yy, w, h] of fr) { const b = new THREE.Mesh(new THREE.BoxGeometry(.06, h, w), stone); b.position.set(.02, yy, zz); win.add(b); }
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(.26, .07, 2.3), stone); sill.position.set(.12, -.86, 0); win.add(sill);
+      win.add(pane); win.position.set(xMin + .005, 1.9, z);
       this.lowpoly.add(win);
       this.loungeSpots.push({ pos: new THREE.Vector3(xMin + .7, 0, z), face: -Math.PI / 2, mode: 'stand', kind: 'janela' });
     }
@@ -259,12 +239,14 @@ export class Office {
 
     // zonas e postos de trabalho
     for (const [k, c] of clusters.entries()) {
-      const color = ZONE_COLORS[k % ZONE_COLORS.length];
-      if (!single || c.zone) {
-        const w = (c.cols - 1) * DESK_DX + 2.2, d = (c.rows - 1) * DESK_DZ + 2.6;
-        const rug = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color, transparent: true, opacity: .16, roughness: 1, depthWrite: false }));
-        rug.rotation.x = -Math.PI / 2; rug.position.set(c.x0 + (c.cols - 1) * DESK_DX / 2, .006, (c.rows - 1) * DESK_DZ / 2 + .35);
+      const color = single && !c.zone ? SHADES.blue : ZONE_COLORS[k % ZONE_COLORS.length];
+      const w = (c.cols - 1) * DESK_DX + 2.2, d = (c.rows - 1) * DESK_DZ + 2.6;
+      {
+        const rug = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: rugTex(color, w / d), roughness: 1 }));
+        rug.receiveShadow = true; rug.rotation.x = -Math.PI / 2; rug.position.set(c.x0 + (c.cols - 1) * DESK_DX / 2, .006, (c.rows - 1) * DESK_DZ / 2 + .35);
         this.lowpoly.add(rug);
+      }
+      if (!single || c.zone) {
         const el = document.createElement('div'); el.className = 'zone-sign'; el.textContent = c.zone || 'Geral'; el.style.setProperty('--zc', color);
         const sign = new CSS2DObject(el); sign.position.set(c.x0 + (c.cols - 1) * DESK_DX / 2, .05, (c.rows - 1) * DESK_DZ + 1.75);
         this.lowpoly.add(sign); this.signs.push(sign);
@@ -281,36 +263,18 @@ export class Office {
       pl.userData.base = 9; this.lowpoly.add(pl); this.lights.push(pl);
     }
 
-    // zona de pausa (direita)
-    const lx = loungeX0 + 2.6;
-    const rug = piece('rugRectangle'); rug.position.set(lx, 0, 2.4); rug.rotation.y = Math.PI / 2; this.lowpoly.add(rug);
-    const sofa = piece('loungeSofa'); sofa.position.set(lx + 1.75, 0, 2.4); sofa.rotation.y = -Math.PI / 2; this.lowpoly.add(sofa);
-    const table = piece('tableCoffee'); table.position.set(lx, 0, 2.4); table.rotation.y = Math.PI / 2; this.lowpoly.add(table);
-    const arm = piece('loungeChairRelax'); arm.position.set(lx - 1.6, 0, 3.6); arm.rotation.y = Math.PI * .75; this.lowpoly.add(arm);
-    // a cozinha passou para a copa: aqui fica um aparador com o rádio e uma estante
-    const side = piece('kitchenCabinet'); side.position.set(loungeX0 + 1.0, 0, zMin + .45); this.lowpoly.add(side);
-    const radio = piece('radio'); radio.position.set(loungeX0 + .85, side.userData.size.y, zMin + .4); this.lowpoly.add(radio); this.hotspots.push({ object: radio, action: 'radio' });
-    const sp = piece('plantSmall2'); sp.position.set(loungeX0 + 1.25, side.userData.size.y, zMin + .4); this.lowpoly.add(sp);
-    const bc4 = piece('bookcaseClosedWide'); bc4.position.set(loungeX0 + 2.9, 0, zMin + .3); this.lowpoly.add(bc4);
-    const bc1 = piece('bookcaseClosedWide'); bc1.position.set(xMin + .3, 0, zMax - 1.4); bc1.rotation.y = Math.PI / 2; this.lowpoly.add(bc1);
-    const bc2 = piece('bookcaseOpen'); bc2.position.set(deskL - 1.6, 0, zMin + .3); this.lowpoly.add(bc2);
-    const bc3 = piece('bookcaseOpen'); bc3.position.set(deskR + 1.4, 0, zMin + .3); this.lowpoly.add(bc3);
-    const plants = [[xMin + .45, zMin + .45], [xMax - .5, zMax - .5], [loungeX0 - .6, zMin + .4], [xMin + .45, zMax - .45]];
-    for (const [px, pz] of plants) { const p = piece('pottedPlant'); p.position.set(px, 0, pz); p.rotation.y = px * 3; this.lowpoly.add(p); }
-    const lamp = piece('lampRoundFloor'); lamp.position.set(lx + 1.8, 0, 4.0); this.lowpoly.add(lamp);
-    const lampLight = new THREE.PointLight('#ffc98a', 6, 6, 1.6); lampLight.position.set(lx + 1.8, 1.7, 4.0); lampLight.userData.base = 6;
-    this.lowpoly.add(lampLight); this.lights.push(lampLight);
-
+    // zona de pausa (direita): os móveis ficam entre os corredores por onde a equipa passa (z = 1,75 + 3n)
+    const lx = loungeX0 + 2.6; commonArea(this, { xMin, xMax, zMin, zMax, deskL, deskR, loungeX0, lx, lastAisle: (rows - 1) * DESK_DZ + 1.75 });
     // sítios para as pausas: conversa, regar plantas, janela (o café e o frigorífico estão na copa)
     this.loungeSpots.push(
       { pos: new THREE.Vector3(loungeX0 + 1.0, 0, zMin + 1.25), face: Math.PI, mode: 'interact', kind: 'radio' },
-      { pos: new THREE.Vector3(lx - 1.05, 0, 1.75), face: Math.PI * .6, mode: 'stand', kind: 'sala' },
-      { pos: new THREE.Vector3(lx + .9, 0, 1.2), face: -Math.PI * .3, mode: 'stand', kind: 'sala' },
+      { pos: new THREE.Vector3(lx - 1.05, 0, 2.35), face: Math.PI * .4, mode: 'stand', kind: 'sala' },
+      { pos: new THREE.Vector3(lx + .75, 0, 1.95), face: -Math.PI * .15, mode: 'stand', kind: 'sala' },
       { pos: new THREE.Vector3(loungeX0 - .25, 0, zMin + 1.05), face: Math.PI * .9, mode: 'interact', kind: 'planta' },
       { pos: new THREE.Vector3(xMax - 1.1, 0, zMax - 1.0), face: Math.PI * .25, mode: 'interact', kind: 'planta' },
     );
     // pares para conversar (um de frente para o outro)
-    for (let z = 4.6, i = 0; z < zMax - .6 && i < 3; z += 1.6, i++) {
+    for (let z = 5.4, i = 0; z < zMax - .6 && i < 3; z += 1.6, i++) {
       const a = new THREE.Vector3(lx - .55, 0, z), b = new THREE.Vector3(lx + .45, 0, z);
       this.loungeSpots.push({ pos: a, face: Math.PI / 2, mode: 'chat', kind: 'conversa', pair: i }, { pos: b, face: -Math.PI / 2, mode: 'chat', kind: 'conversa', pair: i });
     }
@@ -362,17 +326,17 @@ export class Office {
 
     // chão dos corredores (mosaico) e base
     const tile = document.createElement('canvas'); tile.width = tile.height = 64;
-    const tg = tile.getContext('2d'); tg.fillStyle = '#d9d2c5'; tg.fillRect(0, 0, 64, 64); tg.strokeStyle = 'rgba(90,70,50,.18)'; tg.lineWidth = 2; tg.strokeRect(1, 1, 62, 62);
+    const tg = tile.getContext('2d'); tg.fillStyle = '#ece7da'; tg.fillRect(0, 0, 64, 64); tg.strokeStyle = 'rgba(70,90,130,.2)'; tg.lineWidth = 2; tg.strokeRect(1, 1, 62, 62);
     const tileMat = (w, d) => { const t = new THREE.CanvasTexture(tile); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(w / .8, d / .8); return M('#ffffff', { map: t }); };
     plane(HW, hz0 - m.zMin, tileMat(HW, hz0 - m.zMin), (hx0 + hx1) / 2, (m.zMin + hz0) / 2);
     plane(xEnd - m.xMin, HW, tileMat(xEnd - m.xMin, HW), (m.xMin + xEnd) / 2, (hz0 + hz1) / 2);
-    const slabMat = M('#5b4636', { roughness: 1 });
+    const slabMat = M('#cbbd9f', { roughness: 1 });
     const slab = (x0, x1, z0, z1) => { box(x1 - x0, .5, z1 - z0, slabMat, (x0 + x1) / 2, -.26, (z0 + z1) / 2).castShadow = false; };
     slab(hx0, rx1 + .15, m.zMin - .15, hz0);
     slab(m.xMin - .15, xEnd + .15, hz0, fz1 + .15);
     slab(rx1 + .15, px1 + .15, plan.z0 - .15, hz0);
 
-    const wallMat = M('#efe5d6', { roughness: .95 }), lowMat = M('#e4d8c5', { roughness: .95 }), frameMat = M('#3d3530', { roughness: .6 });
+    const wallMat = M(SHADES.wall, { roughness: .95 }), lowMat = M('#efe9db', { roughness: .95 }), frameMat = M(SHADES.blue, { roughness: .6 });
     // parede do fundo continua por cima do corredor e da primeira sala; exterior direito baixo
     box(HW + RW + T, H, T, wallMat, (hx0 + rx1) / 2, H / 2, m.zMin - T / 2);
     box(T, LOW, hz0 - m.zMin, lowMat, rx1 + T / 2, LOW / 2, (m.zMin + hz0) / 2);
@@ -454,7 +418,7 @@ export class Office {
   // Do open space sai-se sempre pelo corredor da direita (as filas de secretárias não deixam passar para a frente).
   route(from, to) {
     const V = (x, z) => new THREE.Vector3(x, 0, z);
-    const aisle = (p) => Math.max(Math.round((p.z - 1.75) / DESK_DZ) * DESK_DZ + 1.75, p.z);
+    const aisle = (p) => Math.min(Math.round((p.z - 1.75) / DESK_DZ), this.bounds.rows - 1) * DESK_DZ + 1.75; // corredores livres entre as secretárias
     const h = this.hall;
     const pts = [];
     // vindo da rua: entra pela porta da receção
@@ -472,7 +436,7 @@ export class Office {
     if (rf) { pts.push(rf.doorIn.clone(), rf.doorOut.clone()); cur = rf.doorOut; }
     else {
       const a = aisle(from); pts.push(V(from.x, a));
-      if (!rt) { pts.push(V(to.x, a), to.clone()); return pts; }
+      if (!rt) { const b = aisle(to), x = this.bounds.pass; if (a !== b) pts.push(V(x, a), V(x, b)); pts.push(V(to.x, b), to.clone()); return pts; }
       cur = V(h.x, a); pts.push(cur);
     }
     if (rt) pts.push(...along(cur, rt.doorOut), rt.doorIn.clone());
@@ -501,14 +465,14 @@ export class Office {
 
   makeStation(i, x, z) {
     const g = new THREE.Group(); g.position.set(x, 0, z); g.name = 'station-' + i;
-    const desk = piece('desk'); desk.rotation.y = Math.PI; g.add(desk);
-    const screen = piece('computerScreen'); screen.position.set(0, desk.userData.size.y, -.22); g.add(screen);
+    const desk = recolor(piece('desk'), { wood: SHADES.oak, metal: '#f4f5f3' }); desk.rotation.y = Math.PI; g.add(desk);
+    const screen = recolor(piece('computerScreen'), { metalDark: '#2f3a52', metal: '#e9edf2' }); screen.position.set(0, desk.userData.size.y, -.22); g.add(screen);
     const ss = screen.userData.size;
     const disp = new THREE.Mesh(new THREE.PlaneGeometry(ss.x * .86, ss.y * .62), this.screenMats.off);
     disp.position.set(0, desk.userData.size.y + ss.y * .58, -.22 + ss.z / 2 - .045);
     g.add(disp);
     const kb = piece('computerKeyboard'); kb.position.set(0, desk.userData.size.y, .12); g.add(kb);
-    const chair = piece('chairDesk'); chair.position.set(0, 0, .64); chair.rotation.y = Math.PI; g.add(chair);
+    const chair = recolor(piece('chairDesk'), { carpet: '#3f69b8', metalMedium: '#5c6675' }); chair.position.set(0, 0, .64); chair.rotation.y = Math.PI; g.add(chair);
     const extra = ['plantSmall1', 'books', 'plantSmall2', 'speaker', 'lampSquareTable'][i % 5];
     const ex = i % 2 ? -.55 : .55;
     const e = piece(extra); e.position.set(ex, desk.userData.size.y, -.1); g.add(e);
@@ -560,8 +524,8 @@ export class Office {
 
   drawBoard(projects) {
     const g = this.boardCanvas.getContext('2d'); const W = 1024, H = 512;
-    g.fillStyle = '#f7f2e8'; g.fillRect(0, 0, W, H);
-    g.fillStyle = '#1d1b19'; g.font = '700 46px "Space Grotesk", sans-serif'; g.fillText('Quadro da equipa', 40, 62);
+    g.fillStyle = '#f7fafd'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#14264f'; g.font = '700 46px "Space Grotesk", sans-serif'; g.fillText('Quadro da equipa', 40, 62);
     const counts = { working: 0, paused: 0, idle: 0, done: 0 };
     let td = 0, tt = 0;
     for (const p of projects) { counts[p.status]++; td += p.progress.done; tt += p.progress.total; }
@@ -570,7 +534,7 @@ export class Office {
     let x = 40;
     for (const [k, l] of labels) {
       g.fillStyle = STATUS_COLORS[k]; g.beginPath(); g.arc(x + 9, 104, 9, 0, 7); g.fill();
-      g.fillStyle = '#4a4540'; const s = `${l} ${counts[k]}`; g.fillText(s, x + 26, 112); x += g.measureText(s).width + 46;
+      g.fillStyle = '#34466f'; const s = `${l} ${counts[k]}`; g.fillText(s, x + 26, 112); x += g.measureText(s).width + 46;
     }
     // coluna de prazos
     const dl = projects.filter((p) => p.deadlineTs && p.status !== 'done').sort((a, b) => a.deadlineTs - b.deadlineTs).slice(0, 5);
@@ -578,32 +542,32 @@ export class Office {
     const list = projects.slice(0, 6);
     list.forEach((p, i) => {
       const y = 175 + i * 54;
-      g.fillStyle = '#1d1b19'; g.font = '500 27px "Space Grotesk", sans-serif';
+      g.fillStyle = '#14264f'; g.font = '500 27px "Space Grotesk", sans-serif';
       let name = p.displayName; const maxW = listW - 330;
       while (g.measureText(name).width > maxW && name.length > 4) name = name.slice(0, -2);
       if (name !== p.displayName) name += '…';
       g.fillText(name, 40, y + 8);
       const bx = listW - 270, bwid = 190;
-      g.fillStyle = '#e7ddcc'; g.fillRect(bx, y - 12, bwid, 22);
+      g.fillStyle = '#dfe7f2'; g.fillRect(bx, y - 12, bwid, 22);
       g.fillStyle = STATUS_COLORS[p.status]; g.fillRect(bx, y - 12, bwid * (p.progress.total ? p.progress.done / p.progress.total : (p.status === 'done' ? 1 : 0)), 22);
-      g.fillStyle = '#4a4540'; g.font = '400 22px "JetBrains Mono", monospace';
+      g.fillStyle = '#34466f'; g.font = '600 22px "Space Grotesk", sans-serif';
       g.fillText(p.progress.total ? `${p.progress.pct}%` : '—', bx + bwid + 14, y + 8);
     });
-    if (!projects.length) { g.fillStyle = '#847b72'; g.font = '400 24px "Space Grotesk", sans-serif'; g.fillText('Ainda sem projetos. Abre uma sessão no Claude Code.', 40, 200); }
-    if (projects.length > 6) { g.fillStyle = '#847b72'; g.font = '400 19px "Space Grotesk", sans-serif'; g.fillText(`+ ${projects.length - 6} projetos`, 40, 500); }
+    if (!projects.length) { g.fillStyle = '#56678a'; g.font = '500 24px "Space Grotesk", sans-serif'; g.fillText('Ainda sem projetos. Abre uma sessão no Claude Code.', 40, 200); }
+    if (projects.length > 6) { g.fillStyle = '#56678a'; g.font = '400 19px "Space Grotesk", sans-serif'; g.fillText(`+ ${projects.length - 6} projetos`, 40, 500); }
     if (dl.length) {
-      g.fillStyle = '#efe5d3'; g.fillRect(640, 140, 350, 340);
-      g.fillStyle = '#1d1b19'; g.font = '700 28px "Space Grotesk", sans-serif'; g.fillText('Prazos', 662, 182);
+      g.fillStyle = '#e6edf6'; g.fillRect(640, 140, 350, 340);
+      g.fillStyle = '#14264f'; g.font = '700 28px "Space Grotesk", sans-serif'; g.fillText('Prazos', 662, 182);
       dl.forEach((p, i) => {
         const y = 230 + i * 50; const days = daysTo(p.deadlineTs);
-        g.fillStyle = days <= 3 ? '#c8463a' : '#4a4540'; g.font = '600 22px "JetBrains Mono", monospace';
+        g.fillStyle = days <= 3 ? '#a82a22' : '#34466f'; g.font = '600 22px "Space Grotesk", sans-serif';
         g.fillText(days < 0 ? 'passou' : days === 0 ? 'hoje' : `${days}d`, 662, y);
-        g.fillStyle = '#1d1b19'; g.font = '500 22px "Space Grotesk", sans-serif';
+        g.fillStyle = '#14264f'; g.font = '500 22px "Space Grotesk", sans-serif';
         let n = p.displayName; while (g.measureText(n).width > 220 && n.length > 4) n = n.slice(0, -2);
         g.fillText(n === p.displayName ? n : n + '…', 745, y);
       });
     }
-    g.textAlign = 'right'; g.fillStyle = '#847b72'; g.font = '400 24px "JetBrains Mono", monospace';
+    g.textAlign = 'right'; g.fillStyle = '#56678a'; g.font = '500 24px "Space Grotesk", sans-serif';
     g.fillText(`${td}/${tt} tarefas feitas`, W - 40, 62); g.textAlign = 'left';
     this.boardTex.needsUpdate = true;
   }

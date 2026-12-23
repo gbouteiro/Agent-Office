@@ -55,7 +55,8 @@ public/
   js/season.js            decoração da época   js/cat.js  a Bica (gata)
   js/ui.js                $, esc, api e outros auxiliares   js/prazos.js  dias até ao prazo
   js/agenda.js, ritmo.js, palette.js, pomodoro.js, cinema.js   diálogos e modos
-  js/mundo.js             cidade dos projetos, encosta, céu e desenho do tempo   js/tempo.js  regras do tempo
+  js/mundo.js             cidade dos projetos, céu, o que anda e desenho do tempo   js/tempo.js  regras do tempo
+  js/cidade.js            paisagem parada: casario, monumentos, pontes, miradouro   js/comum.js  zona onde a equipa trabalha
   js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/conversas.js  frases com factos
   js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
   js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
@@ -117,6 +118,8 @@ public/
 - **Época:** mudar de época reconstrói a sala (entra na chave de `office.build`).
 - **Energia** (`buildEnergy` → `state.energy`): tokens dos últimos 7 dias e, hoje, por projeto; `used` = entrada nova (com escrita na cache) + saída, `cacheRead` à parte. É a função do terraço. Os vasos por projeto saíram a 2026-12-23: o Gonçalo achou-os iguais à cidade. **Cada sala precisa de uma função que mais nenhuma tenha.**
 - **Mundo** (`World`): a cidade usa só `MeshBasicMaterial` com sombreado nos vértices e malhas instanciadas; as cores mudam com a hora em `applyTint`. Materiais novos passam por `this.mat()`, senão não escurecem à noite. `layout` refaz o terreno quando a sala muda; `update` só refaz os edifícios cujo aspeto mudou. A neblina começa sempre depois do escritório.
+- **Paisagem** (`cidade.js`): casas, pontes e monumentos vão para poucas malhas fundidas com o `Builder` (cores nos vértices, um só atlas de texturas; `CELL` diz onde está cada fachada). As janelas acesas do casario são só enfeite; o que tem significado são os edifícios dos projetos (`makeTower`). `hillY` é o relevo do miradouro e `groundY` o da cidade: quem põe coisas no chão usa-os.
+- **Zona comum** (`comum.js`): a equipa anda só pelos corredores `z = 1,75 + 3n` e pela passagem `bounds.pass`, entre as secretárias e o estar; nenhum móvel pode lá ficar. Para mudar a cor de um móvel usa-se `recolor` (`assets.js`), porque as cópias partilham o material.
 - **Largo** (`largo.js`, `office.square`, `office.front.largo`): canto atrás do planeamento, sem porta e fora de `office.rooms`. O telejornal (`telejornal.js`) é um só `draw(g, largura)` para o ecrã e para a janela; só desenha com o ecrã à vista (`onBeforeRender`) e a 5 imagens/s ao longe. Notícias sempre inventadas, sem pessoas nem marcas reais, com o aviso no ecrã.
 - **Dirigível** (`readCommits` → `state.commits`, `dirigivel.js`): commits dos últimos 15 min lidos de `.git/logs/HEAD` (só leitura, nunca se corre `git`; o nome e o email do registo não saem do servidor). `--amend`, rebase e pull não contam. Cada commit voa uma só vez: os já vistos ficam em `localStorage` (`commits`, ver `unseen` em main.js), porque a página pode abrir antes da primeira leitura do servidor. O percurso calcula-se a partir da câmara no momento do lançamento.
 - **PRs no dirigível** (`readMerges` → `state.merges`): fundidos nos últimos 15 min, só com leitura local: registo de `origin/<ramo principal>` + commits soltos em `.git/objects` (“Merge pull request #N”, ou “Título (#N)” com o GitHub como autor da fusão), e `gh pr merge N` bem sucedido nas sessões. Fusões para outros ramos só se veem pela segunda via; commits dentro de pacotes não se leem. Houve um navio com câmara própria para isto e o Gonçalo mandou tirar (2026-12-23): **nada de animações que tomem conta da câmara ou parem o resto**.
@@ -145,6 +148,7 @@ public/
 - Planeamento, terraço, gata, épocas, Agenda, Ritmo, notas, pomodoro, pesquisa (Ctrl+K) e modo cinema (2026-12-23).
 - Cidade dos projetos, tempo lá fora, rever o dia, passeio a pé, conversas, rádio e postal (2026-12-23, branch `feat/mundo`).
 - Telejornal da Pombo TV, roda da sorte, piza e dirigível dos commits e PRs (2026-12-23, branch `feat/ideias`).
+- Paisagem lisboeta (casario, duas pontes, praça, castelo, rio com barcos) e zona comum em azulejo e carvalho (2026-12-23, branch `feat/paisagem`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Próximo trabalho: novas divisões (aprovado pelo Gonçalo — todas)
