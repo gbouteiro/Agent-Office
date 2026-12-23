@@ -12,6 +12,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const readline = require('readline');
+const zlib = require('zlib');
 
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
@@ -41,6 +42,7 @@ const DEFAULT_DATA = {
     stuckMin: 10,            // a trabalhar sem atividade nova há N minutos = encalhado (0 = não avisa)
     season: 'auto',          // decoração da época: auto (pela data), nenhuma, ou uma de SEASONS
     pet: true,               // a Bica, a gata do escritório
+    breaks: true,            // piza ao fim de muito tempo seguido de trabalho
     world: true,             // cidade dos projetos e tempo lá fora
     minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
   },
@@ -163,6 +165,7 @@ async function parseSession(file) {
     lastTs: 0, firstTs: 0, tasks: null, messages: 0,
     actions: [], files: {}, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     days: {}, slots: new Set(), errors: [],
+    merges: [],              // `gh pr merge` que correram bem: { number, ts }
     checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
     sinceError: 0,           // ações bem-sucedidas desde o último erro
     mode: '',                // modo de permissões da sessão (auto, default, …)
@@ -279,6 +282,7 @@ async function parseSession(file) {
           info.checks.push({ kind: p.check.kind, ts, ok: c.is_error ? false : p.check.sure ? true : null });
           if (info.checks.length > 200) info.checks.shift();
         }
+        if (p?.merge && !c.is_error && !/not mergeable|graphql|failed/i.test(textOf(c.content) || String(c.content || ''))) info.merges.push({ number: p.merge, ts });
         if (p && !c.is_error && p.kind !== 'plan') succeeded(p);
         if (c.is_error && p) {
           info.lastError = { ts, tool: p.name }; info.errorKey = p.key; info.sinceError = 0;
@@ -314,7 +318,7 @@ async function parseSession(file) {
         info.lastKind = 'tool';
         const d = describeTool(c.name, c.input);
         // key: reconhece a mesma ação repetida (só o hash, para não guardar o comando)
-        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
+        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
         if (d.kind === 'edit' && d.file) {
@@ -421,6 +425,89 @@ function resumedAt(s) {
   const slots = [...s.slots].sort((a, b) => b - a), i = slots.findIndex((v, k) => k + 1 < slots.length && (v - slots[k + 1]) * SLOT_MS >= RESUME_GAP);
   return i < 0 ? null : { ts: slots[i] * SLOT_MS, from: slots[i + 1] * SLOT_MS };
 }
+// Commits acabados de fazer, lidos do registo que o próprio Git mantém (.git/logs/HEAD). Só leitura: nunca se corre o git.
+// Do registo só saem a mensagem cortada, a hora e o início do hash; o nome e o email ficam por ler.
+const COMMIT_SHOW = 15 * 60_000, REFLOG_TAIL = 16 * 1024;
+async function gitDirOf(cwd) {
+  if (!path.isAbsolute(cwd)) return '';
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    const git = path.join(dir, '.git');
+    try {
+      if ((await fsp.stat(git)).isDirectory()) return git;
+      const m = /^gitdir:\s*(.+)$/m.exec(await fsp.readFile(git, 'utf8')); // worktree
+      return m ? path.resolve(dir, m[1].trim()) : '';
+    } catch { if (path.dirname(dir) === dir) return ''; }
+  }
+}
+// linhas recentes de um registo do Git (só o fim do ficheiro): { from, to, ts, what }
+async function readReflog(file) {
+  let fh; try {
+    fh = await fsp.open(file, 'r'); const { size, mtimeMs } = await fh.stat(); if (Date.now() - mtimeMs > COMMIT_SHOW) return [];
+    const buf = Buffer.alloc(Math.min(size, REFLOG_TAIL)); await fh.read(buf, 0, buf.length, size - buf.length);
+    return buf.toString('utf8').split('\n').flatMap((line) => { const m = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) .*> (\d+) [+-]\d{4}\t(.*)$/.exec(line); return m && Date.now() - m[3] * 1000 < COMMIT_SHOW ? [{ from: m[1], to: m[2], ts: m[3] * 1000, what: m[4] }] : []; });
+  } catch { return []; } finally { await fh?.close(); } // sem registo: repositório novo ou sem commits
+}
+async function readCommits(projects) {
+  const seen = new Set(), out = [];
+  for (const p of [...projects].sort((a, b) => b.lastActivity - a.lastActivity)) {
+    const git = await gitDirOf(p.path); if (!git || seen.has(git)) continue; seen.add(git);
+    for (const l of await readReflog(path.join(git, 'logs', 'HEAD'))) {
+      const m = /^commit(?: \((?:initial|merge)\))?: (.+)$/.exec(l.what); if (m) out.push({ id: l.to.slice(0, 12), projectId: p.id, title: clip(m[1], 90), ts: l.ts });
+    }
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+}
+
+// PRs acabados de fundir (o navio). Duas fontes, ambas locais: o ramo principal do GitHub tal como o último pull/fetch o deixou,
+// e os `gh pr merge` que o Claude correu. Uma fusão feita no site só se vê no pull seguinte.
+const WALK_MAX = 300, mergeCache = new Map();
+// um commit guardado solto (é como chegam num pull pequeno); null se estiver num pacote
+async function readCommitObject(common, hash) {
+  try {
+    const text = zlib.inflateSync(await fsp.readFile(path.join(common, 'objects', hash.slice(0, 2), hash.slice(2)))).toString('utf8'), body = text.slice(text.indexOf('\0') + 1), cut = body.indexOf('\n\n');
+    return { parents: [...body.slice(0, cut).matchAll(/^parent ([0-9a-f]+)$/gm)].map((m) => m[1]), byGitHub: /^committer GitHub </m.test(body.slice(0, cut)), message: body.slice(cut + 2) };
+  } catch { return null; }
+}
+async function ancestorsOf(common, start, stop = new Set()) {
+  const out = new Set(), todo = [start];
+  while (todo.length && out.size < WALK_MAX) { const h = todo.shift(); if (out.has(h) || stop.has(h)) continue; const c = await readCommitObject(common, h); if (!c) continue; out.add(h); todo.push(...c.parents); }
+  return out;
+}
+// PRs entre dois pontos do ramo principal: commit de fusão ("Merge pull request #N") ou commit único ("Título (#N)")
+async function mergedBetween(common, from, to) {
+  const key = from + to; if (mergeCache.has(key)) return mergeCache.get(key);
+  const out = [];
+  for (let h = to, i = 0; h && h !== from && i < WALK_MAX; i++) {
+    const c = await readCommitObject(common, h); if (!c) break;
+    const [head, ...rest] = c.message.split('\n'), m = /^Merge pull request #(\d+) from \S+/.exec(head), one = !m && c.byGitHub && /^(.+) \(#(\d+)\)$/.exec(head);
+    if (m && c.parents[1]) out.push({ number: +m[1], title: clip(rest.find((l) => l.trim()) || '', 90), commits: (await ancestorsOf(common, c.parents[1], await ancestorsOf(common, c.parents[0]))).size || 1 });
+    else if (one) out.push({ number: +one[2], title: clip(one[1], 90), commits: 1 });
+    h = c.parents[0];
+  }
+  mergeCache.set(key, out); return out;
+}
+async function readMerges(projects, sessions) {
+  const seen = new Set(), out = new Map();
+  for (const p of [...projects].sort((a, b) => b.lastActivity - a.lastActivity)) {
+    const git = await gitDirOf(p.path); if (!git) continue;
+    const common = await fsp.readFile(path.join(git, 'commondir'), 'utf8').then((t) => path.resolve(git, t.trim()), () => git); if (seen.has(common)) continue; seen.add(common);
+    const head = await fsp.readFile(path.join(common, 'refs', 'remotes', 'origin', 'HEAD'), 'utf8').catch(() => ''), known = /^ref: refs\/remotes\/origin\/([\w./-]+)$/.exec(head.trim())?.[1];
+    for (const branch of known && !known.includes('..') ? [known] : ['main', 'master']) {
+      // só os últimos três: um pull depois de férias não lança uma frota
+      const found = []; for (const l of await readReflog(path.join(common, 'logs', 'refs', 'remotes', 'origin', branch))) if (!/^0+$/.test(l.from)) for (const m of (await mergedBetween(common, l.from, l.to)).slice(0, 3).reverse()) found.push({ ...m, ts: l.ts });
+      for (const m of found.slice(-3)) out.set(`${p.id}#${m.number}`, { id: `${p.id}#${m.number}`, projectId: p.id, ...m });
+    }
+  }
+  for (const s of sessions) for (const m of s.merges) {
+    const projectId = 'cc-' + shortHash(s.cwd || s.folder), id = `${projectId}#${m.number}`;
+    if (Date.now() - m.ts < COMMIT_SHOW && !out.has(id)) out.set(id, { id, projectId, number: m.number, title: '', commits: 0, ts: m.ts });
+  }
+  return [...out.values()].sort((a, b) => a.ts - b.ts);
+}
+// número do PR que um comando funde; "" se não for uma fusão certa neste repositório
+const MERGE_CMD = /(?:^|[;&|({\n])\s*gh pr merge((?:\s+--?[\w-]+)*)\s+#?(\d+)\b([^;&|\n]*)/;
+const mergeOf = (name, input) => { const m = COMMAND_TOOLS.has(name) && MERGE_CMD.exec(String(input.command || '')); return m && !/--(?:auto|disable-auto|repo|help)\b|\s-R\b/.test(m[1] + m[3]) ? +m[2] : 0; };
+
 // sessões guardadas, a partir de `cutoff` (0 = todas); as já lidas vêm da cache
 async function readSessions(root, cutoff) {
   const projDir = path.join(root, 'projects'), sessions = [];
@@ -517,7 +604,7 @@ async function scanClaudeCode() {
       activeMinutes: Math.round(activeMs / 60_000), prompts,
     });
   }
-  return { ok: true, root, projects, sessions };
+  return { ok: true, root, projects, sessions, commits: await readCommits(projects), merges: await readMerges(projects, sessions) };
 }
 
 // ------------------------------------------------------- modo demonstração
@@ -763,6 +850,30 @@ function demoJournal(projects) {
   };
 }
 
+// maratona: desde quando fazes pedidos sem uma pausa de BREAK_MS (null se já paraste); conta o que escreves, não o que o Claude faz sozinho
+const BREAK_MS = 30 * 60_000, DEMO_START = Date.now();
+function marathon(projects) {
+  const now = Date.now(); if (data.settings.demo) return { since: DEMO_START - 100 * 60_000 };
+  const visible = new Set(projects.filter((p) => !p.hidden).map((p) => p.id));
+  const list = (lastScan.sessions || []).filter((s) => visible.has('cc-' + shortHash(s.cwd || s.folder))).flatMap((s) => s.prompts.map((p) => p.ts)).filter((ts) => ts && ts <= now).sort((a, b) => b - a);
+  if (!list.length || now - list[0] > BREAK_MS) return null;
+  const i = list.findIndex((ts, k) => ts - (list[k + 1] || 0) > BREAK_MS); return { since: list[i] };
+}
+
+// commits dos projetos à vista (o dirigível); na demonstração há um por minuto e meio
+function recentCommits(projects) {
+  const n = Math.floor(Date.now() / 90_000), demo = ['Carrinho guarda os produtos', 'Corrige o total com IVA', 'Pagamentos em modo de teste', 'Imagens mais leves na página de produto'];
+  return onlyVisible(projects, data.settings.demo ? [{ id: 'demo' + n, projectId: 'demo-loja', title: demo[n % demo.length], ts: n * 90_000 }] : lastScan.commits || []);
+}
+// PRs fundidos (o navio); na demonstração há um por hora
+function recentMerges(projects) {
+  const n = Math.floor(Date.now() / 3600_000);
+  return onlyVisible(projects, data.settings.demo ? [{ id: 'demo-pr' + n, projectId: 'demo-loja', number: 10 + n % 90, title: 'Pagamentos com MB Way', commits: 7, ts: n * 3600_000 }] : lastScan.merges || []);
+}
+function onlyVisible(projects, list) {
+  return list.flatMap((c) => { const p = projects.find((x) => x.id === c.projectId); return p && !p.hidden ? [{ ...c, project: p.displayName }] : []; });
+}
+
 // arquivo: a que projeto pertence cada conversa recente, da mais nova para a mais antiga (as gavetas da parede)
 function archiveStats(projects) {
   const visible = new Set(projects.filter((p) => !p.hidden).map((p) => p.id));
@@ -882,7 +993,7 @@ function buildState() {
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all), commits: recentCommits(all), merges: recentMerges(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -963,7 +1074,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
@@ -1069,7 +1180,7 @@ const server = http.createServer(async (req, res) => {
       if (Number.isFinite(b.syncIntervalSec)) s.syncIntervalSec = Math.max(5, Math.min(3600, Math.round(b.syncIntervalSec)));
       if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
       if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
-      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world', 'breaks']) if (typeof b[k] === 'boolean') s[k] = b[k];
       if (SEASONS.includes(b.season)) s.season = b.season;
       if (Number.isFinite(b.staleDays)) s.staleDays = Math.max(0, Math.min(365, Math.round(b.staleDays)));
       if (Number.isFinite(b.stuckMin)) s.stuckMin = Math.max(0, Math.min(120, Math.round(b.stuckMin)));

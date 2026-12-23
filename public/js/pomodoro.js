@@ -34,6 +34,7 @@ export function createPomodoro({ announce }) {
   setInterval(tick, 500); draw();
   return {
     open: () => btn.click(),
+    get focus() { return s?.phase === 'foco'; },
     // true = o aviso fica guardado para o fim do foco
     hold(kind, who) { if (s?.phase !== 'foco' || kind === 'attn') return false; missed.push(who); return true; },
   };

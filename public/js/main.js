@@ -9,6 +9,11 @@ import { seasonFor, SEASON_LABELS } from './season.js';
 import { daysTo } from './prazos.js';
 import { createEnergia } from './energia.js';
 import { createArquivo } from './arquivo.js';
+import { createTelejornal } from './telejornal.js';
+import { createRoda, wheelItems } from './roda.js';
+import { Pizza, lasted } from './pizza.js';
+import { Blimp } from './dirigivel.js';
+import { Ship } from './navio.js';
 import { $, esc, api, store, toast, fmtTokens } from './ui.js';
 import { createAgenda } from './agenda.js';
 import { createRitmo } from './ritmo.js';
@@ -67,6 +72,7 @@ const office = new Office(scene);
 office.actors = () => [...workers.values()].map((w) => ({ pos: w.group.position, still: w.mode !== 'walk' }));
 Worker.route = (from, to) => office.route(from, to);
 const cat = new Cat(scene, office);
+const tv = office.tv = createTelejornal(), pizza = new Pizza(scene, office), blimp = new Blimp(scene, tv.portrait);
 const world = new World(scene), sky = { stormy: false, clearedAt: 0 };
 let weather = { kind: 'limpo', why: '' };
 
@@ -204,6 +210,8 @@ function frontSpots(desk, meeting) {
     if (!gymSeat.has(p.id)) { const used = new Set(gymSeat.values()), i = gym.spots.findIndex((_, j) => !used.has(j)); if (i < 0) continue; gymSeat.set(p.id, i); }
     out.set(p.id, gym.spots[gymSeat.get(p.id)]); busy.add(p.id);
   }
+  // navio no rio: quem não está a trabalhar nem à tua espera vai para o terraço acenar
+  if (ship.now) desk.filter((p) => !busy.has(p.id) && p.status !== 'working' && p.attention !== 'permission').slice(0, terrace.party.length).forEach((p, i) => { out.set(p.id, terrace.party[i]); busy.add(p.id); });
   // arquivo: acabou de pegar numa conversa antiga, vai buscar a pasta
   const arq = office.frontRoom('arquivo');
   desk.filter((p) => !busy.has(p.id) && p.status === 'working' && p.resumed && now - p.resumed.ts < RESUME_STAY).slice(0, arq.spots.length).forEach((p, i) => { out.set(p.id, arq.spots[i]); busy.add(p.id); });
@@ -252,6 +260,14 @@ function breakSpots(pausedIds, taken = []) {
   const sg = rot(singles, cycle % singles.length);
   for (let k = 0; i < ids.length; k++) out.set(ids[i++], sg[k % sg.length]);
   return out;
+}
+
+// os que ainda não passaram: cada commit e cada PR só é festejado uma vez, mesmo que se recarregue a página ou se reinicie o servidor
+const shownHere = new Set();
+function unseen(key, list) {
+  const old = store.get(key, []), fresh = list.filter((x) => !old.includes(x.id) && !shownHere.has(x.id));
+  if (fresh.length) { for (const x of fresh) shownHere.add(x.id); store.set(key, [...old, ...fresh.map((x) => x.id)].slice(-200)); }
+  return fresh;
 }
 
 let applyQueue = Promise.resolve(), liveState = null;
@@ -325,7 +341,7 @@ async function doApply(st) {
     deadlines: agendaProjects().filter((p) => p.deadlineTs).map((p) => ({ name: p.name, color: p.color, ts: p.deadlineTs, done: p.done })).sort((a, b) => a.ts - b.ts),
     racks: rooms.racks, archive: st.archive, colors: new Map(vis.map((p) => [p.id, look(p).accent || look(p).shirt])),
     meeting: rooms.meeting.map((p) => ({ name: p.displayName, n: p.subagents, agents: p.agents || [], color: look(p).accent || look(p).shirt })),
-    energy: st.energy, working: vis.filter((p) => p.status === 'working').length,
+    wheel: wheelNow(), names: here.map((p) => look(p).name), energy: st.energy, working: vis.filter((p) => p.status === 'working').length,
     stale: front.stale.map((p) => ({ name: p.displayName, days: Math.floor((now - p.lastActivity) / 86400_000) })),
     gym: vis.filter((p) => p.checks && (p.checks.running || p.checks.passed + p.checks.failed + p.checks.unknown)).map((p) => ({ name: p.displayName, ...p.checks }))
       .sort((a, b) => !!b.running - !!a.running || (b.last?.ts || 0) - (a.last?.ts || 0)),
@@ -335,6 +351,14 @@ async function doApply(st) {
   cat.group.visible = st.settings.pet !== false;
   const waiting = shown.filter((p) => p.attention === 'permission').sort((a, b) => a.attentionSince - b.attentionSince)[0], ww = waiting && workers.get(waiting.id);
   cat.setWaiting(ww?.target ? { id: waiting.id, name: ww.look.name, pos: ww.target.pos } : null);
+  // commit novo: passa o dirigível (e um aviso curto, menos a meio de um pomodoro). PR fundido: lança-se um navio
+  if (!st.replay) {
+    const paint = (x) => { const p = st.projects.find((q) => q.id === x.projectId); return { ...x, color: look(p).accent || look(p).shirt }; };
+    const commits = unseen('commits', st.commits); blimp.add(commits.map(paint)); ship.add(unseen('navios', st.merges).map(paint));
+    if (commits.length && !pomodoro.focus) toast(`Commit em ${commits.at(-1).project}: ${commits.at(-1).title}`);
+  }
+  // muito tempo seguido: uma piza e um lembrete, uma vez por cada 90 minutos (nunca a meio de um pomodoro)
+  if (!st.replay && !pomodoro.focus && pizza.check(st.settings.breaks === false ? null : st.marathon)) toast(`Estás nisto há ${lasted(Date.now() - st.marathon.since)}. Chegou uma piza à receção.`);
   if (!st.replay) firstApply = false;
   world.on = st.settings.world !== false && !st.settings.sceneFile;
   world.update(vis, new Map(vis.map((p) => [p.id, look(p).accent || look(p).shirt])));
@@ -367,6 +391,15 @@ function chime(kind) {
       o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.12, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .5);
       o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + .55);
     });
+  } catch { /* sem som */ }
+}
+// buzina do navio: duas notas graves
+function horn() {
+  if (!soundOn) return;
+  try {
+    const ctx = chime.ctx || (chime.ctx = new AudioContext()), t = ctx.currentTime, f = ctx.createBiquadFilter(), g = ctx.createGain(); f.frequency.value = 420;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16, t + .12); g.gain.setValueAtTime(.16, t + 1.3); g.gain.exponentialRampToValueAtTime(.001, t + 1.9); f.connect(g).connect(ctx.destination);
+    for (const hz of [98, 131]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(t); o.stop(t + 2); }
   } catch { /* sem som */ }
 }
 function notify(title, body, kind, id) {
@@ -558,6 +591,7 @@ controls.addEventListener('start', () => { if (camPos) camGoal = camPos = null; 
 // a câmara voa até uma divisão (placa por cima da porta ou mini-mapa)
 function flyToRoom(r) { camPos = null; camGoal = new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2); camDist = 16; }
 office.onRoomClick = flyToRoom;
+function flyToSquare() { const r = office.square, x = (r.x0 + r.x1) / 2; flyTo({ target: new THREE.Vector3(x, 2.2, r.z0 + 1.2), pos: new THREE.Vector3(x + .3, 6.2, r.z0 + 12.5) }); }
 function flyTo({ target, pos }) { camGoal = target; camPos = pos; camDist = null; }
 function flyToTower(id) { const v = world.on && world.viewOf(id); if (v) flyTo(v); }
 // a cidade vista do miradouro, por cima do escritório
@@ -939,6 +973,21 @@ const talk = createTalk({ workers: () => [...workers.values()], near: (p) => p.d
 const radio = createRadio({ mood: () => { const v = visibleProjects(); return { working: v.filter((p) => p.status === 'working').length, sad: v.some((p) => p.lastError || p.stuck) }; } });
 function toggleRadio() { const on = radio.toggle(); $('#mm-radio').setAttribute('aria-pressed', String(on)); toast(on ? 'Rádio ligada. Quanto mais gente a trabalhar, mais instrumentos.' : 'Rádio desligada'); }
 const walk = createWalk({ camera, canvas: renderer.domElement, office, talk, workers: () => [...workers.values()], onToggle: (on) => { controls.enabled = !on; if (on) { closeDrawer(); camGoal = camDist = camPos = null; } } });
+// navio dos PRs fundidos: espera que não estejas a meio de nada
+const shipCap = $('#ship-cap'), commitsText = (n) => (n ? `${n} ${n === 1 ? 'commit' : 'commits'} a bordo` : '');
+const ship = new Ship(world, office, {
+  ready: () => state && !replay.on && !walk.on && !pomodoro.focus && !dragging && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, textarea, select'),
+  onStart: (m) => {
+    if (!ship.filming) toast(`PR #${m.number} fundido em ${m.project}${m.title ? `: ${m.title}` : ''}`); applyState(state);
+    shipCap.querySelector('b').textContent = `PR #${m.number} fundido${m.title ? `: ${m.title}` : ''}`; shipCap.querySelector('span').textContent = [m.project, commitsText(m.commits), 'clica para saltar'].filter(Boolean).join(' · ');
+  },
+  onNews: (m) => {
+    tv.flash({ title: `PR #${m.number} já navega: “${m.title || m.project}”`, sub: [m.project, commitsText(m.commits)].filter(Boolean).join(' · '), who: ['🚢', '🎆'], move: 'cresce', place: 'da beira-rio' });
+  },
+  onHorn: () => horn(), onFilm: (on) => { shipCap.hidden = !on; document.body.classList.toggle('filming', on); controls.enabled = !on; },
+  onEnd: () => applyState(state),
+});
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, (e) => { if (ship.filming) { e.stopPropagation(); e.preventDefault(); ship.cut(camera); } }, true);
 const replay = createReplay({
   live: () => liveState, toast,
   apply: (st) => { applyState(st); },
@@ -958,12 +1007,15 @@ function shoot(w, h) {
 }
 const postcard = createPostcard({ shoot, toast, info: () => ({ journal: liveState.journal.today, minutes: liveState.stats.days.at(-1).minutes, streak: liveState.stats.streak, streakCapped: liveState.stats.streakCapped, weather: weather.kind }) });
 const openPostcard = needStats(postcard.open);
-for (const [id, run] of [['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio], ['#mm-postal', openPostcard]]) $(id).addEventListener('click', (e) => { e.currentTarget.blur(); run(); });
+for (const [id, run] of [['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio], ['#mm-postal', openPostcard], ['#mm-tv', flyToSquare], ['#mm-roda', openRoda]]) $(id).addEventListener('click', (e) => { e.currentTarget.blur(); run(); });
+const wheelNow = () => wheelItems(visibleProjects().map((p) => ({ ...p, color: look(p).accent || look(p).shirt })));
+const roda = createRoda({ items: wheelNow, onPick: (id) => select(id), onSpin: (s) => office.frontRoom('largo')?.spin(s) });
+function openRoda() { if (replay.on) return toast('Sai de “Rever o dia” para rodar.'); roda.open(); }
 const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name} · ${STATUS_LABELS[p.status]}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });
@@ -1010,7 +1062,7 @@ $('#btn-settings').addEventListener('click', () => {
   $('#season-select').innerHTML = Object.entries(SEASON_LABELS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
   sf.elements.season.value = s.season || 'auto';
   for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'archiveDays', 'staleDays', 'stuckMin', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
-  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world']) sf.elements[k].checked = !!s[k];
+  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world', 'breaks']) sf.elements[k].checked = !!s[k];
   dlgSet.showModal();
 });
 sf.addEventListener('submit', async (e) => {
@@ -1022,7 +1074,7 @@ sf.addEventListener('submit', async (e) => {
       claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), archiveDays: Number(el.archiveDays.value), staleDays: Number(el.staleDays.value), stuckMin: Number(el.stuckMin.value), syncIntervalSec: Number(el.syncIntervalSec.value),
       showLabels: el.showLabels.checked, sceneFile: el.sceneFile.value, sceneScale: Number(el.sceneScale.value) || 1,
       sceneRotY: Number(el.sceneRotY.value) || 0, hideLowPoly: el.hideLowPoly.checked, sceneFlip: el.sceneFlip.checked,
-      demo: el.demo.checked, dayNight: el.dayNight.checked, pet: el.pet.checked, world: el.world.checked, season: el.season.value,
+      demo: el.demo.checked, dayNight: el.dayNight.checked, pet: el.pet.checked, world: el.world.checked, breaks: el.breaks.checked, season: el.season.value,
     });
     if (wasDemo !== st.settings.demo) { seatOf.clear(); seenCompletion.clear(); firstApply = true; }
     await applyState(st); applyDayNight();
@@ -1040,6 +1092,7 @@ const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) =>
 const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectObject(x.object, true).length && (x.action !== 'projeto' || x.id)); return h; };
 const hitTower = () => (world.on ? ray.intersectObjects(world.hits, false)[0] : null); // só conta se nada do escritório estiver à frente
 const officeInFront = (hit) => ray.intersectObject(office.root, true).some((x) => x.distance < hit.distance);
+const hitBlimp = () => blimp.group.visible && ray.intersectObject(blimp.group, true).length > 0;
 const hitCat = () => cat.group.visible && ray.intersectObject(cat.hit, false).length > 0;
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -1066,7 +1119,7 @@ addEventListener('pointermove', (e) => {
     }
     return;
   }
-  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitBlimp() || hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
 });
 addEventListener('pointerup', async (e) => {
   const d = dragging; dragging = null;
@@ -1092,10 +1145,11 @@ addEventListener('pointerup', async (e) => {
   setNdc(e);
   const h = hitWorker();
   if (h) return select(h.object.userData.workerId, false);
+  if (hitBlimp()) return select(blimp.now.projectId);
   if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
   const hs = hitHotspot();
   if (hs?.action === 'projeto') return select(hs.id, false);
-  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, arquivo: openArquivo, cidade: flyToCity })[hs.action]();
+  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, arquivo: openArquivo, telejornal: tv.open, roda: openRoda, cidade: flyToCity })[hs.action]();
   const tw = hitTower();
   if (tw && !officeInFront(tw)) { const id = tw.object.userData.project; select(id, false); flyToTower(id); return; }
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];
@@ -1116,8 +1170,8 @@ addEventListener('resize', () => {
 let lastT = performance.now();
 renderer.setAnimationLoop(() => {
   const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, .1); lastT = nowT;
-  cinema.tick(); replay.tick(dt); talk.tick(); walk.tick(dt);
-  if (camPos) {
+  if (!ship.filming) cinema.tick(); replay.tick(dt); talk.tick(); walk.tick(dt);
+  if (ship.filming) { /* a câmara está no rio */ } else if (camPos) {
     const k = Math.min(1, dt * 2.6); camera.position.lerp(camPos, k); controls.target.lerp(camGoal, k);
     if (camera.position.distanceTo(camPos) < .05) camGoal = camPos = null;
   } else if (camGoal) {
@@ -1125,7 +1179,8 @@ renderer.setAnimationLoop(() => {
     if (camDist) { const off = camera.position.clone().sub(controls.target); const L = off.length(); off.setLength(L + (camDist - L) * Math.min(1, dt * 2.5)); camera.position.copy(controls.target).add(off); }
     if (controls.target.distanceTo(camGoal) < .02 && (!camDist || Math.abs(camera.position.distanceTo(controls.target) - camDist) < .05)) { camGoal = null; camDist = null; }
   }
-  if (!walk.on) controls.update();
+  if (!walk.on && !ship.filming) controls.update();
+  ship.tick(dt, camera);
   // o ar: a cidade desvanece-se ao longe, e mais perto quando há nevoeiro (nunca tapa o escritório)
   world.tick(dt, camera);
   const away = world.on ? camera.position.distanceTo(world.dome.position.set(world.cx, 0, world.cz)) : 0; world.dome.position.copy(camera.position);
@@ -1133,7 +1188,7 @@ renderer.setAnimationLoop(() => {
   else { scene.fog.color.set('#2a2622'); scene.fog.near = 42; scene.fog.far = 85; }
   const speed = replay.on ? 3 : 1;
   for (const w of workers.values()) w.update(dt * speed);
-  cat.update(dt);
+  cat.update(dt); pizza.update(dt); if (!ship.filming) blimp.tick(dt, camera);
   office.tickScreens(dt);
   if (ambient.ready) {
     const copa = office.frontRoom('copa');
@@ -1163,5 +1218,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, ambient, cat, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, blimp, ship, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();

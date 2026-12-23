@@ -374,7 +374,7 @@ body.focus-mode .rack-tag { opacity: .35; }
 .d-note textarea { font-family: var(--sans) !important; font-size: 13px !important; background: #fff8c9; border: 1px solid #e8dc8a; border-radius: 8px; padding: 7px 9px; min-height: 40px; }
 .cat-bubble { font: 600 11px var(--sans); background: var(--paper); border: 1px solid var(--line); border-radius: 9px; padding: 3px 8px; white-space: nowrap; pointer-events: none; }
 .labels-off .cat-bubble { display: none; }
-.cinema .topbar, .cinema .roster, .cinema .minimap, .cinema .drawer, .cinema .room-sign { visibility: hidden; }
+:is(.cinema, .filming) :is(.topbar, .roster, .minimap, .drawer, .room-sign), .filming :is(.label:not(.alert), .rack-tag, .city-tag, #cinema-cap) { visibility: hidden; }
 .cinema-cap { position: fixed; left: 32px; bottom: 32px; z-index: 12; color: var(--paper); text-shadow: 0 2px 10px rgba(0, 0, 0, .7); display: grid; gap: 2px; max-width: 60vw; }
 .cinema-cap b { font-size: 26px; } .cinema-cap span { font-size: 15px; }
 .topbar .btn { white-space: nowrap; } .topbar .stats { flex-wrap: nowrap; } .topbar .stats li { white-space: nowrap; }
@@ -420,3 +420,11 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
 #arq-list div { min-width: 0; } #arq-list b { font-size: 14px; } #arq-list p { margin: 3px 0 4px; font-size: 13px; line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; } #arq-list small { font-size: 12px; color: var(--ink-3); }
 #arq-list small button { border: 0; background: none; padding: 0; font: inherit; color: var(--ink-2); text-decoration: underline; cursor: pointer; } #arq-list .btn { flex: none; } #arq-list mark { background: #ffe08a; color: inherit; border-radius: 2px; } #arq-list .none { border: 0; background: none; }
 #arq-form { padding: 0; margin: 4px 0 10px; } #arq-form input { width: 100%; box-sizing: border-box; } #arq-info { margin: 0 0 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#tv-canvas { display: block; width: 100%; height: auto; max-height: 66vh; object-fit: contain; border-radius: 10px; background: #0d1b3e; }
+#dlg-roda { width: min(460px, 94vw); } .roda { position: relative; width: min(340px, 74vw, 48vh); margin: 14px auto 0; } .roda canvas { display: block; width: 100%; }
+.roda i { position: absolute; left: 50%; top: -10px; margin-left: -12px; border: 12px solid transparent; border-top: 24px solid var(--ink); border-bottom: 0; z-index: 1; } #roda-out { text-align: center; min-height: 66px; margin: 16px 0 0; line-height: 1.45; } #roda-out b { font-size: 18px; }
+.pizza-tag { font: 600 12px var(--sans); color: var(--ink); background: var(--paper); border: 2px solid #d8432f; border-radius: 10px; padding: 7px 10px; max-width: 190px; cursor: pointer; pointer-events: auto; box-shadow: 0 6px 14px -6px rgba(0, 0, 0, .4); }
+.filming .pizza-tag, .cinema .pizza-tag, .walking .pizza-tag { visibility: hidden; }
+/* enquanto passa o dirigível, as etiquetas apagam-se para se ler a mensagem (os pedidos de autorização ficam) */
+.label, .room-sign, .rack-tag { transition: opacity .5s; } .blimp .label:not(.alert), .blimp .room-sign:not(:hover, :focus-visible), .blimp .rack-tag { opacity: .15; }
