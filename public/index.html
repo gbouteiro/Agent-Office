@@ -121,9 +121,9 @@
         <span class="suffix">menos de <input name="minMinutes" type="number" min="0" max="600" style="width:80px" /> minutos no total (0 = mostrar todos)</span>
         <small>Sessões rápidas ficam fora do escritório, a não ser que tenham tarefas ou estejam ativas agora. Vês e repões em “mostrar escondidos”.</small>
       </label>
-      <label>Arquivo
-        <span class="suffix">concluídos há mais de <input name="archiveDays" type="number" min="0" max="365" style="width:80px" /> dias vão para o arquivo (0 = nunca)</span>
-        <small>Saem do open space e deixam o troféu na prateleira do arquivo.</small>
+      <label>Projetos acabados
+        <span class="suffix">concluídos há mais de <input name="archiveDays" type="number" min="0" max="365" style="width:80px" /> dias saem do escritório (0 = nunca)</span>
+        <small>Deixam a secretária livre e ficam só na cidade, no edifício com a bandeira.</small>
       </label>
       <label>Sala de jogos
         <span class="suffix">em pausa há mais de <input name="staleDays" type="number" min="0" max="365" style="width:80px" /> dias vão para a sala de jogos (0 = nunca)</span>
@@ -181,6 +181,14 @@
     <header><h2 id="energia-title">Energia</h2></header>
     <div id="energia-body"></div>
     <footer><button class="btn primary" id="energia-close" type="button">Fechar</button></footer>
+  </dialog>
+
+  <dialog id="dlg-arquivo" class="dialog wide" aria-labelledby="arq-title">
+    <header><h2 id="arq-title">Arquivo de conversas</h2></header>
+    <form id="arq-form" role="search"><input type="search" id="arq-q" aria-label="Procurar nas conversas" placeholder="O que é que pediste? Ex.: carrinho IVA" autocomplete="off" spellcheck="false" /></form>
+    <p class="hint" id="arq-info" role="status"></p>
+    <ul id="arq-list"></ul>
+    <footer><button class="btn primary" id="arq-close" type="button">Fechar</button></footer>
   </dialog>
 
   <dialog id="dlg-palette" class="dialog palette" aria-label="Pesquisa rápida">

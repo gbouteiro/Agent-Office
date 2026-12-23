@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { piece } from './assets.js';
 import { WorkScreen, workOf } from './screens.js';
+import { RIGHT_ROOMS } from './salas.js';
 import { FRONT_ROOMS, FRONT_DEPTH, PLAN_ROOM, buildFrontRoom } from './rooms.js';
 import { decorate } from './season.js';
 import { daysTo } from './prazos.js';
@@ -10,12 +11,6 @@ import { daysTo } from './prazos.js';
 export const DESK_DX = 2.5;   // espaço entre secretárias (x)
 export const DESK_DZ = 3.0;   // espaço entre filas (z)
 
-const RIGHT_ROOMS = [
-  { id: 'arquivo', name: 'Arquivo', cap: 'archive', color: '#e9dcc4' },
-  { id: 'reunioes', name: 'Sala de reuniões', cap: 'meeting', color: '#d5dde6' },
-  { id: 'servidores', name: 'Sala de servidores', cap: 'servers', color: '#b9bdc4' },
-];
-const ARQ_COL = .9, ARQ_LEVELS = [.98, 1.58]; // arquivo: largura de cada coluna da estante e altura das prateleiras
 const STATUS_COLORS = { working: '#3f9b6b', paused: '#d9a23f', idle: '#8d8a86', done: '#4f7fd1', attention: '#e8692c' };
 const ZONE_COLORS = ['#d9774b', '#4f7fd1', '#3f9b6b', '#8a5cc2', '#c9a227', '#c2485d'];
 
@@ -137,9 +132,8 @@ export class Office {
     this.signs = [];
     this.day = 0;              // luz do dia (0..1), atualizada por setTime
     this.season = 'nenhuma';   // decoração da época (escolhida em main.js antes de build)
-    this.rooms = []; this.racks = []; this.hall = null; this.front = {};
-    this.tvCanvas = document.createElement('canvas'); this.tvCanvas.width = 512; this.tvCanvas.height = 288;
-    this.tvTex = new THREE.CanvasTexture(this.tvCanvas); this.tvTex.colorSpace = THREE.SRGBColorSpace;
+    this.rooms = []; this.hall = null; this.front = {};
+
   }
 
   drawSky(hour) {
@@ -177,11 +171,6 @@ export class Office {
     for (const st of this.stations) if (st.work && st.display.material === st.work.material) st.work.tick(step);
     const blink = (performance.now() / 300 | 0) % 2;
     for (const s of this.stations) if (s.decor?.userData.leds) s.decor.userData.leds.forEach((l, i) => { l.visible = !!((i + blink) % 2) || i === 0; });
-    // bastidores: a correr pisca ao acaso, se falhou pisca tudo a vermelho
-    for (const r of this.racks) {
-      if (r.state === 'run') for (const l of r.leds) l.visible = Math.random() > .3;
-      else if (r.state === 'fail') for (const l of r.leds) l.visible = !!blink;
-    }
     // anel a piscar quando alguém precisa de ti
     for (const s of this.stations) if (s.status === 'attention') s.ring.material.opacity = .45 + .4 * Math.abs(Math.sin(performance.now() / 300));
   }
@@ -190,7 +179,7 @@ export class Office {
   // rooms = { archive, meeting, servers } — lugares de cada divisão (0 = a divisão não existe)
   build(spec, rooms = {}) {
     // o open space tem pelo menos a profundidade da coluna de salas à direita
-    const col = RIGHT_ROOMS.reduce((n, d) => n + this.roomDepth(d.id, rooms[d.cap] || 0), 0);
+    const col = RIGHT_ROOMS.reduce((n, d) => n + d.depth(rooms[d.cap] || 0), 0);
     this.buildId = (this.buildId || 0) + 1;
     this.build_(spec, col);
     this.buildRooms(rooms);
@@ -201,8 +190,7 @@ export class Office {
   build_(spec, minDepth = 0) {
     this.lowpoly.clear();
     for (const s of this.signs) s.element.remove();
-    this.trophyGroup?.traverse((o) => { if (o.isCSS2DObject) o.element.remove(); });
-    for (const r of this.racks || []) r.tag?.element.remove();
+
     for (const s of this.stations) s.work?.dispose();
     this.hotspots = []; // objetos em que se pode clicar: { object, action }
     this.signs = []; this.stations = []; this.loungeSpots = []; this.lights = [];
@@ -335,8 +323,7 @@ export class Office {
   buildRooms(caps) {
     this.rooms = []; this.hall = null; this.front = {};
     this.main = { ...this.bounds }; // o open space, antes de lhe juntar o corredor e as salas
-    this.trophySlots = []; this.meetingTables = []; this.racks = [];
-    this.trophyGroup = null; this.tv = null;
+
     const b = this.bounds, m = this.main;
     const HW = 2.2, RW = 6.2, LOW = 1.1, H = 3.1, T = .14, DOOR = 1.3;
     const hx0 = m.xMax, hx1 = hx0 + HW, rx0 = hx1, rx1 = rx0 + RW;
@@ -346,7 +333,7 @@ export class Office {
     let z = m.zMin;
     RIGHT_ROOMS.forEach((d, i) => {
       const cap = Math.max(1, caps[d.cap] || 0);
-      const depth = i === RIGHT_ROOMS.length - 1 ? m.zMax - z : this.roomDepth(d.id, cap);
+      const depth = i === RIGHT_ROOMS.length - 1 ? m.zMax - z : d.depth(cap);
       const r = { ...d, cap, side: 'right', x0: rx0, x1: rx1, z0: z, z1: z + depth };
       r.door = { x: rx0, z: z + depth / 2 };
       r.doorIn = new THREE.Vector3(rx0 + .9, 0, r.door.z); r.doorOut = new THREE.Vector3((hx0 + hx1) / 2, 0, r.door.z);
@@ -434,156 +421,23 @@ export class Office {
       this.lowpoly.add(sign); this.signs.push(sign);
       const pl = new THREE.PointLight('#ffe2b8', 6, 8, 1.4); pl.position.set((r.x0 + r.x1) / 2, 2.6, (r.z0 + r.z1) / 2);
       pl.userData.base = 6; this.lowpoly.add(pl); this.lights.push(pl);
-      if (r.side === 'right') this.furnishRoom(r);
-      else {
-        r.inst = buildFrontRoom(this, r, r); this.front[r.id] = r;
-        // a copa e o terraço entram nas pausas normais (café, água, frigorífico, mesas, vista)
-        if (r.id === 'copa' || r.id === 'terraco') this.loungeSpots.push(...r.inst.spots);
-      }
+      r.inst = buildFrontRoom(this, r, r); this.front[r.id] = r;
+      // a copa e o terraço entram nas pausas normais (café, água, frigorífico, mesas, vista)
+      if (r.id === 'copa' || r.id === 'terraco') this.loungeSpots.push(...r.inst.spots);
     }
     b.xMax = xEnd + T; b.zMax = fz1 + T;
     // a receção tem uma porta para a rua: o pátio lá fora conta para a câmara
     b.xMin = Math.min(b.xMin, m.xMin - 2.6);
   }
 
-  // profundidade de cada sala conforme o que tem lá dentro
-  roomDepth(id, cap) {
-    if (id === 'arquivo') return Math.max(4.4, (cap / 2) * ARQ_COL + 1.8);
-    if (id === 'reunioes') return Math.max(4.4, 1.6 + Math.ceil(cap / 2) * 2.7);
-    if (id === 'servidores') return Math.max(4.4, 1.6 + Math.ceil(cap / 4) * 1.5);
-    return 4.4;
-  }
-
-  furnishRoom(r) {
-    const M = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: .8 });
-    const add = (o, x, y, z, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; this.lowpoly.add(o); return o; };
-    const box = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.castShadow = m.receiveShadow = true; return add(m, x, y, z); };
-    if (r.id === 'arquivo') {
-      // estante comprida na parede direita: uma coluna por par de troféus, dois níveis
-      const cols = r.cap / 2, L = cols * ARQ_COL, z0 = r.z0 + 1, xs = r.x1 - .3, wood = M('#8a6a4f'), dark = M('#5e4632');
-      box(.06, 2.05, L, dark, r.x1 - .07, 1.025, z0 + L / 2);
-      for (const y of [.12, ...ARQ_LEVELS.map((v) => v - .02), 2.04]) box(.46, y < .2 ? .24 : .04, L, wood, xs, y < .2 ? .12 : y, z0 + L / 2);
-      for (let k = 0; k <= cols; k++) box(.46, 2.05, .04, wood, xs, 1.025, z0 + k * ARQ_COL);
-      for (let i = 0; i < r.cap; i++) {
-        const col = i % cols, lvl = (i / cols) | 0, zc = z0 + (col + .5) * ARQ_COL;
-        this.trophySlots.push({
-          pos: new THREE.Vector3(xs - .02, ARQ_LEVELS[lvl], zc),
-          stand: new THREE.Vector3(r.x1 - 1.1 - lvl * .85, 0, zc + .32),
-        });
-      }
-      add(piece('pottedPlant'), r.x0 + .6, 0, r.z0 + .55);
-      add(piece('loungeChairRelax'), r.x0 + 1.4, 0, r.z1 - .9, Math.PI * .8);
-      this.trophyGroup = new THREE.Group(); this.lowpoly.add(this.trophyGroup); this.trophyKey = '';
-    } else if (r.id === 'reunioes') {
-      // TV de pé junto à parede do fundo da sala, virada para as mesas
-      const cx = (r.x0 + r.x1) / 2, frame = M('#26282c');
-      box(.08, 1.25, .08, frame, cx, .62, r.z0 + .3);
-      box(1.9, .08, .5, frame, cx, .04, r.z0 + .3);
-      box(1.7, 1, .07, frame, cx, 1.62, r.z0 + .3);
-      const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.6, .9), new THREE.MeshBasicMaterial({ map: this.tvTex, toneMapped: false }));
-      add(scr, cx, 1.62, r.z0 + .34); this.tvKey = '';
-      // uma mesa redonda por projeto, quatro cadeiras: o trabalhador a sul, os estagiários à volta
-      for (let k = 0; k < r.cap; k++) {
-        const tx = r.x0 + 1.9 + (k % 2) * 2.6, tz = r.z0 + 1.95 + ((k / 2) | 0) * 2.7;
-        add(piece('tableRound'), tx, 0, tz);
-        const seats = [[0, .85, Math.PI], [0, -.85, 0], [.85, 0, -Math.PI / 2], [-.85, 0, Math.PI / 2]]
-          .map(([dx, dz, face]) => ({ pos: new THREE.Vector3(tx + dx, 0, tz + dz), face }));
-        for (const st of seats) add(piece('chairDesk'), st.pos.x, 0, st.pos.z, st.face);
-        this.meetingTables.push(seats);
-      }
-    } else if (r.id === 'servidores') this.furnishServers(r);
-  }
-
-  // bastidores: filas de 4 com os LEDs virados para a frente (para a câmara)
-  furnishServers(r) {
-    const body = new THREE.MeshStandardMaterial({ color: '#22262d', roughness: .55, metalness: .3 });
-    const trim = new THREE.MeshStandardMaterial({ color: '#3a404a', roughness: .5 });
-    for (let i = 0; i < r.cap; i++) {
-      const col = (i / 4) | 0, j = i % 4;
-      const x = r.x0 + 1.75 + j * 1.15, z = r.z0 + .8 + col * 1.5;
-      const g = new THREE.Group(); g.position.set(x, 0, z);
-      const b = new THREE.Mesh(new THREE.BoxGeometry(.6, 1.9, .7), body); b.position.y = .95; b.castShadow = b.receiveShadow = true;
-      const front = new THREE.Mesh(new THREE.BoxGeometry(.5, 1.75, .02), trim.clone()); front.position.set(0, .95, .36);
-      g.add(b, front);
-      const leds = [];
-      for (let k = 0; k < 6; k++) {
-        const led = new THREE.Mesh(new THREE.BoxGeometry(.34, .04, .02), new THREE.MeshBasicMaterial({ color: '#4a4f57' }));
-        led.position.set(0, .35 + k * .25, .375); g.add(led); leds.push(led);
-      }
-      this.lowpoly.add(g);
-      this.racks.push({ group: g, leds, front, state: 'off', tag: null });
-    }
-    this.rackKey = '';
-  }
-
-  // items = [{ project, cmd, failed }]: verde a correr, vermelho se falhou, apagado se não há nada
-  setRacks(items) {
-    const key = JSON.stringify(items); if (key === this.rackKey) return; this.rackKey = key;
-    this.racks.forEach((r, i) => {
-      const it = items[i];
-      r.state = it ? (it.failed ? 'fail' : 'run') : 'off';
-      r.front.material.color.set(r.state === 'fail' ? '#7a2226' : '#3a404a');
-      for (const l of r.leds) { l.material.color.set(r.state === 'fail' ? '#ff4d4d' : r.state === 'run' ? '#5bff9a' : '#4a4f57'); l.visible = true; }
-      if (r.tag) { r.tag.element.remove(); r.group.remove(r.tag); r.tag = null; }
-      if (!it) return;
-      const el = document.createElement('div'); el.className = 'rack-tag' + (it.failed ? ' fail' : '');
-      el.innerHTML = '<b></b><span></span>'; el.querySelector('b').textContent = it.project; el.querySelector('span').textContent = it.cmd;
-      r.tag = new CSS2DObject(el); r.tag.position.set(0, 2.05, 0); r.tag.center.set(.5, 1); r.group.add(r.tag);
-    });
-  }
-
   // reunião i: lugar do trabalhador e dos estagiários
   meetingSpot(i) {
-    const t = this.meetingTables[i]; if (!t) return null;
+    const t = this.front.reunioes.inst.tables[i]; if (!t) return null;
     return { pos: t[0].pos.clone(), face: t[0].face, mode: 'sit', force: true, kind: 'reuniao' };
   }
   meetingInterns(i) {
-    const t = this.meetingTables[i]; if (!t) return null;
+    const t = this.front.reunioes.inst.tables[i]; if (!t) return null;
     return { key: `reuniao#${i}`, group: this.lowpoly, seats: t.slice(1).map((s) => ({ ...s, sit: true })) };
-  }
-
-  // TV da sala de reuniões: projetos e número de subagentes
-  drawMeeting(items) {
-    const key = JSON.stringify(items); if (key === this.tvKey) return; this.tvKey = key;
-    const g = this.tvCanvas.getContext('2d'); const W = 512, H = 288;
-    g.fillStyle = '#1c2230'; g.fillRect(0, 0, W, H);
-    g.fillStyle = '#d9774b'; g.fillRect(0, 0, W, 8);
-    g.fillStyle = '#fbf6ee'; g.font = '700 44px "Space Grotesk", sans-serif'; g.fillText('Reunião', 28, 66);
-    if (!items.length) { g.fillStyle = '#8f8a82'; g.font = '500 30px "Space Grotesk", sans-serif'; g.fillText('Sala livre', 28, 140); }
-    items.slice(0, 4).forEach((it, i) => {
-      const y = 128 + i * 46;
-      g.fillStyle = '#e8e2d8'; g.font = '500 32px "Space Grotesk", sans-serif';
-      let n = it.name; while (g.measureText(n).width > 250 && n.length > 4) n = n.slice(0, -2);
-      g.fillText(n === it.name ? n : n + '…', 28, y);
-      g.fillStyle = '#7fc4a0'; g.font = '600 30px "JetBrains Mono", monospace'; g.textAlign = 'right';
-      g.fillText(`${it.n} subagente${it.n === 1 ? '' : 's'}`, W - 28, y); g.textAlign = 'left';
-    });
-    this.tvTex.needsUpdate = true;
-  }
-
-  // troféus dos projetos arquivados; extra = quantos não cabem na estante
-  setTrophies(items, extra = 0) {
-    if (!this.trophyGroup) return;
-    const key = JSON.stringify([items, extra]); if (key === this.trophyKey) return; this.trophyKey = key;
-    for (const o of this.trophyGroup.children) if (o.isCSS2DObject) o.element.remove();
-    this.trophyGroup.clear();
-    items.slice(0, this.trophySlots.length).forEach((it, i) => {
-      const s = this.trophySlots[i];
-      const t = makeDecor('trofeu'); t.scale.setScalar(1.9); t.position.copy(s.pos); this.trophyGroup.add(t);
-      const el = document.createElement('div'); el.className = 'trophy-tag'; el.textContent = it.name; el.style.setProperty('--tc', it.color || '#4f7fd1');
-      const tag = new CSS2DObject(el); tag.position.set(s.pos.x - .25, s.pos.y - .08, s.pos.z); tag.center.set(.5, 0); this.trophyGroup.add(tag);
-    });
-    if (extra > 0) {
-      const r = this.rooms.find((x) => x.id === 'arquivo');
-      const el = document.createElement('div'); el.className = 'trophy-tag more'; el.textContent = `+ ${extra} no arquivo`;
-      const tag = new CSS2DObject(el); tag.position.set(r.x1 - .4, 2.3, r.z1 - .5); this.trophyGroup.add(tag);
-    }
-  }
-
-  // onde fica o trabalhador de um projeto arquivado: em frente ao seu troféu
-  archiveSpot(i) {
-    const s = this.trophySlots[i]; if (!s) return null;
-    return { pos: s.stand.clone(), face: Math.PI * .62, mode: 'stand', force: true, kind: 'arquivo' };
   }
 
   roomAt(p) {
