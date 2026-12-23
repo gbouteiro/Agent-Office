@@ -41,6 +41,7 @@ const DEFAULT_DATA = {
     stuckMin: 10,            // a trabalhar sem atividade nova há N minutos = encalhado (0 = não avisa)
     season: 'auto',          // decoração da época: auto (pela data), nenhuma, ou uma de SEASONS
     pet: true,               // a Bica, a gata do escritório
+    world: true,             // cidade dos projetos e tempo lá fora
     minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
   },
   workers: {},     // personalização por projeto
@@ -518,7 +519,7 @@ function demoProjects() {
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
     attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, checks: extra.checks || null,
-    activeMinutes: 120, prompts: 20,
+    activeMinutes: 40 + parseInt(shortHash(id).slice(0, 4), 16) % 2600, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
   const T = (title, status, activeForm = '') => ({ id: title, title, status, activeForm });
@@ -751,6 +752,27 @@ function demoJournal(projects) {
   };
 }
 
+// energia: tokens dos últimos 7 dias e, hoje, por projeto. `used` = entrada nova + saída; o que veio da cache vai à parte
+const ENERGY_DAYS = 7;
+function buildEnergy(projects) {
+  const zero = () => ({ input: 0, output: 0, cacheRead: 0, used: 0 });
+  const add = (o, t) => { o.input += t.input; o.output += t.output; o.cacheRead += t.cacheRead; o.used += t.input + t.output; };
+  const days = Array.from({ length: Math.min(ENERGY_DAYS, data.settings.activeDays) }, (_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i); return { ts: d.getTime(), ...zero() }; }).reverse();
+  const visible = new Map(projects.filter((p) => !p.hidden).map((p) => [p.id, p])), per = new Map(), today = dayKey(Date.now());
+  const count = (day, id, t) => { add(day, t); if (dayKey(day.ts) === today) { if (!per.has(id)) per.set(id, zero()); add(per.get(id), t); } };
+  if (data.settings.demo) {
+    const ps = projects.filter((p) => p.source === 'claude-code').slice(0, 5);
+    days.forEach((d, i) => ps.forEach((p, k) => { const n = 30000 + parseInt(shortHash(`${i}|${p.id}`).slice(0, 4), 16) * (k < 2 ? 4 : 1); count(d, p.id, { input: n, output: Math.round(n * .3), cacheRead: n * (4 + k) }); }));
+  } else {
+    const byKey = new Map(days.map((d) => [dayKey(d.ts), d]));
+    for (const s of lastScan.sessions || []) {
+      const id = 'cc-' + shortHash(s.cwd || s.folder); if (!visible.has(id)) continue;
+      for (const [key, v] of Object.entries(s.days)) if (byKey.has(key)) count(byKey.get(key), id, v.tokens);
+    }
+  }
+  return { days, projects: [...per].map(([id, t]) => ({ id, name: visible.get(id)?.displayName, ...t })).filter((p) => p.name && p.used).sort((a, b) => b.used - a.used).slice(0, 8) };
+}
+
 // ritmo: minutos ativos por dia e hora (blocos de 10 min com alguma mensagem; sessões em paralelo contam uma vez)
 const STATS_DAYS = 14;
 function buildStats(projects) {
@@ -788,6 +810,32 @@ function buildStats(projects) {
       .filter((p) => p.minutes).sort((a, b) => b.minutes - a.minutes).slice(0, 8),
   };
 }
+// Rever o dia: blocos de 10 min em que cada projeto teve atividade e as tarefas que acabou (hoje ou ontem)
+function buildReplay(day) {
+  const d = new Date(); d.setHours(0, 0, 0, 0); if (day === 'yesterday') d.setDate(d.getDate() - 1);
+  const dayStart = d.getTime(), key = dayKey(dayStart), { projects, journal } = buildState();
+  const visible = new Map(projects.filter((p) => !p.hidden && !p.short).map((p) => [p.id, p])), by = new Map();
+  const of = (id) => { if (!by.has(id)) by.set(id, { slots: new Set(), done: [] }); return by.get(id); };
+  const addDone = (id, list) => { for (const c of list || []) if (dayKey(c.ts) === key) of(id).done.push({ title: c.title, ts: c.ts }); };
+  if (data.settings.demo) {
+    const per = new Map(); demoSlots([{ ts: dayStart }], [...visible.values()], new Set(), per);
+    for (const [id, set] of per) if (set.size) of(id).slots = set;
+    for (const t of journal[day].tasks) if (visible.has(t.id) && t.ts <= Date.now()) addDone(t.id, [t]);
+  } else {
+    for (const s of lastScan.sessions || []) {
+      const id = 'cc-' + shortHash(s.cwd || s.folder); if (!visible.has(id)) continue;
+      for (const slot of s.slots) if (dayKey(slot * SLOT_MS) === key) of(id).slots.add(slot);
+      addDone(id, s.completions);
+    }
+    for (const p of visible.values()) if (p.source === 'chat') addDone(p.id, p.completions);
+  }
+  // o bloco conta-se a partir da meia-noite; uma tarefa acabada também conta como atividade
+  const rel = (ts) => Math.floor((ts - dayStart) / SLOT_MS);
+  return { day, dayStart, projects: [...by].map(([id, e]) => ({
+    id, name: visible.get(id).displayName, done: e.done,
+    slots: [...new Set([...[...e.slots].map((s) => rel(s * SLOT_MS)), ...e.done.map((c) => rel(c.ts))])].filter((n) => n >= 0 && n < 144).sort((a, b) => a - b),
+  })).filter((p) => p.slots.length) };
+}
 // demonstração: manhãs e tardes cheias, alguns serões, fins de semana calmos (sempre igual para o mesmo dia)
 function demoSlots(days, projects, all, perProject) {
   const ps = projects.filter((p) => p.source === 'claude-code').slice(0, 6); const now = Date.now();
@@ -815,7 +863,7 @@ function buildState() {
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -863,7 +911,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
@@ -898,6 +946,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 403, { error: 'Origem não permitida' });
   try {
     if (p === '/api/state' && req.method === 'GET') return send(res, 200, { ...buildState(), rev });
+    if (p === '/api/replay' && req.method === 'GET') return send(res, 200, buildReplay(url.searchParams.get('day') === 'yesterday' ? 'yesterday' : 'today'));
     if (p === '/api/diagnostico' && req.method === 'GET') return send(res, 200, await diagnostics());
     if (p === '/api/events' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -965,7 +1014,7 @@ const server = http.createServer(async (req, res) => {
       if (Number.isFinite(b.syncIntervalSec)) s.syncIntervalSec = Math.max(5, Math.min(3600, Math.round(b.syncIntervalSec)));
       if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
       if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
-      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world']) if (typeof b[k] === 'boolean') s[k] = b[k];
       if (SEASONS.includes(b.season)) s.season = b.season;
       if (Number.isFinite(b.staleDays)) s.staleDays = Math.max(0, Math.min(365, Math.round(b.staleDays)));
       if (Number.isFinite(b.stuckMin)) s.stuckMin = Math.max(0, Math.min(120, Math.round(b.stuckMin)));

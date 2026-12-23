@@ -7,13 +7,20 @@ import { Ambient } from './ambient.js';
 import { Cat } from './cat.js';
 import { seasonFor, SEASON_LABELS } from './season.js';
 import { daysTo } from './prazos.js';
-import { plantOf } from './terraco.js';
-import { $, esc, api, store, toast } from './ui.js';
+import { createEnergia } from './energia.js';
+import { $, esc, api, store, toast, fmtTokens } from './ui.js';
 import { createAgenda } from './agenda.js';
 import { createRitmo } from './ritmo.js';
 import { createPalette } from './palette.js';
 import { createPomodoro } from './pomodoro.js';
 import { createCinema } from './cinema.js';
+import { World } from './mundo.js';
+import { weatherOf, WEATHER } from './tempo.js';
+import { createReplay } from './rever.js';
+import { createTalk } from './conversas.js';
+import { createRadio } from './radio.js';
+import { createWalk } from './passeio.js';
+import { createPostcard } from './postal.js';
 import { Worker, defaultWorker, MODEL_LABELS, ACCESSORY_LABELS, DECOR_LABELS, STATUS_COLORS, STATUS_LABELS } from './workers.js';
 
 function ago(ts) {
@@ -22,7 +29,6 @@ function ago(ts) {
   if (s < 45) return 'agora mesmo'; if (s < 3600) return `há ${Math.round(s / 60)} min`;
   if (s < 86400) return `há ${Math.round(s / 3600)} h`; return `há ${Math.round(s / 86400)} d`;
 }
-const fmtTokens = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : String(n);
 
 // ------------------------------------------------------------------ cena
 const stage = $('#stage');
@@ -40,12 +46,12 @@ stage.appendChild(labelRenderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#2a2622');
 scene.fog = new THREE.Fog('#2a2622', 42, 85);
-const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, .1, 200);
+const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, .2, 700);
 camera.position.set(9, 11.5, 15);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = .08;
-controls.maxPolarAngle = Math.PI * .44; controls.minPolarAngle = Math.PI * .12;
-controls.minDistance = 4; controls.maxDistance = 52;
+controls.maxPolarAngle = Math.PI * .47; controls.minPolarAngle = Math.PI * .12;
+controls.minDistance = 4; controls.maxDistance = 80;
 controls.screenSpacePanning = false;
 
 const hemi = new THREE.HemisphereLight('#fff1dc', '#5a4636', 1.2);
@@ -60,13 +66,16 @@ const office = new Office(scene);
 office.actors = () => [...workers.values()].map((w) => ({ pos: w.group.position, still: w.mode !== 'walk' }));
 Worker.route = (from, to) => office.route(from, to);
 const cat = new Cat(scene, office);
+const world = new World(scene), sky = { stormy: false, clearedAt: 0 };
+let weather = { kind: 'limpo', why: '' };
 
 // ------------------------------------------------------- dia e noite
 const WARM = new THREE.Color('#ffd2a0'), NOON = new THREE.Color('#fff4e2'), NIGHT = new THREE.Color('#9fb2ff');
+let replayHour = null; // hora mostrada enquanto se revê o dia
 function applyDayNight() {
   const now = new Date();
-  const hour = state?.settings.dayNight === false ? 20.5 : now.getHours() + now.getMinutes() / 60;
-  const d = office.setTime(hour);
+  const hour = replayHour ?? (state?.settings.dayNight === false ? 20.5 : now.getHours() + now.getMinutes() / 60);
+  const d = office.setTime(hour); world.setHour(hour);
   sun.intensity = .55 + 1.95 * d;
   sun.color.copy(d > .5 ? WARM.clone().lerp(NOON, (d - .5) * 2) : NIGHT.clone().lerp(WARM, d * 2));
   hemi.intensity = .6 + .7 * d;
@@ -212,7 +221,7 @@ function frontSpots(desk, meeting) {
     .sort((a, b) => a.deadlineTs - b.deadlineTs).slice(0, plan.spots.length).forEach((p, i) => { out.set(p.id, plan.spots[i]); busy.add(p.id); });
   // terraço: à noite, quem está em pausa vai ver as estrelas
   if (office.day < .2) {
-    const seats = terrace.spots.filter((s) => s.kind !== 'regar');
+    const seats = terrace.spots.filter((s) => s.kind !== 'energia');
     desk.filter((p) => !busy.has(p.id) && p.status === 'paused' && !p.stale).slice(0, seats.length)
       .forEach((p, i) => { out.set(p.id, seats[i]); busy.add(p.id); res.terrace.push(seats[i]); });
   }
@@ -241,15 +250,23 @@ function breakSpots(pausedIds, taken = []) {
   return out;
 }
 
-let applyQueue = Promise.resolve();
-function applyState(st) { applyQueue = applyQueue.then(() => doApply(st)).catch((e) => console.error(e)); return applyQueue; }
+let applyQueue = Promise.resolve(), liveState = null;
+function applyState(st) {
+  if (!st.replay) {
+    liveState = st;
+    if (replay.on) { // a rever o dia: o presente espera, a não ser que alguém precise de ti
+      if (st.projects.some((p) => !p.hidden && p.attention === 'permission' && prevAttention.get(p.id) !== 'permission')) replay.stop();
+      return applyQueue;
+    }
+  }
+  applyQueue = applyQueue.then(() => doApply(st)).catch((e) => console.error(e)); return applyQueue; }
 async function doApply(st) {
   const first = !state;
   state = st;
   const vis = visibleProjects();
   const rooms = roomsFor(vis);
   const spec = assignSeats(rooms.desk);
-  const shown = [...rooms.desk, ...rooms.archived];
+  const here = rooms.desk.filter((p) => !p.away), shown = [...here, ...rooms.archived];
   const zk = JSON.stringify(spec), season = seasonFor(st.settings.season), key = zk + JSON.stringify(rooms.caps) + season;
   if (key !== specKey) {
     // se só mudaram as divisões, o open space fica igual: os trabalhadores continuam onde estão e vão a pé
@@ -257,13 +274,13 @@ async function doApply(st) {
     specKey = key; zonesKey = zk;
     office.season = season; office.build(spec, rooms.caps); cat.reset();
     stationByKey = new Map(office.stations.map((s) => [s.key, s]));
-    fitShadowAndCamera(first);
+    fitShadowAndCamera(first); world.layout(office.bounds, office.frontRoom('rececao')?.entranceOut);
     for (const w of workers.values()) { if (zonesChanged) w.placed = false; w._internsN = -1; w.internHost = null; for (const it of w.interns) { it.group.parent?.remove(it.group); it.tag?.remove(); } w.interns = []; if (w.mug) w.mug.parent?.remove(w.mug); }
     applyDayNight();
   }
   for (const [id, w] of workers) if (!shown.find((p) => p.id === id)) { w.dispose(); workers.delete(id); }
-  const front = frontSpots(rooms.desk, rooms.meeting);
-  const paused = rooms.desk.filter((p) => p.status === 'paused' && !front.spots.has(p.id)).map((p) => p.id);
+  const front = frontSpots(here, rooms.meeting);
+  const paused = here.filter((p) => p.status === 'paused' && !front.spots.has(p.id)).map((p) => p.id);
   const spots = breakSpots(paused, front.terrace);
   const rec = office.frontRoom('rececao');
   const pending = [];
@@ -288,9 +305,10 @@ async function doApply(st) {
       station.setDecor(decor, lk.accent || lk.shirt); station.setNote(p.note);
     }
     pending.push(w.ready.then(() => w.setState(p, station, spot, host)));
-    reactTo(p, w);
+    if (!st.replay) reactTo(p, w);
+    else if (st.justDone.includes(p.id)) { w.ready.then(() => w.celebrate(3)); world.celebrate(p.id, lk.accent || lk.shirt); }
   }
-  for (const s of office.stations) if (![...seatOf.values()].some((v) => `${v.zone}#${v.seat}` === s.key)) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); s.setNote(''); }
+  for (const s of office.stations) if (![...seatOf].some(([id, v]) => `${v.zone}#${v.seat}` === s.key && workers.has(id))) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); s.setNote(''); }
   office.setRacks(rooms.racks);
   // envelope a voar para o correio quando chega (ou é atualizado) um chat
   for (const p of vis.filter((x) => x.source === 'chat')) {
@@ -303,7 +321,7 @@ async function doApply(st) {
     chats: vis.filter((p) => p.source === 'chat').map((p) => ({ color: look(p).accent || look(p).shirt })),
     today: st.today, journal: st.journal, stats: st.stats,
     deadlines: agendaProjects().filter((p) => p.deadlineTs).map((p) => ({ name: p.name, color: p.color, ts: p.deadlineTs, done: p.done })).sort((a, b) => a.ts - b.ts),
-    plants: rooms.desk.map((p) => ({ id: p.id, name: p.displayName, color: look(p).accent || look(p).shirt, ...plantOf(p, st.settings.staleDays) })),
+    energy: st.energy, working: vis.filter((p) => p.status === 'working').length,
     stale: front.stale.map((p) => ({ name: p.displayName, days: Math.floor((now - p.lastActivity) / 86400_000) })),
     gym: vis.filter((p) => p.checks && (p.checks.running || p.checks.passed + p.checks.failed + p.checks.unknown)).map((p) => ({ name: p.displayName, ...p.checks }))
       .sort((a, b) => !!b.running - !!a.running || (b.last?.ts || 0) - (a.last?.ts || 0)),
@@ -315,18 +333,22 @@ async function doApply(st) {
   cat.group.visible = st.settings.pet !== false;
   const waiting = shown.filter((p) => p.attention === 'permission').sort((a, b) => a.attentionSince - b.attentionSince)[0], ww = waiting && workers.get(waiting.id);
   cat.setWaiting(ww?.target ? { id: waiting.id, name: ww.look.name, pos: ww.target.pos } : null);
-  firstApply = false;
+  if (!st.replay) firstApply = false;
+  world.on = st.settings.world !== false && !st.settings.sceneFile;
+  world.update(vis, new Map(vis.map((p) => [p.id, look(p).accent || look(p).shirt])));
+  weather = st.replay ? { kind: 'limpo', why: '' } : weatherOf(vis, sky); world.setWeather(weather.kind);
   office.drawBoard(vis);
   renderTop(); renderRoster();
   if (dlgJournal.open) renderJournal();
   if (st.stats) { agenda.refresh(); ritmo.refresh(); }
+  if (st.energy) energia.refresh();
   if (selected) { if (st.projects.find((p) => p.id === selected)) renderDrawer(); else closeDrawer(); }
   document.body.classList.toggle('labels-off', !st.settings.showLabels);
   applyFocus();
   loadSplatScene(st.settings);
 }
 // reavalia as pausas de tempos a tempos para que andem pelo escritório
-setInterval(() => { if (state) applyState(state); }, 10_000);
+setInterval(() => { if (state && !replay.on) applyState(state); }, 10_000);
 
 // ------------------------------------------------ reações e notificações
 const ambient = new Ambient(camera);
@@ -359,7 +381,7 @@ function reactTo(p, w) {
   if (!seenCompletion.has(p.id)) seenCompletion.set(p.id, newest);
   else if (newest > seenCompletion.get(p.id)) {
     seenCompletion.set(p.id, newest);
-    w.ready.then(() => w.celebrate());
+    w.ready.then(() => w.celebrate()); world.celebrate(p.id, w.look.accent || w.look.shirt);
     notify(name, `Tarefa concluída: ${p.completions[0].title}`, 'done', p.id);
   }
   const att = p.attention || '';
@@ -436,6 +458,7 @@ function renderTop() {
     att ? `<li class="attn"><b>${att}</b> à tua espera</li>` : '',
   ].join('');
   $('#brand-sub').textContent = state.sync.demo ? 'modo demonstração (dados fictícios)' : state.sync.ok ? `${state.projects.filter((p) => p.source === 'claude-code').length} do Claude Code · ${state.projects.filter((p) => p.source === 'chat').length} de chats` : 'Claude Code não encontrado';
+  const wx = $('#mm-wx'), [icon, name] = WEATHER[weather.kind]; wx.hidden = !world.on; wx.innerHTML = `<b>${icon} ${name}</b> ${esc(weather.why)}`;
   updateSyncBadge();
 }
 function updateSyncBadge(busy) {
@@ -528,12 +551,21 @@ $('#roster-list').addEventListener('click', (e) => {
 $('#show-hidden').addEventListener('change', (e) => { showHidden = e.target.checked; renderRoster(); });
 
 // ------------------------------------------------------------- seleção
-let camGoal = null, camDist = null;
+let camGoal = null, camDist = null, camPos = null; // camPos: posição exata da câmara (cidade)
+controls.addEventListener('start', () => { if (camPos) camGoal = camPos = null; });
 // a câmara voa até uma divisão (placa por cima da porta ou mini-mapa)
-function flyToRoom(r) { camGoal = new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2); camDist = 16; }
+function flyToRoom(r) { camPos = null; camGoal = new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2); camDist = 16; }
 office.onRoomClick = flyToRoom;
+function flyTo({ target, pos }) { camGoal = target; camPos = pos; camDist = null; }
+function flyToTower(id) { const v = world.on && world.viewOf(id); if (v) flyTo(v); }
+// a cidade vista do miradouro, por cima do escritório
+function flyToCity() {
+  if (!world.on) return toast('A cidade está desligada nas Definições.');
+  const b = office.bounds, cx = (b.xMin + b.xMax) / 2;
+  flyTo({ target: new THREE.Vector3(cx + 2, -7, b.zMin - 26), pos: new THREE.Vector3(cx + 8, 15, b.zMin + 6) });
+}
 function flyToOverview() {
-  const b = office.bounds;
+  const b = office.bounds; camPos = null;
   camGoal = new THREE.Vector3((b.xMin + b.xMax) / 2 - 1.4, 0, (b.zMin + b.zMax) / 2 + .4);
   camDist = Math.max(b.xMax - b.xMin, b.zMax - b.zMin) * 1.05 + 5;
 }
@@ -579,17 +611,18 @@ mmc.addEventListener('click', (e) => {
   const x = (e.clientX - rect.left - pad) / s + b.xMin, z = (e.clientY - rect.top - pad) / s + b.zMin;
   const r = office.roomAt(new THREE.Vector3(x, 0, z));
   if (r) return flyToRoom(r);
-  camGoal = new THREE.Vector3(x, 0, z); camDist = 14;
+  camPos = null; camGoal = new THREE.Vector3(x, 0, z); camDist = 14;
 });
 $('#mm-overview').addEventListener('click', flyToOverview);
 setInterval(drawMinimap, 400);
 function select(id, focus) {
+  if (replay.on) { const w = workers.get(id); if (w) { camPos = null; camGoal = w.group.position.clone(); } return; } // o painel mostra e grava o presente
   selected = id;
   for (const [wid, w] of workers) w.setSelected(wid === id);
   renderRoster(); renderDrawer(); $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
   if (focusId && focusId !== id) { focusId = id; applyFocus(); }
   const w = workers.get(id);
-  if (w && focus !== false) camGoal = w.group.position.clone();
+  if (w && focus !== false) { camPos = null; camGoal = w.group.position.clone(); }
 }
 function closeDrawer() {
   selected = null; $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true');
@@ -609,7 +642,7 @@ function applyFocus() {
 function toggleFocus(id) {
   focusId = focusId === id ? null : id; applyFocus(); renderDrawer();
   const w = workers.get(id);
-  if (focusId && w) { camGoal = w.group.position.clone(); camDist = 7; }
+  if (focusId && w) { camPos = null; camGoal = w.group.position.clone(); camDist = 7; }
   else camDist = null;
 }
 
@@ -668,7 +701,9 @@ function renderDrawer() {
   // ações rápidas
   $('#d-actions').innerHTML = `${p.status !== 'done' ? '<button class="btn small" id="d-resume" title="Copia um resumo do projeto, pronto a colar no Claude Code">Retomar onde paraste</button>' : ''}
     ${p.source === 'claude-code' && p.path && !state.sync.demo ? `<a class="btn small" href="${esc(vscodeUrl(p.path))}" title="Abre a pasta no Visual Studio Code (o browser pede confirmação)">Abrir no VS Code</a>` : ''}
-    <button class="btn small ${focusId === p.id ? 'primary' : ''}" id="d-focus">${focusId === p.id ? 'Sair do modo foco' : 'Modo foco'}</button>`;
+    <button class="btn small ${focusId === p.id ? 'primary' : ''}" id="d-focus">${focusId === p.id ? 'Sair do modo foco' : 'Modo foco'}</button>
+    ${world.on ? '<button class="btn small" id="d-city" title="O edifício deste projeto">Ver na cidade</button>' : ''}`;
+  $('#d-city')?.addEventListener('click', () => flyToTower(p.id));
   $('#d-resume')?.addEventListener('click', async () => {
     toast(await copyText(resumeText(p)) ? 'Resumo copiado. Cola-o no Claude Code para continuar.' : 'O browser não deixou copiar o resumo.');
   });
@@ -875,6 +910,8 @@ const agenda = createAgenda({
   setDeadline: (id, deadline) => api('PUT', `/api/projects/${id}`, { deadline }).then(() => toast(deadline ? 'Prazo marcado' : 'Prazo retirado')).catch((e) => toast(e.message)),
 });
 const ritmo = createRitmo({ get: () => state.stats, onSelect: (id) => select(id) });
+const energia = createEnergia({ get: () => state.energy, onSelect: (id) => select(id) });
+const openEnergia = () => (state?.energy ? energia.open() : toast('Reinicia o servidor para veres a energia.'));
 const needStats = (open) => () => (state?.stats ? open() : toast('Reinicia o servidor para teres a agenda e o ritmo.'));
 const openAgenda = needStats(agenda.open), openRitmo = needStats(ritmo.open);
 $('#btn-agenda').addEventListener('click', openAgenda); $('#btn-ritmo').addEventListener('click', openRitmo);
@@ -886,16 +923,41 @@ const cinema = createCinema({
       sub: `${look(p).name} · ${p.attention === 'permission' ? 'precisa de ti' : p.currentTask || STATUS_LABELS[p.status]}`,
     })),
     ...office.rooms.map((r) => ({ title: r.name, sub: roomCount(r), dist: 12, pos: () => new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2) })),
+    ...(world.on && world.towers.size ? [{ title: 'A cidade', sub: weather.why, dist: 34, pos: () => new THREE.Vector3((office.bounds.xMin + office.bounds.xMax) / 2, -6, office.bounds.zMin - 14) }] : []),
   ],
-  fly: (pos, dist) => { camGoal = pos; camDist = dist; },
+  fly: (pos, dist) => { camPos = null; camGoal = pos; camDist = dist; },
   onChange: (on) => { controls.autoRotate = on; controls.autoRotateSpeed = .7; if (on) closeDrawer(); else flyToOverview(); },
 });
 function roomCount(r) { const n = [...workers.values()].filter((w) => office.roomAt(w.group.position) === r).length; return n ? `${n} ${n === 1 ? 'pessoa' : 'pessoas'} cá dentro` : 'sem ninguém agora'; }
+const talk = createTalk({ workers: () => [...workers.values()], near: (p) => p.distanceTo(camera.position), weather: () => weather.kind, quiet: () => replay.on || document.hidden || state?.settings.showLabels === false || !!focusId });
+const radio = createRadio({ mood: () => { const v = visibleProjects(); return { working: v.filter((p) => p.status === 'working').length, sad: v.some((p) => p.lastError || p.stuck) }; } });
+function toggleRadio() { const on = radio.toggle(); $('#mm-radio').setAttribute('aria-pressed', String(on)); toast(on ? 'Rádio ligada. Quanto mais gente a trabalhar, mais instrumentos.' : 'Rádio desligada'); }
+const walk = createWalk({ camera, canvas: renderer.domElement, office, talk, workers: () => [...workers.values()], onToggle: (on) => { controls.enabled = !on; if (on) { closeDrawer(); camGoal = camDist = camPos = null; } } });
+const replay = createReplay({
+  live: () => liveState, toast,
+  apply: (st) => { applyState(st); },
+  onTime: (h) => { replayHour = h; applyDayNight(); },
+  onToggle: (on) => { document.body.classList.toggle('replaying', on); if (on) closeDrawer(); else applyState(liveState); },
+});
+const startReplay = () => { walk.stop(); replay.start(); };
+// fotografia da cidade com o escritório à frente, sem balões
+function shoot(w, h) {
+  const b = office.bounds, cx = (b.xMin + b.xMax) / 2, cz = (b.zMin + b.zMax) / 2, span = b.xMax - b.xMin, cam = new THREE.PerspectiveCamera(34, w / h, .2, 700);
+  cam.position.set(cx + span * .5, span * .62, cz + span * .95); cam.lookAt(cx, -3, cz - span * .22);
+  const size = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio(), out = document.createElement('canvas'); out.width = w; out.height = h;
+  world.dome.position.copy(cam.position); office.board.visible = false; // o quadro tem os nomes dos projetos
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false); renderer.render(scene, cam); out.getContext('2d').drawImage(renderer.domElement, 0, 0);
+  office.board.visible = true; renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y); renderer.render(scene, camera);
+  return out;
+}
+const postcard = createPostcard({ shoot, toast, info: () => ({ journal: liveState.journal.today, minutes: liveState.stats.days.at(-1).minutes, streak: liveState.stats.streak, streakCapped: liveState.stats.streakCapped, weather: weather.kind }) });
+const openPostcard = needStats(postcard.open);
+for (const [id, run] of [['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio], ['#mm-postal', openPostcard]]) $(id).addEventListener('click', (e) => { e.currentTarget.blur(); run(); });
 const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name} · ${STATUS_LABELS[p.status]}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });
@@ -942,7 +1004,7 @@ $('#btn-settings').addEventListener('click', () => {
   $('#season-select').innerHTML = Object.entries(SEASON_LABELS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
   sf.elements.season.value = s.season || 'auto';
   for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'archiveDays', 'staleDays', 'stuckMin', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
-  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet']) sf.elements[k].checked = !!s[k];
+  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world']) sf.elements[k].checked = !!s[k];
   dlgSet.showModal();
 });
 sf.addEventListener('submit', async (e) => {
@@ -954,7 +1016,7 @@ sf.addEventListener('submit', async (e) => {
       claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), archiveDays: Number(el.archiveDays.value), staleDays: Number(el.staleDays.value), stuckMin: Number(el.stuckMin.value), syncIntervalSec: Number(el.syncIntervalSec.value),
       showLabels: el.showLabels.checked, sceneFile: el.sceneFile.value, sceneScale: Number(el.sceneScale.value) || 1,
       sceneRotY: Number(el.sceneRotY.value) || 0, hideLowPoly: el.hideLowPoly.checked, sceneFlip: el.sceneFlip.checked,
-      demo: el.demo.checked, dayNight: el.dayNight.checked, pet: el.pet.checked, season: el.season.value,
+      demo: el.demo.checked, dayNight: el.dayNight.checked, pet: el.pet.checked, world: el.world.checked, season: el.season.value,
     });
     if (wasDemo !== st.settings.demo) { seatOf.clear(); seenCompletion.clear(); firstApply = true; }
     await applyState(st); applyDayNight();
@@ -970,15 +1032,19 @@ const setNdc = (e) => { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / 
 const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) => w.opacity >= 1).map((w) => w.hit), false)[0];
 
 const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectObject(x.object, true).length && (x.action !== 'projeto' || x.id)); return h; };
+const hitTower = () => (world.on ? ray.intersectObjects(world.hits, false)[0] : null); // só conta se nada do escritório estiver à frente
+const officeInFront = (hit) => ray.intersectObject(office.root, true).some((x) => x.distance < hit.distance);
 const hitCat = () => cat.group.visible && ray.intersectObject(cat.hit, false).length > 0;
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (walk.on) return;
   downAt = [e.clientX, e.clientY];
   setNdc(e);
   const h = hitWorker();
-  if (h && e.button === 0) { dragging = { id: h.object.userData.workerId, started: false }; }
+  if (h && e.button === 0 && !replay.on) { dragging = { id: h.object.userData.workerId, started: false }; }
 });
 addEventListener('pointermove', (e) => {
+  if (walk.on) return;
   setNdc(e);
   if (dragging && downAt) {
     if (!dragging.started && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 7) {
@@ -994,7 +1060,7 @@ addEventListener('pointermove', (e) => {
     }
     return;
   }
-  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitCat() || hitHotspot() ? 'pointer' : '';
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
 });
 addEventListener('pointerup', async (e) => {
   const d = dragging; dragging = null;
@@ -1023,7 +1089,9 @@ addEventListener('pointerup', async (e) => {
   if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
   const hs = hitHotspot();
   if (hs?.action === 'projeto') return select(hs.id, false);
-  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo })[hs.action]();
+  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, cidade: flyToCity })[hs.action]();
+  const tw = hitTower();
+  if (tw && !officeInFront(tw)) { const id = tw.object.userData.project; select(id, false); flyToTower(id); return; }
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];
   if (st) {
     let o = st.object; while (o && !o.name.startsWith('station-')) o = o.parent;
@@ -1042,14 +1110,23 @@ addEventListener('resize', () => {
 let lastT = performance.now();
 renderer.setAnimationLoop(() => {
   const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, .1); lastT = nowT;
-  cinema.tick();
-  if (camGoal) {
+  cinema.tick(); replay.tick(dt); talk.tick(); walk.tick(dt);
+  if (camPos) {
+    const k = Math.min(1, dt * 2.6); camera.position.lerp(camPos, k); controls.target.lerp(camGoal, k);
+    if (camera.position.distanceTo(camPos) < .05) camGoal = camPos = null;
+  } else if (camGoal) {
     controls.target.lerp(camGoal, Math.min(1, dt * 3));
     if (camDist) { const off = camera.position.clone().sub(controls.target); const L = off.length(); off.setLength(L + (camDist - L) * Math.min(1, dt * 2.5)); camera.position.copy(controls.target).add(off); }
     if (controls.target.distanceTo(camGoal) < .02 && (!camDist || Math.abs(camera.position.distanceTo(controls.target) - camDist) < .05)) { camGoal = null; camDist = null; }
   }
-  controls.update();
-  for (const w of workers.values()) w.update(dt);
+  if (!walk.on) controls.update();
+  // o ar: a cidade desvanece-se ao longe, e mais perto quando há nevoeiro (nunca tapa o escritório)
+  world.tick(dt, camera);
+  const away = world.on ? camera.position.distanceTo(world.dome.position.set(world.cx, 0, world.cz)) : 0; world.dome.position.copy(camera.position);
+  if (world.on) { scene.fog.color.copy(world.fog); scene.fog.near = away + 24 - world.mist * 12; scene.fog.far = away + 200 - world.mist * 135; }
+  else { scene.fog.color.set('#2a2622'); scene.fog.near = 42; scene.fog.far = 85; }
+  const speed = replay.on ? 3 : 1;
+  for (const w of workers.values()) w.update(dt * speed);
   cat.update(dt);
   office.tickScreens(dt);
   if (ambient.ready) {
@@ -1058,7 +1135,7 @@ renderer.setAnimationLoop(() => {
   }
   const far = camera.position.distanceTo(controls.target) > 30;
   document.body.classList.toggle('far', camera.position.distanceTo(controls.target) > 20);
-  for (const w of workers.values()) w.labelEl.classList.toggle('compact', far && w.id !== selected);
+  for (const w of workers.values()) w.labelEl.classList.toggle('compact', far && !walk.on && w.id !== selected);
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
 });
@@ -1080,5 +1157,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, ambient, cat, cinema, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { scene, camera, controls, workers, office, ambient, cat, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();

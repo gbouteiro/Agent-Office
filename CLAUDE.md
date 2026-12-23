@@ -49,10 +49,13 @@ public/
   js/rooms.js             salas da fila da frente (receção, biblioteca, copa, jogos, ginásio)
   js/kit.js               peças comuns das salas (Kit, canvasTex, instances)
   js/planeamento.js       sala de planeamento (calendário, ritmo, próximo prazo)
-  js/terraco.js           terraço (vasos dos projetos, céu, lua, telescópio)
+  js/terraco.js           terraço (central de energia: tokens; céu, lua, telescópio)   js/energia.js  diálogo da energia
   js/season.js            decoração da época   js/cat.js  a Bica (gata)
   js/ui.js                $, esc, api e outros auxiliares   js/prazos.js  dias até ao prazo
   js/agenda.js, ritmo.js, palette.js, pomodoro.js, cinema.js   diálogos e modos
+  js/mundo.js             cidade dos projetos, encosta, céu e desenho do tempo   js/tempo.js  regras do tempo
+  js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/conversas.js  frases com factos
+  js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
   js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
   js/ambient.js           som ambiente sintetizado (WebAudio)
   js/assets.js            carregamento/cache de GLB (Meshopt) e escala do mobiliário
@@ -74,6 +77,7 @@ public/
 | `DELETE /api/projects/:id` | remove projeto de chat / esconde projeto do Claude Code |
 | `PUT /api/seats` | `{seats:[{id,zone,seat}]}` — usado ao arrastar |
 | `PUT /api/settings` | definições |
+| `GET /api/replay?day=today\|yesterday` | blocos de 10 min com atividade e tarefas concluídas de cada projeto (`buildReplay`) |
 | `GET /api/diagnostico` | tipos de linha, ferramentas e campos `toolUseResult` por projeto |
 
 ### Como os dados são interpretados (server.js)
@@ -104,6 +108,10 @@ public/
 - **Prazos:** contam-se sempre com `daysTo` (`prazos.js`), em dias de calendário. Na Agenda a data só grava ao sair do campo.
 - **Desempenho:** objetos pequenos repetidos (lâmpadas, vasos, bandeirolas) usam `instances()` ou geometria fundida; não acrescentar uma malha por peça.
 - **Época:** mudar de época reconstrói a sala (entra na chave de `office.build`).
+- **Energia** (`buildEnergy` → `state.energy`): tokens dos últimos 7 dias e, hoje, por projeto; `used` = entrada nova (com escrita na cache) + saída, `cacheRead` à parte. É a função do terraço. Os vasos por projeto saíram a 2026-12-23: o Gonçalo achou-os iguais à cidade. **Cada sala precisa de uma função que mais nenhuma tenha.**
+- **Mundo** (`World`): a cidade usa só `MeshBasicMaterial` com sombreado nos vértices e malhas instanciadas; as cores mudam com a hora em `applyTint`. Materiais novos passam por `this.mat()`, senão não escurecem à noite. `layout` refaz o terreno quando a sala muda; `update` só refaz os edifícios cujo aspeto mudou. A neblina começa sempre depois do escritório.
+- **Rever o dia:** os estados repetidos levam `replay: true` e nunca passam por `reactTo` (sem avisos falsos). O estado verdadeiro fica em `liveState`; `select` não abre o painel durante a repetição, porque o painel grava. Projetos sem atividade nesse dia levam `away` e mantêm o lugar.
+- **Passeio:** os obstáculos são as caixas das malhas com sombra à altura da cintura. Nada pode ficar em frente às portas (`doorIn`/`doorOut`).
 - **Som ambiente:** `ambient.tick` só toca quem tem `w.typing`; o browser só deixa começar depois de um clique (`resume`). Objetos clicáveis da cena: `office.hotspots` (`{object, action}`), refeitos em cada `build`.
 - Nomes por omissão dos trabalhadores são atribuídos por ordem de id (estáveis).
 - `localStorage` é usado só para preferências de notificação/som/som ambiente, sempre dentro de try/catch.
@@ -121,6 +129,7 @@ public/
 - Zonas/salas, arrastar trabalhadores entre secretárias (troca se ocupada), tirar/esconder projetos, sessões curtas escondidas.
 - Personalização: 13 personagens, cores, acessórios (headphones, óculos, boné, caneca, gravata, capacete espacial, gorro, coroa), objeto da secretária (automático pelo tema: planeta, router, cartas, livros; troféu quando concluído).
 - Planeamento, terraço, gata, épocas, Agenda, Ritmo, notas, pomodoro, pesquisa (Ctrl+K) e modo cinema (2026-12-23).
+- Cidade dos projetos, tempo lá fora, rever o dia, passeio a pé, conversas, rádio e postal (2026-12-23, branch `feat/mundo`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Próximo trabalho: novas divisões (aprovado pelo Gonçalo — todas)

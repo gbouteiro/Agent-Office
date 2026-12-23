@@ -1,0 +1,56 @@
+// Passear: andar pelo escritório em primeira pessoa (WASD ou setas, rato para olhar, E para falar, Esc para sair).
+import * as THREE from 'three';
+import { $ } from './ui.js';
+
+const EYE = 1.42, SPEED = 3, RADIUS = .24;
+const MOVE = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], KeyD: [1, 0] }, TURN = { ArrowLeft: 1, ArrowRight: -1 };
+
+export function createWalk({ camera, canvas, office, workers, talk, onToggle }) {
+  const hud = $('#walk-hud'), hint = $('#walk-hint'), keys = new Set();
+  let on = false, yaw = 0, pitch = 0, saved = null, boxes = [], built = null, drag = null, locked = false, bob = 0;
+  // obstáculos: caixas de tudo o que está à altura da cintura
+  const collect = () => {
+    if (built === office.buildId) return; built = office.buildId; boxes = []; office.root.updateMatrixWorld(true);
+    const b = new THREE.Box3();
+    office.lowpoly.traverse((o) => { if (!o.isMesh || o.isInstancedMesh || !o.visible || !o.castShadow) return; b.setFromObject(o); if (b.min.y < 1 && b.max.y > .35) boxes.push([b.min.x - RADIUS, b.max.x + RADIUS, b.min.z - RADIUS, b.max.z + RADIUS]); });
+  };
+  const blocked = (x, z) => { const m = office.bounds; return x < m.xMin + .3 || x > m.xMax - .35 || z < m.zMin + .3 || z > m.zMax - .35 || boxes.some(([a, b, c, d]) => x > a && x < b && z > c && z < d); };
+  const nearest = () => { let best = null, bd = 2; for (const w of workers()) { const d = Math.hypot(w.group.position.x - camera.position.x, w.group.position.z - camera.position.z); if (d < bd) { bd = d; best = w; } } return best; };
+  const stop = () => {
+    if (!on) return; on = false; keys.clear(); hud.hidden = true; document.body.classList.remove('walking'); if (document.pointerLockElement) document.exitPointerLock();
+    camera.rotation.order = 'XYZ'; camera.fov = saved.fov; camera.position.copy(saved.pos); camera.quaternion.copy(saved.q); camera.updateProjectionMatrix(); onToggle(false);
+  };
+  const start = () => {
+    if (on) return; collect(); saved = { pos: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov }; on = true; locked = false;
+    const h = office.hall; camera.position.set(h.x, EYE, h.z); yaw = .75; pitch = -.06; camera.fov = 62; camera.rotation.order = 'YXZ'; camera.updateProjectionMatrix();
+    hud.hidden = false; document.body.classList.add('walking'); onToggle(true); canvas.requestPointerLock?.()?.catch?.(() => {});
+  };
+  addEventListener('keydown', (e) => {
+    if (!on || e.ctrlKey || e.metaKey || document.querySelector('dialog[open]')) return;
+    if (e.code === 'Escape') { e.stopPropagation(); stop(); return; }
+    if (e.code === 'KeyE') { const w = nearest(); if (w) talk.say(w); }
+    if (e.code in MOVE || e.code in TURN) { keys.add(e.code); e.preventDefault(); }
+  }, true);
+  addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+  const look = (dx, dy) => { yaw -= dx * .0028; pitch = Math.max(-1.2, Math.min(1.1, pitch - dy * .0028)); };
+  // com o rato preso olha-se a mexer; se o browser não deixar, arrasta-se
+  canvas.addEventListener('pointerdown', (e) => { if (on && !document.pointerLockElement) drag = [e.clientX, e.clientY]; });
+  addEventListener('pointermove', (e) => { if (!on) return; if (document.pointerLockElement) look(e.movementX, e.movementY); else if (drag) { look(e.clientX - drag[0], e.clientY - drag[1]); drag = [e.clientX, e.clientY]; } });
+  addEventListener('pointerup', () => { drag = null; });
+  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement) locked = true; else if (locked && on) stop(); });
+  $('#walk-exit').addEventListener('click', stop);
+  return {
+    start, stop, get on() { return on; },
+    tick(dt) {
+      if (!on) return; collect();
+      let x = 0, z = 0; for (const k of keys) { if (MOVE[k]) { x += MOVE[k][0]; z += MOVE[k][1]; } if (TURN[k]) yaw += TURN[k] * dt * 1.9; }
+      const l = Math.hypot(x, z), p = camera.position;
+      if (l) {
+        const s = SPEED * dt / l, dx = (x * Math.cos(yaw) - z * Math.sin(yaw)) * s, dz = (-x * Math.sin(yaw) - z * Math.cos(yaw)) * s, inside = blocked(p.x, p.z);
+        if (inside || !blocked(p.x + dx, p.z)) p.x += dx; if (inside || !blocked(p.x, p.z + dz)) p.z += dz; bob += dt * 9;
+      }
+      p.y = EYE + Math.sin(bob) * .018; camera.rotation.set(pitch, yaw, 0);
+      const w = nearest(); hint.textContent = w ? `E para falar com ${w.look.name}` : 'WASD ou setas para andar · rato para olhar · Esc para sair';
+    },
+  };
+}

@@ -428,9 +428,10 @@ function copa(k) {
   bottle.castShadow = false; k.cyl(.06, .06, .06, k.mat('#2f5b8c'), 3.8, 1.47, .4, 12);
   const bubbles = Array.from({ length: 8 }, () => { const b = k.ball(.018, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .7 }), 3.8, 1, .4, 8); b.castShadow = false; b.userData.y = Math.random(); b.userData.x = (Math.random() - .5) * .16; return b; });
   k.piece('kitchenFridgeBuiltIn', 4.85, .45);
-  k.box(.45, .28, .32, k.mat('#2c2f36'), 3.05, top + .14, .35);
-  const micro = k.screen(.2, .14, 64, 40, 3.0, top + .15, .515); micro.g.fillStyle = '#16302a'; micro.g.fillRect(0, 0, 64, 40); micro.tex.needsUpdate = true;
-  k.piece('kitchenCabinet', 3.05, .45);
+  // micro-ondas encostado à parede da direita (em frente da porta não se passava)
+  k.box(.32, .28, .45, k.mat('#2c2f36'), 5.05, top + .14, 2.75);
+  const micro = k.screen(.2, .14, 64, 40, 4.885, top + .15, 2.7, -Math.PI / 2); micro.g.fillStyle = '#16302a'; micro.g.fillRect(0, 0, 64, 40); micro.tex.needsUpdate = true;
+  k.piece('kitchenCabinet', 4.95, 2.75, -Math.PI / 2);
 
   // mesas com candeeiros suspensos
   const tables = [[1.4, 3.3], [3.75, 3.95]];

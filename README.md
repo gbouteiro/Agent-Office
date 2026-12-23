@@ -39,7 +39,7 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 - **Sala de jogos:** projetos em pausa há mais de 7 dias (ajustável nas Definições) vão jogar, como lembrete. Um sozinho joga na arcada; dois jogam pingue-pongue; há matraquilhos e TV com pufes. O quadro de cortiça diz quantos dias estão parados.
 - **Ginásio:** onde o código treina. Quem está a correr testes, verificações (lint, tipos) ou builds vai para lá, e fica mais uns 45 s com o resultado no balão. O placar mostra os treinos de hoje por projeto: ✓ passaram, ✗ falharam e ? quando o comando não deixa saber (por exemplo, com `| tail`). Comandos em segundo plano não contam.
 - **Planeamento:** quem tem um prazo a 7 dias ou menos (e não está a trabalhar) vem para aqui. Na parede, o calendário do mês com os prazos e o mapa das horas em que trabalhas; por cima, o próximo prazo. Clicar nos quadros abre a *Agenda* e o *Ritmo*.
-- **Terraço:** cada projeto tem um vaso. A planta cresce com as tarefas feitas, dá flor quando está tudo concluído e murcha se o projeto ficar parado. Clicar num vaso abre o projeto. À noite há estrelas, a lua na fase certa e um telescópio, e parte das pausas passa-se cá fora.
+- **Terraço:** a central de energia do escritório. O contador compara os tokens gastos hoje com o habitual da semana e mostra quem mais gastou; os painéis solares acesos são a parte da entrada que veio da cache; a turbina roda mais depressa com mais gente a trabalhar. Clicar no contador ou nos painéis abre os números todos, e o telescópio leva à cidade. À noite há estrelas, a lua na fase certa e parte das pausas passa-se cá fora.
 
 ## Avisos e reações
 
@@ -72,6 +72,18 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Pesquisa (Ctrl+K):** salta para um projeto, uma sala ou uma ação.
 - **Modo cinema:** a câmara passeia sozinha pelos projetos, bom para um segundo ecrã. Abre-se pela pesquisa; sai com Esc.
 - **Nota:** no painel do projeto podes deixar um recado para ti. Fica um post-it no monitor da secretária.
+
+## O mundo à volta
+
+- **Cidade dos projetos:** o escritório fica num miradouro e cada edifício alto lá em baixo é um projeto. A altura são as horas de trabalho dos últimos dias, as janelas acesas são as tarefas feitas, a grua aparece enquanto se trabalha, a bandeira quando está concluído, a luz laranja quando precisa de ti e o fumo quando há um erro por resolver. Clicar num edifício abre o projeto. Quando acaba uma tarefa há foguetes por cima do edifício.
+- **Tempo lá fora:** céu limpo quando está tudo bem, nublado quando alguém espera por ti, nevoeiro quando um projeto parou a meio, chuva com um erro por resolver, trovoada quando o mesmo erro se repete e arco-íris quando deixa de haver erros. O motivo aparece por baixo do mini-mapa. Não usa meteorologia da internet.
+- **Rever o dia:** repete hoje ou ontem em câmara rápida, com quem trabalhou a cada hora e as tarefas que acabaram. Se alguém precisar de ti a meio, volta sozinho ao presente.
+- **Passear:** andar pelo escritório em primeira pessoa (WASD, rato para olhar, E para falar com alguém, Esc para sair).
+- **Conversas:** de vez em quando alguém diz uma frase com factos verdadeiros do seu projeto.
+- **Rádio:** música calma composta na hora. Quanto mais gente a trabalhar, mais instrumentos. Também se liga clicando no rádio da sala de estar.
+- **Postal do dia:** imagem para guardar com o escritório, a cidade e os números de hoje, sem nomes de projetos no resumo.
+
+Os botões estão por baixo do mini-mapa e na pesquisa (Ctrl+K). A cidade e o tempo desligam-se nas Definições.
 
 ## Organizar
 

@@ -53,7 +53,7 @@ const SKY = [
   { h: 22, top: '#0b1022', mid: '#1b2442', low: '#2a3358', stars: 1 },
   { h: 24, top: '#0b1022', mid: '#1b2442', low: '#2a3358', stars: 1 },
 ];
-function skyAt(hour) {
+export function skyAt(hour) {
   let i = 0; while (i < SKY.length - 2 && SKY[i + 1].h <= hour) i++;
   const a = SKY[i], b = SKY[i + 1]; const t = (hour - a.h) / (b.h - a.h);
   const mix = (x, y) => '#' + new THREE.Color(x).lerp(new THREE.Color(y), t).getHexString();
@@ -191,6 +191,7 @@ export class Office {
   build(spec, rooms = {}) {
     // o open space tem pelo menos a profundidade da coluna de salas à direita
     const col = RIGHT_ROOMS.reduce((n, d) => n + this.roomDepth(d.id, rooms[d.cap] || 0), 0);
+    this.buildId = (this.buildId || 0) + 1;
     this.build_(spec, col);
     this.buildRooms(rooms);
     this.seasonDecor = decorate(this, this.season);
@@ -299,7 +300,7 @@ export class Office {
     const arm = piece('loungeChairRelax'); arm.position.set(lx - 1.6, 0, 3.6); arm.rotation.y = Math.PI * .75; this.lowpoly.add(arm);
     // a cozinha passou para a copa: aqui fica um aparador com o rádio e uma estante
     const side = piece('kitchenCabinet'); side.position.set(loungeX0 + 1.0, 0, zMin + .45); this.lowpoly.add(side);
-    const radio = piece('radio'); radio.position.set(loungeX0 + .85, side.userData.size.y, zMin + .4); this.lowpoly.add(radio);
+    const radio = piece('radio'); radio.position.set(loungeX0 + .85, side.userData.size.y, zMin + .4); this.lowpoly.add(radio); this.hotspots.push({ object: radio, action: 'radio' });
     const sp = piece('plantSmall2'); sp.position.set(loungeX0 + 1.25, side.userData.size.y, zMin + .4); this.lowpoly.add(sp);
     const bc4 = piece('bookcaseClosedWide'); bc4.position.set(loungeX0 + 2.9, 0, zMin + .3); this.lowpoly.add(bc4);
     const bc1 = piece('bookcaseClosedWide'); bc1.position.set(xMin + .3, 0, zMax - 1.4); bc1.rotation.y = Math.PI / 2; this.lowpoly.add(bc1);

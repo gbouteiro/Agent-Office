@@ -7,6 +7,7 @@ export const api = async (method, url, body) => {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 };
+export const fmtTokens = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : String(n);
 export const store = {
   get(k, d) { try { const v = localStorage.getItem('escritorio.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('escritorio.' + k, JSON.stringify(v)); } catch { /* sem armazenamento */ } },
