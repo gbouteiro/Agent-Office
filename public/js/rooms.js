@@ -198,6 +198,30 @@ function rececao(k) {
   for (let i = 0; i < 3; i++) k.box(.22, .01, .3, k.mat(['#c2485d', '#4f7fd1', '#e8d08f'][i]), .7 + (i - 1) * .04, .53 + i * .011, 5.05, i * .4);
   k.piece('pottedPlant', 4.3, 5.1, .5);
 
+  // expositor do jornal do dia: clicar abre o jornal
+  const stand = new THREE.Group(); k.add(stand, 3.5, 0, 4.95);
+  const standM = k.mat('#8b3a2e', { roughness: .5 });
+  const part = (geo, m, x, y, z, rx = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.x = rx; o.castShadow = true; stand.add(o); return o; };
+  part(new THREE.BoxGeometry(.62, .7, .4), standM, 0, .35, 0);
+  part(new THREE.BoxGeometry(.72, .05, .72), standM, 0, .86, 0, .6);
+  for (let i = 0; i < 3; i++) part(new THREE.BoxGeometry(.56, .012, .6), k.mat('#e9e2d3'), 0, .9 + i * .014, .01, .6);
+  const paper = canvasTex(320, 340);
+  part(new THREE.PlaneGeometry(.56, .6), new THREE.MeshBasicMaterial({ map: paper.tex, toneMapped: false }), 0, .945, .018, .6 - Math.PI / 2);
+  k.office.hotspots.push({ object: stand, action: 'jornal' });
+  const drawPaper = (j) => {
+    const g = paper.g; g.fillStyle = '#f7f1e3'; g.fillRect(0, 0, 320, 340);
+    g.fillStyle = '#1d1b19'; g.textAlign = 'center'; g.font = '700 42px "Space Grotesk", sans-serif'; g.fillText('O Escritório', 160, 46);
+    g.fillRect(14, 58, 292, 3); g.font = '500 17px "Space Grotesk", sans-serif';
+    g.fillText(new Date().toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' }), 160, 82); g.fillRect(14, 92, 292, 2);
+    const n = j?.today.done || 0;
+    g.fillStyle = '#b85a31'; g.font = '700 84px "Space Grotesk", sans-serif'; g.fillText(String(n), 160, 176);
+    g.fillStyle = '#1d1b19'; g.font = '700 23px "Space Grotesk", sans-serif'; g.fillText(n === 1 ? 'tarefa concluída hoje' : 'tarefas concluídas hoje', 160, 210);
+    g.textAlign = 'left'; g.fillStyle = '#b9b0a0';
+    for (let c = 0; c < 2; c++) for (let i = 0; i < 8; i++) g.fillRect(16 + c * 150, 232 + i * 12, i === 7 ? 70 : 138, 5);
+    paper.tex.needsUpdate = true;
+  };
+  drawPaper(null);
+
   // envelope a voar da porta para o cacifo
   const flying = [];
   const flyEnv = new THREE.Group();
@@ -232,6 +256,8 @@ function rececao(k) {
       }
     },
     update(data) {
+      const jk = `${new Date().toDateString()}|${data.journal?.today.done}`;
+      if (jk !== this._jk) { this._jk = jk; drawPaper(data.journal); }
       const chats = data.chats || [];
       const key = chats.map((c) => c.color).join(',');
       if (key === this._key) return; this._key = key;
@@ -509,10 +535,10 @@ function copa(k) {
   ];
   let fill = 0, stAcc = 0, cAcc = 0;
   return {
-    spots,
+    spots, brewing: false, machinePos: k.world(1.37, .4, top),
     tick(dt, t, occ) {
       // café: a chávena enche e sai vapor quando alguém está na máquina (e de vez em quando sozinha)
-      const brewing = occ(0);
+      const brewing = occ(0); this.brewing = brewing;
       fill = brewing ? Math.min(1, fill + dt * .25) : Math.max(0, fill - dt * .5);
       coffee.scale.y = Math.max(.02, fill); coffee.position.y = -.035 + fill * .035; cup.visible = fill > .01 || brewing;
       if ((stAcc += dt) > (brewing ? .12 : .9)) { stAcc = 0; steam.emit(1.37, top + ms.y * .55, .5); }
@@ -700,6 +726,9 @@ function jogos(k) {
         const x = px + dir * (-1.0 + 2.0 * u);
         const y = u < .72 ? .79 + .3 * Math.sin(Math.PI * u / .72) * (1 - u * .3) : .79 + .22 * Math.sin(Math.PI * (u - .72) / .56);
         ball.position.set(x, y, pz + Math.sin(s * Math.PI * 4) * .25);
+        // som: raquete no início de cada meia volta, mesa a seguir
+        const beat = Math.floor(s * 2) * 2 + (u < .72 ? 0 : 1);
+        if (beat !== this._beat) { this._beat = beat; k.office.onPong?.(k.world(x, pz, .8), beat % 2 === 0); }
         paddles.forEach((p) => { p.visible = false; });
       } else { ball.position.set(px - .7, .8, pz - .3); paddles.forEach((p) => { p.visible = true; }); }
       rods.forEach((r, i) => { r.rotation.z = occ(4) ? Math.sin(t * 9 + i * 1.7) * 1.1 : 0; r.position.z = (r.userData.z0 ??= r.position.z) + (occ(4) ? Math.sin(t * 3 + i) * .1 : 0); });

@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { preloadFurniture, loadGLTF } from './assets.js';
 import { Office, decorFor } from './office.js';
+import { Ambient } from './ambient.js';
 import { Worker, defaultWorker, MODEL_LABELS, ACCESSORY_LABELS, DECOR_LABELS, STATUS_COLORS, STATUS_LABELS } from './workers.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -285,7 +286,7 @@ async function doApply(st) {
   const now = Date.now();
   office.updateRooms({
     chats: vis.filter((p) => p.source === 'chat').map((p) => ({ color: look(p).accent || look(p).shirt })),
-    today: st.today,
+    today: st.today, journal: st.journal,
     stale: front.stale.map((p) => ({ name: p.displayName, days: Math.floor((now - p.lastActivity) / 86400_000) })),
     gym: front.gym.map((p) => ({ name: p.displayName, h: Math.floor((now - p.lastActivity) / 3600_000) })),
   });
@@ -295,6 +296,7 @@ async function doApply(st) {
   firstApply = false;
   office.drawBoard(vis);
   renderTop(); renderRoster();
+  if (dlgJournal.open) renderJournal();
   if (selected) { if (st.projects.find((p) => p.id === selected)) renderDrawer(); else closeDrawer(); }
   document.body.classList.toggle('labels-off', !st.settings.showLabels);
   applyFocus();
@@ -304,6 +306,9 @@ async function doApply(st) {
 setInterval(() => { if (state) applyState(state); }, 10_000);
 
 // ------------------------------------------------ reações e notificações
+const ambient = new Ambient(camera);
+let ambientOn = store.get('ambient', false);
+office.onPong = (pos, racket) => ambient.pong(pos, racket);
 let notifyOn = store.get('notify', false), soundOn = store.get('sound', false);
 function chime(kind) {
   if (!soundOn) return;
@@ -363,6 +368,16 @@ $('#btn-notify').addEventListener('click', async () => {
   toast(notifyOn ? 'Notificações ligadas (aparecem quando esta página não está à vista)' : 'Notificações desligadas');
 });
 $('#btn-sound').addEventListener('click', () => { soundOn = !soundOn; store.set('sound', soundOn); renderAlertButtons(); if (soundOn) chime('done'); });
+// som ambiente: preferência à parte do som dos avisos
+function setAmbient(on) {
+  ambientOn = on; ambient.setOn(on);
+  $('#btn-ambient').classList.toggle('on', on); $('#btn-ambient').title = on ? 'Som ambiente ligado' : 'Ligar som ambiente (teclados, café, pingue-pongue)';
+}
+$('#btn-ambient').addEventListener('click', () => { setAmbient(!ambientOn); store.set('ambient', ambientOn); toast(ambientOn ? 'Som ambiente ligado' : 'Som ambiente desligado'); });
+setAmbient(ambientOn);
+// se ficou ligado da última vez, o browser só deixa tocar depois do primeiro gesto
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => ambient.resume());
+document.addEventListener('visibilitychange', () => (document.hidden ? ambient.pause() : ambient.resume()));
 renderAlertButtons();
 
 // --------------------------------------------------- cena 3DGS opcional
@@ -779,6 +794,34 @@ function connect() {
   es.onerror = () => { $('#sync-state').className = 'sync-state err'; $('#sync-state span').textContent = 'servidor desligado'; };
 }
 
+// ------------------------------------------------------ jornal do dia
+const dlgJournal = $('#dlg-journal');
+function renderJournal() {
+  const day = (title, d) => {
+    if (!d.projects.length) return `<section><h3>${title}</h3><p class="hint">Sem atividade registada.</p></section>`;
+    const time = (ts) => new Date(ts).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+    const tk = d.tokens;
+    return `<section><h3>${title}</h3>
+      <p class="lead"><b>${d.done}</b> ${d.done === 1 ? 'tarefa concluída' : 'tarefas concluídas'} em <b>${d.projects.length}</b> ${d.projects.length === 1 ? 'projeto' : 'projetos'}</p>
+      ${d.tasks.length ? `<ul class="activity">${d.tasks.map((t) => `<li class="k-done"><span>${esc(t.title)} <em>${esc(t.project)}</em></span><time>${time(t.ts)}</time></li>`).join('')}</ul>${d.done > d.tasks.length ? `<p class="hint">e mais ${d.done - d.tasks.length}</p>` : ''}` : ''}
+      <p class="section-title">Projetos tocados</p>
+      <div class="chips">${d.projects.map((p) => `<button type="button" data-project="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>
+      ${d.files.length ? `<p class="section-title">Ficheiros mais mexidos</p><ul class="activity">${d.files.map((f) => `<li class="k-edit"><span><span class="mono">${esc(f.file)}</span> <em>${esc(f.project)}</em></span><time>${f.edits}×</time></li>`).join('')}</ul>` : ''}
+      ${tk.input + tk.output ? `<p class="section-title">Tokens</p><div class="tokens"><div><b>${fmtTokens(tk.input)}</b><span>entrada</span></div><div><b>${fmtTokens(tk.output)}</b><span>saída</span></div><div><b>${fmtTokens(tk.cacheRead)}</b><span>da cache</span></div></div>` : ''}
+    </section>`;
+  };
+  $('#journal-date').textContent = new Date().toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  $('#journal-body').innerHTML = day('Hoje', state.journal.today) + day('Ontem', state.journal.yesterday);
+}
+function openJournal() {
+  // servidor antigo ainda a correr: não há jornal até ser reiniciado
+  if (!state?.journal) return toast('Reinicia o servidor para teres o jornal.');
+  renderJournal(); dlgJournal.showModal();
+}
+$('#btn-journal').addEventListener('click', openJournal);
+$('#journal-close').addEventListener('click', () => dlgJournal.close());
+$('#journal-body').addEventListener('click', (e) => { const b = e.target.closest('[data-project]'); if (b) { dlgJournal.close(); select(b.dataset.project); } });
+
 // ---------------------------------------------------------- importação
 const dlgImport = $('#dlg-import');
 $('#btn-import').addEventListener('click', () => { $('#import-msg').textContent = ''; dlgImport.showModal(); });
@@ -845,6 +888,8 @@ let downAt = null, dragging = null, dropTarget = null;
 const setNdc = (e) => { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); };
 const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) => w.opacity >= 1).map((w) => w.hit), false)[0];
 
+const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectObject(x.object, true).length); return h?.action; };
+
 renderer.domElement.addEventListener('pointerdown', (e) => {
   downAt = [e.clientX, e.clientY];
   setNdc(e);
@@ -867,7 +912,7 @@ addEventListener('pointermove', (e) => {
     }
     return;
   }
-  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : '';
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitHotspot() ? 'pointer' : '';
 });
 addEventListener('pointerup', async (e) => {
   const d = dragging; dragging = null;
@@ -893,6 +938,7 @@ addEventListener('pointerup', async (e) => {
   setNdc(e);
   const h = hitWorker();
   if (h) return select(h.object.userData.workerId, false);
+  if (hitHotspot() === 'jornal') return openJournal();
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];
   if (st) {
     let o = st.object; while (o && !o.name.startsWith('station-')) o = o.parent;
@@ -919,6 +965,10 @@ renderer.setAnimationLoop(() => {
   controls.update();
   for (const w of workers.values()) w.update(dt);
   office.tickScreens(dt);
+  if (ambient.ready) {
+    const copa = office.frontRoom('copa');
+    ambient.tick([...workers.values()].filter((w) => w.typing).map((w) => ({ id: w.id, pos: w.group.position })), copa?.brewing ? copa.machinePos : null);
+  }
   const far = camera.position.distanceTo(controls.target) > 30;
   for (const w of workers.values()) w.labelEl.classList.toggle('compact', far && w.id !== selected);
   renderer.render(scene, camera);
@@ -942,5 +992,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { scene, camera, controls, workers, office, ambient, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();

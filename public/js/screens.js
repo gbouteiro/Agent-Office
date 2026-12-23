@@ -16,10 +16,10 @@ function codeLine() {
 export function workOf(p) {
   if (p.attention === 'permission') return { view: 'wait', title: p.commands?.[0]?.label.replace(/^A correr /, '') || '' };
   if (p.commands?.length) return { view: 'term', title: p.commands[0].label.replace(/^A correr /, ''), running: true };
-  const a = p.lastAction;
+  const a = p.lastAction, frozen = p.stuck?.kind === 'idle'; // encalhado: o ecrã fica parado
   if (a?.kind === 'run') return { view: 'term', title: a.label.replace(/^A correr /, ''), running: false };
   if (a?.kind === 'search' || a?.kind === 'web') return { view: a.kind, title: '' };
-  return { view: a?.kind === 'read' ? 'read' : 'edit', title: a?.file || p.displayName };
+  return { view: a?.kind === 'read' ? 'read' : 'edit', title: a?.file || p.displayName, frozen };
 }
 
 export class WorkScreen {
@@ -32,12 +32,14 @@ export class WorkScreen {
     this.first = 1; this.typed = 0; this.t = 0; this.work = { view: 'edit', title: '' };
   }
   set(work) {
+    this.frozen = !!work.frozen;
     if (work.view === this.work.view && work.title === this.work.title && work.running === this.work.running) return;
     this.work = work; this.typed = 0; this.first = 1; this.t = 0; this.lines = Array.from({ length: 11 }, codeLine);
   }
   dispose() { this.tex.dispose(); this.material.dispose(); }
 
   tick(dt) {
+    if (this.frozen && this.t) return;
     this.t += dt;
     const { view } = this.work;
     if (view === 'edit' || view === 'read') this.editor(dt, view === 'edit');

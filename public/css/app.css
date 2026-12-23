@@ -301,3 +301,16 @@ body.focus-mode .rack-tag { opacity: .35; }
 .label .badge.stuck { background: #7a3b8f; color: #fff; }
 .chip.stuck { background: #ecdcf2; color: #6a2f7e; }
 .alert.stuck { background: #ecdcf2; color: #57256a; }
+
+/* jornal do dia */
+.journal { width: min(760px, 94vw); max-height: 88vh; padding: 20px 24px; background: #f7f1e3; }
+.journal header { text-align: center; border-bottom: 3px double var(--ink); padding-bottom: 8px; margin-bottom: 14px; }
+.journal h2 { font-size: 30px; letter-spacing: -.02em; }
+#journal-body { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+#journal-body section { min-width: 0; }
+#journal-body h3 { margin: 0 0 4px; font-size: 18px; }
+#journal-body em { font-style: normal; color: var(--ink-3); font-size: 11.5px; }
+.journal .lead { font-size: 14px; margin-bottom: 8px; }
+.journal footer { margin-top: 16px; }
+@media (max-width: 640px) { #journal-body { grid-template-columns: 1fr; } }
+.journal .section-title { margin: 14px 0 6px; }

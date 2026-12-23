@@ -411,7 +411,9 @@ export class Worker {
     for (const it of this.interns) it.mixer?.update(dt);
     const p = this.project;
     // a escrever ao teclado: pequeno movimento dos braços por cima da animação de sentar
-    if (this.mode === 'sit' && p?.status === 'working' && p.attention !== 'permission' && this.spot?.kind !== 'reuniao') {
+    // (não na sala de reuniões nem a ler na biblioteca; encalhado, fica parado)
+    this.typing = this.mode === 'sit' && p?.status === 'working' && p.attention !== 'permission' && p.stuck?.kind !== 'idle' && !['reuniao', 'leitura'].includes(this.spot?.kind);
+    if (this.typing) {
       const speed = this.stress ? 26 : 17;
       this.kit.arms.forEach((n, i) => {
         const b = this.bones[n]; if (!b) return;

@@ -575,7 +575,7 @@ function computeStatus(p) {
     zone: meta.zone || '', seat: Number.isInteger(meta.seat) ? meta.seat : null,
     keep: !!meta.keep,
     // sessões curtas (perguntas rápidas, testes) ficam fora do escritório, salvo se tiverem tarefas ou estiverem ativas
-    short: p.source === 'claude-code' && !meta.keep && data.settings.minMinutes > 0 && !live && !total
+    short: p.source === 'claude-code' && !meta.keep && data.settings.minMinutes > 0 && !live && !total && !stuck
       && (p.activeMinutes ?? 0) < data.settings.minMinutes,
   };
 }

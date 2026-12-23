@@ -34,6 +34,10 @@
       <button class="btn icon" id="btn-sound" aria-label="Som">
         <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4ZM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23Z"/></svg>
       </button>
+      <button class="btn icon" id="btn-ambient" aria-label="Som ambiente">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M4 9h13v2h1.5a3 3 0 0 1 0 6h-1.7A5 5 0 0 1 12 20H9a5 5 0 0 1-5-5V9Zm13 4v2h1.5a1 1 0 0 0 0-2H17ZM7.5 3c1 1.2 1 2.2 0 3.5h1.7c1-1.3 1-2.3 0-3.5H7.5Zm4 0c1 1.2 1 2.2 0 3.5h1.7c1-1.3 1-2.3 0-3.5h-1.7Z"/></svg>
+      </button>
+      <button class="btn" id="btn-journal" title="O que se fez hoje e ontem">Jornal</button>
       <button class="btn" id="btn-sync" title="Ler agora as sessões do Claude Code e a pasta inbox">Sincronizar</button>
       <button class="btn" id="btn-import" title="Importar um projeto (.json) vindo de um chat">Importar chat</button>
       <button class="btn icon" id="btn-settings" title="Definições" aria-label="Definições">
@@ -136,6 +140,12 @@
         <button value="save" class="btn primary">Guardar</button>
       </footer>
     </form>
+  </dialog>
+
+  <dialog id="dlg-journal" class="dialog journal" aria-labelledby="journal-title">
+    <header><h2 id="journal-title">O Escritório</h2><p id="journal-date"></p></header>
+    <div id="journal-body"></div>
+    <footer><button class="btn primary" id="journal-close" type="button">Fechar</button></footer>
   </dialog>
 
   <dialog id="dlg-import" class="dialog">

@@ -198,6 +198,7 @@ export class Office {
     this.trophyGroup?.traverse((o) => { if (o.isCSS2DObject) o.element.remove(); });
     for (const r of this.racks || []) r.tag?.element.remove();
     for (const s of this.stations) s.work?.dispose();
+    this.hotspots = []; // objetos em que se pode clicar: { object, action }
     this.signs = []; this.stations = []; this.loungeSpots = []; this.lights = [];
     const single = spec.length === 1;
     // colunas e filas de cada zona
