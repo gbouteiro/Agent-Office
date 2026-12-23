@@ -117,6 +117,15 @@ Os pontos 6, 7 e 8 ficam para depois (decisão do Gonçalo a 2026-12-21).
 
 Mobiliário disponível: o Kenney Furniture Kit completo (CC0) tem mais peças do que as copiadas; podem acrescentar-se GLB em `public/models/furniture/` (pacote npm usado: `cortico-world-coo-room-3d`, pasta `web/models`). Personagens extra: pacote `@netforge/asset-library-files` (`library/lowpoly`). Confirmar a licença CC0 de cada ficheiro novo e manter os créditos no README.
 
+## Ideias escolhidas (só fazer quando o Gonçalo disser — 2026-12-23)
+
+1. **Jornal do dia** — resumo de hoje e de ontem (tarefas concluídas, projetos tocados, ficheiros mais mexidos, tokens), na receção ou na copa.
+2. **Som ambiente** (opt-in) — teclados quando há gente a trabalhar, máquina de café, bola de pingue-pongue.
+3. **Ecrãs com o trabalho real** — o monitor da secretária mostra o ficheiro em edição e "código" a correr, ou um terminal quando há comandos.
+4. **Retomar onde paraste** — botão no painel que copia um resumo pronto a colar no Claude Code (última tarefa, tarefas por fazer, ficheiros mexidos).
+5. **Pedidos de autorização com tempo** — o ✋ mostra há quanto tempo espera; o mais antigo sobe ao topo da lista "Equipa".
+6. **Alertas de projeto encalhado** — aviso quando está "a trabalhar" sem atividade nova há X minutos, ou com o mesmo erro repetido.
+
 ## Pendentes que precisam de aprovação explícita (ver docs/proximos-passos.md)
 
 1. Integração com Git (branch, commits de hoje, alterações por fazer).
