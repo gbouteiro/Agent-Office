@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { piece } from './assets.js';
+import { WorkScreen, workOf } from './screens.js';
 import { FRONT_ROOMS, FRONT_DEPTH, buildFrontRoom } from './rooms.js';
 
 export const DESK_DX = 2.5;   // espaço entre secretárias (x)
@@ -124,15 +125,10 @@ export class Office {
     this.skyCanvas = document.createElement('canvas'); this.skyCanvas.width = 64; this.skyCanvas.height = 256;
     this.sky = new THREE.CanvasTexture(this.skyCanvas); this.sky.colorSpace = THREE.SRGBColorSpace;
     this.drawSky(20.5);
-    this.codeCanvas = document.createElement('canvas'); this.codeCanvas.width = 256; this.codeCanvas.height = 160;
-    this.codeTex = new THREE.CanvasTexture(this.codeCanvas); this.codeTex.colorSpace = THREE.SRGBColorSpace;
-    this.codeLines = Array.from({ length: 40 }, () => this.randomLine());
-    this.codeScroll = 0;
     this.boardCanvas = document.createElement('canvas'); this.boardCanvas.width = 1024; this.boardCanvas.height = 512;
     this.boardTex = new THREE.CanvasTexture(this.boardCanvas); this.boardTex.colorSpace = THREE.SRGBColorSpace; this.boardTex.anisotropy = 8;
     this.screenMats = {
       off: new THREE.MeshBasicMaterial({ color: '#1b2026' }),
-      code: new THREE.MeshBasicMaterial({ map: this.codeTex }),
       paused: new THREE.MeshBasicMaterial({ color: '#3a3326' }),
       done: new THREE.MeshBasicMaterial({ map: this.makeDoneTex() }),
     };
@@ -159,14 +155,6 @@ export class Office {
     return d;
   }
 
-  randomLine() {
-    const indent = (Math.random() * 4 | 0) * 14;
-    const parts = []; let x = 10 + indent;
-    const n = 1 + (Math.random() * 4 | 0);
-    for (let i = 0; i < n; i++) { const w = 14 + Math.random() * 50; parts.push([x, w, ['#d9774b', '#7fc4a0', '#8fb4e8', '#e8d08f', '#c7c2ba'][Math.random() * 5 | 0]]); x += w + 6; }
-    return parts;
-  }
-
   makeDoneTex() {
     const c = document.createElement('canvas'); c.width = 128; c.height = 80;
     const g = c.getContext('2d');
@@ -176,23 +164,13 @@ export class Office {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   }
 
-  // anima as linhas de código dos ecrãs (barato: 8 fps) e os objetos das secretárias
+  // anima os ecrãs de quem está a trabalhar (barato: 8 fps) e os objetos das secretárias
   tickScreens(dt) {
     this.tickRooms(dt);
-    this.codeScroll += dt * 26;
     for (const s of this.stations) if (s.decor?.userData.spin) s.decor.userData.spin.rotation.y += dt * .6;
     if ((this._acc = (this._acc || 0) + dt) < 0.12) return;
-    this._acc = 0;
-    const g = this.codeCanvas.getContext('2d');
-    g.fillStyle = '#1c2230'; g.fillRect(0, 0, 256, 160);
-    const lh = 11; const off = this.codeScroll % lh; const first = (this.codeScroll / lh) | 0;
-    for (let i = 0; i < 16; i++) {
-      const line = this.codeLines[(first + i) % this.codeLines.length];
-      for (const [x, w, col] of line) { g.fillStyle = col; g.fillRect(x, 6 + i * lh - off, w, 5); }
-    }
-    if (first > this._lastFirst + 30 || this._lastFirst === undefined) { this._lastFirst = first; this.codeLines[(first + 39) % 40] = this.randomLine(); }
-    g.fillStyle = '#d9774b'; if ((performance.now() / 400 | 0) % 2) g.fillRect(10, 148, 8, 6);
-    this.codeTex.needsUpdate = true;
+    const step = this._acc; this._acc = 0;
+    for (const st of this.stations) if (st.work && st.display.material === st.work.material) st.work.tick(step);
     const blink = (performance.now() / 300 | 0) % 2;
     for (const s of this.stations) if (s.decor?.userData.leds) s.decor.userData.leds.forEach((l, i) => { l.visible = !!((i + blink) % 2) || i === 0; });
     // bastidores: a correr pisca ao acaso, se falhou pisca tudo a vermelho
@@ -219,6 +197,7 @@ export class Office {
     for (const s of this.signs) s.element.remove();
     this.trophyGroup?.traverse((o) => { if (o.isCSS2DObject) o.element.remove(); });
     for (const r of this.racks || []) r.tag?.element.remove();
+    for (const s of this.stations) s.work?.dispose();
     this.signs = []; this.stations = []; this.loungeSpots = []; this.lights = [];
     const single = spec.length === 1;
     // colunas e filas de cada zona
@@ -663,7 +642,11 @@ export class Office {
       index: i, group: g, display: disp, ring, chairPos: new THREE.Vector3(x, 0, z + .64),
       standPos: new THREE.Vector3(x + .95, 0, z + .55), aisleZ: z + 1.75, deskTop: desk.userData.size.y,
       decor: null, decorKey: '', status: null,
-      setScreen: (mode) => { disp.material = this.screenMats[mode] || this.screenMats.off; },
+      work: null,
+      setScreen: (mode, project) => {
+        if (mode !== 'work') { disp.material = this.screenMats[mode] || this.screenMats.off; return; }
+        st.work ||= new WorkScreen(); st.work.set(workOf(project)); disp.material = st.work.material;
+      },
       setStatus: (s) => { st.status = s; ring.material.color.set(STATUS_COLORS[s] || '#8d8a86'); ring.material.opacity = .55; ring.visible = !!s; },
       setDecor: (type, accent) => {
         const key = `${type}|${accent}`; if (key === st.decorKey) return; st.decorKey = key;

@@ -263,7 +263,7 @@ export class Worker {
     const goal = this.goalFor(project, station, spot);
     const changed = !this.target || !this.target.pos.equals(goal.pos) || this.target.mode !== goal.mode;
     this.target = goal;
-    station?.setScreen(st === 'working' ? 'code' : st === 'done' ? 'done' : st === 'paused' ? 'paused' : 'off');
+    station?.setScreen(st === 'working' ? 'work' : st === 'done' ? 'done' : st === 'paused' ? 'paused' : 'off', project);
     station?.setStatus(project.attention === 'permission' ? 'attention' : st);
     this.placeMug();
     this.updateLabel(project);
