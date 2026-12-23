@@ -26,10 +26,20 @@ export async function preloadFurniture(onProgress) {
   let n = 0;
   await Promise.all(FURNITURE.map(async (name) => {
     const g = await loadGLTF(`/models/furniture/${name}.glb`);
-    g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; if (o.material.name === 'plant') o.material.color.set('#5f9f55'); } });
     furniture[name] = g.scene;
     onProgress?.(++n / FURNITURE.length);
   }));
+}
+
+// Muda as cores de uma peça pelo nome do material do modelo (carpet, wood, metal, plant…), sem mexer nas outras cópias
+const painted = new Map();
+export function recolor(g, colors) {
+  g.traverse((o) => {
+    if (!o.isMesh || !(o.material.name in colors)) return; const key = o.material.uuid + colors[o.material.name];
+    if (!painted.has(key)) { const m = o.material.clone(); m.color.set(colors[o.material.name]); painted.set(key, m); } o.material = painted.get(key);
+  });
+  return g;
 }
 
 // Devolve uma cópia centrada em x/z (origem no centro da base) e já escalada
