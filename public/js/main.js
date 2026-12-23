@@ -8,6 +8,7 @@ import { Cat } from './cat.js';
 import { seasonFor, SEASON_LABELS } from './season.js';
 import { daysTo } from './prazos.js';
 import { createEnergia } from './energia.js';
+import { createArquivo } from './arquivo.js';
 import { $, esc, api, store, toast, fmtTokens } from './ui.js';
 import { createAgenda } from './agenda.js';
 import { createRitmo } from './ritmo.js';
@@ -154,29 +155,29 @@ function assignSeats(vis) {
 
 // divisões: quem vai para cada sala e quantos lugares cada uma precisa
 // (as salas existem sempre, mesmo vazias; crescem quando há mais gente)
-const ARCHIVE_MAX = 16, MEETING_MAX = 4, RACKS_MAX = 12;
+const MEETING_MAX = 4, RACKS_MAX = 12;
 const COMMAND_TOOL = /^(Bash|PowerShell)$/;
 const up4 = (n) => Math.ceil(n / 4) * 4;
 function roomsFor(vis) {
-  const all = vis.filter((p) => p.archived);
-  const archived = all.slice(0, ARCHIVE_MAX);
+  // os acabados há dias já não têm lugar aqui: ficam na cidade
   const desk = vis.filter((p) => !p.archived);
   // com subagentes ativos, o trabalhador vai para a sala de reuniões (a secretária fica guardada)
   const meeting = desk.filter((p) => p.subagents > 0).slice(0, MEETING_MAX);
   // um bastidor por comando em execução, mais um vermelho por projeto com um comando que falhou
   const racks = desk.flatMap((p) => [
-    ...(p.commands || []).map((c) => ({ project: p.displayName, cmd: c.label.replace(/^A correr /, ''), failed: false })),
-    ...(p.lastError && COMMAND_TOOL.test(p.lastError.tool) ? [{ project: p.displayName, cmd: 'falhou', failed: true }] : []),
+    ...(p.commands || []).map((c) => ({ project: p.displayName, cmd: c.label.replace(/^A correr /, ''), ts: c.ts, failed: false })),
+    ...(p.lastError && COMMAND_TOOL.test(p.lastError.tool) ? [{ project: p.displayName, cmd: 'falhou', ts: p.lastError.ts, failed: true }] : []),
   ]).slice(0, RACKS_MAX);
   return {
-    desk, archived, archivedExtra: all.length - archived.length, meeting, racks,
-    caps: { archive: Math.max(4, up4(archived.length)), meeting: Math.max(2, meeting.length), servers: Math.max(4, up4(racks.length)) },
+    desk, meeting, racks,
+    caps: { meeting: Math.max(2, meeting.length), servers: Math.max(4, up4(racks.length)) },
   };
 }
 
 // salas da frente: ginásio, biblioteca, receção, planeamento, terraço (à noite), sala de jogos (por esta prioridade)
 const LIB_KINDS = new Set(['read', 'search', 'web']);
 const PLAN_DAYS = 7; // prazo a esta distância (ou menos): quem está em pausa vai para a sala de planeamento
+const RESUME_STAY = 12 * 60_000; // os blocos de atividade são de 10 min
 const GYM_STAY = 45_000; // depois de uma verificação acabar, ainda fica um bocado no ginásio
 const gymSeat = new Map(); // id -> lugar no ginásio, para ninguém trocar de aparelho a meio
 const VISIT_MS = 45_000, LIB_STAY = 45_000;
@@ -203,6 +204,9 @@ function frontSpots(desk, meeting) {
     if (!gymSeat.has(p.id)) { const used = new Set(gymSeat.values()), i = gym.spots.findIndex((_, j) => !used.has(j)); if (i < 0) continue; gymSeat.set(p.id, i); }
     out.set(p.id, gym.spots[gymSeat.get(p.id)]); busy.add(p.id);
   }
+  // arquivo: acabou de pegar numa conversa antiga, vai buscar a pasta
+  const arq = office.frontRoom('arquivo');
+  desk.filter((p) => !busy.has(p.id) && p.status === 'working' && p.resumed && now - p.resumed.ts < RESUME_STAY).slice(0, arq.spots.length).forEach((p, i) => { out.set(p.id, arq.spots[i]); busy.add(p.id); });
   const taken = new Set();
   for (const p of desk) {
     if (busy.has(p.id)) continue;
@@ -266,7 +270,7 @@ async function doApply(st) {
   const vis = visibleProjects();
   const rooms = roomsFor(vis);
   const spec = assignSeats(rooms.desk);
-  const here = rooms.desk.filter((p) => !p.away), shown = [...here, ...rooms.archived];
+  const here = rooms.desk.filter((p) => !p.away), shown = here;
   const zk = JSON.stringify(spec), season = seasonFor(st.settings.season), key = zk + JSON.stringify(rooms.caps) + season;
   if (key !== specKey) {
     // se só mudaram as divisões, o open space fica igual: os trabalhadores continuam onde estão e vão a pé
@@ -296,10 +300,9 @@ async function doApply(st) {
       w.ready = w.setLook(lk);
     }
     let station = null, spot = front.spots.get(p.id) || spots.get(p.id), host = null;
-    const ai = rooms.archived.indexOf(p), mi = rooms.meeting.indexOf(p);
+    const mi = rooms.meeting.indexOf(p);
     if (mi >= 0) { spot = office.meetingSpot(mi); host = office.meetingInterns(mi); }
-    if (ai >= 0) spot = office.archiveSpot(ai);
-    else {
+    {
       const s = seatOf.get(p.id); station = stationByKey.get(`${s.zone}#${s.seat}`);
       const decor = lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p));
       station.setDecor(decor, lk.accent || lk.shirt); station.setNote(p.note);
@@ -309,7 +312,6 @@ async function doApply(st) {
     else if (st.justDone.includes(p.id)) { w.ready.then(() => w.celebrate(3)); world.celebrate(p.id, lk.accent || lk.shirt); }
   }
   for (const s of office.stations) if (![...seatOf].some(([id, v]) => `${v.zone}#${v.seat}` === s.key && workers.has(id))) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); s.setNote(''); }
-  office.setRacks(rooms.racks);
   // envelope a voar para o correio quando chega (ou é atualizado) um chat
   for (const p of vis.filter((x) => x.source === 'chat')) {
     const prev = seenImport.get(p.id);
@@ -321,13 +323,13 @@ async function doApply(st) {
     chats: vis.filter((p) => p.source === 'chat').map((p) => ({ color: look(p).accent || look(p).shirt })),
     today: st.today, journal: st.journal, stats: st.stats,
     deadlines: agendaProjects().filter((p) => p.deadlineTs).map((p) => ({ name: p.name, color: p.color, ts: p.deadlineTs, done: p.done })).sort((a, b) => a.ts - b.ts),
+    racks: rooms.racks, archive: st.archive, colors: new Map(vis.map((p) => [p.id, look(p).accent || look(p).shirt])),
+    meeting: rooms.meeting.map((p) => ({ name: p.displayName, n: p.subagents, agents: p.agents || [], color: look(p).accent || look(p).shirt })),
     energy: st.energy, working: vis.filter((p) => p.status === 'working').length,
     stale: front.stale.map((p) => ({ name: p.displayName, days: Math.floor((now - p.lastActivity) / 86400_000) })),
     gym: vis.filter((p) => p.checks && (p.checks.running || p.checks.passed + p.checks.failed + p.checks.unknown)).map((p) => ({ name: p.displayName, ...p.checks }))
       .sort((a, b) => !!b.running - !!a.running || (b.last?.ts || 0) - (a.last?.ts || 0)),
   });
-  office.drawMeeting(rooms.meeting.map((p) => ({ name: p.displayName, n: p.subagents })));
-  office.setTrophies(rooms.archived.map((p) => ({ name: p.displayName, color: look(p).accent || look(p).shirt })), rooms.archivedExtra);
   await Promise.all(pending);
   // a gata vai para ao pé de quem espera uma autorização há mais tempo
   cat.group.visible = st.settings.pet !== false;
@@ -595,7 +597,7 @@ function drawMinimap() {
     let name = r.name.replace('Sala de ', ''); const room = (r.x1 - r.x0) * s - 4;
     while (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -2) + '.';
     if (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -1);
-    g.fillStyle = r.side === 'front' && ['biblioteca', 'jogos', 'ginasio'].includes(r.id) ? '#f4f1e8' : '#1d1b19';
+    g.fillStyle = ['biblioteca', 'jogos', 'ginasio', 'arquivo', 'reunioes', 'servidores'].includes(r.id) ? '#f4f1e8' : '#1d1b19';
     g.fillText(name, X((r.x0 + r.x1) / 2), Z((r.z0 + r.z1) / 2) + 3);
   }
   for (const w of workers.values()) {
@@ -623,6 +625,7 @@ function select(id, focus) {
   if (focusId && focusId !== id) { focusId = id; applyFocus(); }
   const w = workers.get(id);
   if (w && focus !== false) { camPos = null; camGoal = w.group.position.clone(); }
+  else if (!w && focus !== false) flyToTower(id); // acabado há dias: só está na cidade
 }
 function closeDrawer() {
   selected = null; $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true');
@@ -671,10 +674,11 @@ function resumeText(p) {
     + (p.note ? `\nA minha nota sobre isto: ${p.note}\n` : '')
     + '\nConfirma primeiro o estado atual do projeto e diz-me por onde vais continuar.';
 }
-async function copyText(text) {
+// `host`: onde pôr o campo temporário (dentro de um diálogo aberto, o resto da página está inativo)
+async function copyText(text, host = document.body) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* tenta à moda antiga */ }
   const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
-  document.body.append(ta); ta.select();
+  host.append(ta); ta.select();
   try { return document.execCommand('copy'); } catch { return false; } finally { ta.remove(); }
 }
 
@@ -912,6 +916,8 @@ const agenda = createAgenda({
 const ritmo = createRitmo({ get: () => state.stats, onSelect: (id) => select(id) });
 const energia = createEnergia({ get: () => state.energy, onSelect: (id) => select(id) });
 const openEnergia = () => (state?.energy ? energia.open() : toast('Reinicia o servidor para veres a energia.'));
+const arquivo = createArquivo({ copy: copyText, toast, colorOf: (id) => { const p = visibleProjects().find((x) => x.id === id); return p ? look(p).accent || look(p).shirt : null; }, onProject: (id) => select(id, true) });
+const openArquivo = () => arquivo.open();
 const needStats = (open) => () => (state?.stats ? open() : toast('Reinicia o servidor para teres a agenda e o ritmo.'));
 const openAgenda = needStats(agenda.open), openRitmo = needStats(ritmo.open);
 $('#btn-agenda').addEventListener('click', openAgenda); $('#btn-ritmo').addEventListener('click', openRitmo);
@@ -957,7 +963,7 @@ const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name} · ${STATUS_LABELS[p.status]}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });
@@ -1089,7 +1095,7 @@ addEventListener('pointerup', async (e) => {
   if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
   const hs = hitHotspot();
   if (hs?.action === 'projeto') return select(hs.id, false);
-  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, cidade: flyToCity })[hs.action]();
+  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, arquivo: openArquivo, cidade: flyToCity })[hs.action]();
   const tw = hitTower();
   if (tw && !officeInFront(tw)) { const id = tw.object.userData.project; select(id, false); flyToTower(id); return; }
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];

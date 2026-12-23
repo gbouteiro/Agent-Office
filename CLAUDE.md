@@ -48,6 +48,7 @@ public/
   js/workers.js           personagens: modelos, cores, acessórios, animações, reações, estagiários
   js/rooms.js             salas da fila da frente (receção, biblioteca, copa, jogos, ginásio)
   js/kit.js               peças comuns das salas (Kit, canvasTex, instances)
+  js/salas.js             arquivo, reuniões e servidores   js/arquivo.js  diálogo do arquivo
   js/planeamento.js       sala de planeamento (calendário, ritmo, próximo prazo)
   js/terraco.js           terraço (central de energia: tokens; céu, lua, telescópio)   js/energia.js  diálogo da energia
   js/season.js            decoração da época   js/cat.js  a Bica (gata)
@@ -77,6 +78,7 @@ public/
 | `DELETE /api/projects/:id` | remove projeto de chat / esconde projeto do Claude Code |
 | `PUT /api/seats` | `{seats:[{id,zone,seat}]}` — usado ao arrastar |
 | `PUT /api/settings` | definições |
+| `GET /api/conversas?q=` | arquivo: procura em todas as sessões guardadas (título, projeto e pedidos), sem acentos; devolve excertos cortados |
 | `GET /api/replay?day=today\|yesterday` | blocos de 10 min com atividade e tarefas concluídas de cada projeto (`buildReplay`) |
 | `GET /api/diagnostico` | tipos de linha, ferramentas e campos `toolUseResult` por projeto |
 
@@ -102,8 +104,11 @@ public/
 - Acessórios são presos ao osso da cabeça com `bone.attach()` na pose atual.
 - Eixos para levantar o braço: mini `arm-right` eixo x −2.6; humano `UpperArmR` eixo y −2.6.
 - Lugares: `seatOf` (cliente) + `projectsMeta.zone/seat` (servidor). A sala é reconstruída (`office.build(spec)`) só quando muda o número de zonas/lugares.
-- **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; existem sempre (lugares mínimos: arquivo 4, reuniões 2 mesas, servidores 4) e crescem com a ocupação (decisão do Gonçalo a 2026-12-21). `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados não têm secretária (`station` null). Em reunião, os estagiários vão para `office.meetingInterns(i)`.
-- **Fila da frente** (`public/js/rooms.js`): receção, biblioteca, copa, sala de jogos, ginásio, ao longo de um corredor horizontal à frente do open space (que tem profundidade mínima igual à coluna da direita). Cada sala é construída em coordenadas locais pela classe `Kit` e devolve `{spots, tick(dt,t,occ,near), update(data)}`; `office.tickRooms` calcula a ocupação a partir de `office.actors()` e `office.updateRooms` passa chats, `today`, parados e verificações (ginásio). `frontSpots` (main.js) dá prioridade: arquivo > reunião > ginásio > biblioteca > receção > planeamento > terraço (noite) > jogos > pausas. Lugares com `mode:'act'` tocam uma animação em ciclo (`act = {clip, rest, period, on, sync, phase}`; `sync` usa o relógio para dois jogadores de pingue-pongue ficarem certos). A cozinha passou para a copa; os lugares da copa entram em `loungeSpots`. A receção tem porta para a rua (`isOutside`, `entranceOut/In`); um chat novo nasce lá fora (`w.spawn`).
+- **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; existem sempre (lugares mínimos: reuniões 2 mesas, servidores 4) e crescem com a ocupação (decisão do Gonçalo a 2026-12-21). `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados (`archived`) não têm trabalhador: só existem na cidade, e `select` voa até ao edifício. Em reunião, os estagiários vão para `office.meetingInterns(i)`.
+- **Coluna da direita** (`public/js/salas.js`): arquivo, reuniões e servidores, com o mesmo contrato das outras salas (`RIGHT_ROOMS`, `depth(cap)`). Os ecrãs ficam baixos para não taparem a sala de trás. O arquivo eram os troféus dos concluídos até 2026-12-23; o Gonçalo achou-os iguais à bandeira na cidade.
+- **Arquivo de conversas** (`searchArchive`, `arquivo.js`): lê também as sessões mais antigas do que `activeDays`, só quando se abre. `state.archive` = as recentes, por projeto (gavetas). `p.resumed` (`resumedAt`) = a última sessão recomeçou depois de ≥ 6 h parada. O comando `claude --resume` é só copiado, nunca executado.
+- **`Host` local:** o servidor recusa pedidos cujo `Host` não seja localhost (exceto com `HOST` definido); é o que impede um site de ler as conversas por DNS.
+- **Fila da frente** (`public/js/rooms.js`): receção, biblioteca, copa, sala de jogos, ginásio, ao longo de um corredor horizontal à frente do open space (que tem profundidade mínima igual à coluna da direita). Cada sala é construída em coordenadas locais pela classe `Kit` e devolve `{spots, tick(dt,t,occ,near), update(data)}`; `office.tickRooms` calcula a ocupação a partir de `office.actors()` e `office.updateRooms` passa chats, `today`, parados e verificações (ginásio). `frontSpots` (main.js) dá prioridade: reunião > ginásio > arquivo > biblioteca > receção > planeamento > terraço (noite) > jogos > pausas. Lugares com `mode:'act'` tocam uma animação em ciclo (`act = {clip, rest, period, on, sync, phase}`; `sync` usa o relógio para dois jogadores de pingue-pongue ficarem certos). A cozinha passou para a copa; os lugares da copa entram em `loungeSpots`. A receção tem porta para a rua (`isOutside`, `entranceOut/In`); um chat novo nasce lá fora (`w.spawn`).
 - **Planeamento e terraço:** o planeamento (`side:'back'`) fica à direita da coluna da direita; o terraço (`open:true`) estica até ao fim do corredor. `frontSpots` manda para o planeamento quem tem prazo ≤ `PLAN_DAYS` (7) e, à noite, parte das pausas para o terraço.
 - **Prazos:** contam-se sempre com `daysTo` (`prazos.js`), em dias de calendário. Na Agenda a data só grava ao sair do campo.
 - **Desempenho:** objetos pequenos repetidos (lâmpadas, vasos, bandeirolas) usam `instances()` ou geometria fundida; não acrescentar uma malha por peça.
@@ -123,7 +128,7 @@ public/
 - Reações: ✋ precisa de ti, 💬 à tua espera, erro (abana a cabeça), celebração ao concluir, estagiários para subagentes, stress com prazos ≤ 3 dias.
 - Notificações do browser + som (opt-in), ciclo dia/noite real, pausas variadas (café, plantas, janela, conversas a dois).
 - Painel do projeto: tarefas, atividade recente, concluídas há pouco, linha temporal (14 dias), tokens, ficheiros mais editados, zona, prazo, abrir no VS Code (`vscode://`), modo foco.
-- Divisões: corredor com arquivo dos concluídos (troféus), sala de reuniões (subagentes, TV) e sala de servidores (um bastidor por comando, vermelho se falhou); placas clicáveis e mini-mapa.
+- Divisões: corredor com arquivo de conversas, sala de reuniões (subagentes, TV) e sala de servidores (um bastidor por comando, vermelho se falhou); placas clicáveis e mini-mapa.
 - Fila da frente (2026-12-21): receção (porta da rua, correio dos chats), biblioteca (ler/procurar/web), copa (contador de sessões de hoje), sala de jogos (parados há muitos dias) e ginásio, todas animadas. O ginásio era para pausas longas; desde 2026-12-23 é para testes, verificações e builds (o Gonçalo achou-o igual à sala de jogos).
 - Jornal do dia (receção e barra), som ambiente, ecrãs com o trabalho real, “Retomar onde paraste”, ✋ com tempo de espera e alertas de encalhado (2026-12-23).
 - Zonas/salas, arrastar trabalhadores entre secretárias (troca se ocupada), tirar/esconder projetos, sessões curtas escondidas.

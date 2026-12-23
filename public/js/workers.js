@@ -339,6 +339,7 @@ export class Worker {
     else if (p.stuck) b = ['stuck', `⚠ Encalhado há ${Worker.waited(p.stuck.since)}`];
     else if (this.spot?.kind === 'ginasio' && p.checks?.running) b = ['check', `🏋 A correr: ${p.checks.running.kind}`];
     else if (this.spot?.kind === 'ginasio' && p.checks?.last) { const c = p.checks.last; b = c.ok === null ? ['check', `🏋 ${c.kind}: acabou`] : c.ok ? ['pass', `✓ ${c.kind}: passou`] : ['err', `✗ ${c.kind}: falhou`]; }
+    else if (this.spot?.kind === 'arquivo' && p.resumed) b = ['check', `📁 Retomou a conversa de ${new Date(p.resumed.from).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' })}`];
     else if (p.lastError) b = ['err', `! Erro em ${p.lastError.tool}`];
     else if (p.attention === 'reply') b = ['reply', '💬 À tua espera'];
     else if (p.stale) { const d = Math.floor((Date.now() - p.lastActivity) / 86400_000); b = ['stale', `💤 Parado há ${d} dias`]; }
