@@ -4,21 +4,18 @@ import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { preloadFurniture, loadGLTF } from './assets.js';
 import { Office, decorFor } from './office.js';
 import { Ambient } from './ambient.js';
+import { Cat } from './cat.js';
+import { seasonFor, SEASON_LABELS } from './season.js';
+import { daysTo } from './prazos.js';
+import { plantOf } from './terraco.js';
+import { $, esc, api, store, toast } from './ui.js';
+import { createAgenda } from './agenda.js';
+import { createRitmo } from './ritmo.js';
+import { createPalette } from './palette.js';
+import { createPomodoro } from './pomodoro.js';
+import { createCinema } from './cinema.js';
 import { Worker, defaultWorker, MODEL_LABELS, ACCESSORY_LABELS, DECOR_LABELS, STATUS_COLORS, STATUS_LABELS } from './workers.js';
 
-const $ = (s, r = document) => r.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const api = async (method, url, body) => {
-  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
-  return j;
-};
-const store = {
-  get(k, d) { try { const v = localStorage.getItem('escritorio.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('escritorio.' + k, JSON.stringify(v)); } catch { /* sem armazenamento */ } },
-};
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3200); }
 function ago(ts) {
   if (!ts) return '—';
   const s = Math.max(0, (Date.now() - ts) / 1000);
@@ -42,13 +39,13 @@ stage.appendChild(labelRenderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#2a2622');
-scene.fog = new THREE.Fog('#2a2622', 34, 70);
+scene.fog = new THREE.Fog('#2a2622', 42, 85);
 const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, .1, 200);
 camera.position.set(9, 11.5, 15);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = .08;
 controls.maxPolarAngle = Math.PI * .44; controls.minPolarAngle = Math.PI * .12;
-controls.minDistance = 4; controls.maxDistance = 42;
+controls.minDistance = 4; controls.maxDistance = 52;
 controls.screenSpacePanning = false;
 
 const hemi = new THREE.HemisphereLight('#fff1dc', '#5a4636', 1.2);
@@ -62,6 +59,7 @@ const fill = new THREE.DirectionalLight('#b8c8ff', .5); fill.position.set(10, 6,
 const office = new Office(scene);
 office.actors = () => [...workers.values()].map((w) => ({ pos: w.group.position, still: w.mode !== 'walk' }));
 Worker.route = (from, to) => office.route(from, to);
+const cat = new Cat(scene, office);
 
 // ------------------------------------------------------- dia e noite
 const WARM = new THREE.Color('#ffd2a0'), NOON = new THREE.Color('#fff4e2'), NIGHT = new THREE.Color('#9fb2ff');
@@ -167,8 +165,9 @@ function roomsFor(vis) {
   };
 }
 
-// salas da frente: biblioteca, receção, sala de jogos e ginásio (por esta prioridade)
+// salas da frente: biblioteca, receção, planeamento, terraço (à noite), sala de jogos e ginásio (por esta prioridade)
 const LIB_KINDS = new Set(['read', 'search', 'web']);
+const PLAN_DAYS = 7; // prazo a esta distância (ou menos): quem está em pausa vai para a sala de planeamento
 const LONG_PAUSE = 3 * 3600_000, VISIT_MS = 45_000, LIB_STAY = 45_000;
 const libStay = new Map(); // id -> { kind, until }: quem foi ler fica pelo menos LIB_STAY
 // a ler, a procurar ou na web: a maior parte das ações dos últimos 2 min
@@ -183,7 +182,8 @@ function readingKind(p, now) {
 function frontSpots(desk, meeting) {
   const now = Date.now(), out = new Map(), busy = new Set(meeting.map((p) => p.id));
   const lib = office.frontRoom('biblioteca'), rec = office.frontRoom('rececao'), games = office.frontRoom('jogos'), gym = office.frontRoom('ginasio');
-  const res = { spots: out, visitors: [], stale: [], gym: [] };
+  const plan = office.frontRoom('planeamento'), terrace = office.frontRoom('terraco');
+  const res = { spots: out, visitors: [], stale: [], gym: [], terrace: [] };
   if (!lib) return res;
   const taken = new Set();
   for (const p of desk) {
@@ -198,6 +198,15 @@ function frontSpots(desk, meeting) {
   // receção: chats acabados de importar passam pelo balcão
   res.visitors = desk.filter((p) => !busy.has(p.id) && p.source === 'chat' && p.importedAt && now - p.importedAt < VISIT_MS).slice(0, rec.spots.length);
   res.visitors.forEach((p, i) => { out.set(p.id, rec.spots[i]); busy.add(p.id); });
+  // planeamento: em pausa com o prazo a chegar (ou passado há pouco), os mais urgentes primeiro
+  desk.filter((p) => !busy.has(p.id) && p.status === 'paused' && p.deadlineTs && daysTo(p.deadlineTs) <= PLAN_DAYS && daysTo(p.deadlineTs) >= -PLAN_DAYS)
+    .sort((a, b) => a.deadlineTs - b.deadlineTs).slice(0, plan.spots.length).forEach((p, i) => { out.set(p.id, plan.spots[i]); busy.add(p.id); });
+  // terraço: à noite, quem está em pausa vai ver as estrelas
+  if (office.day < .2) {
+    const seats = terrace.spots.filter((s) => s.kind !== 'regar');
+    desk.filter((p) => !busy.has(p.id) && p.status === 'paused' && !p.stale).slice(0, seats.length)
+      .forEach((p, i) => { out.set(p.id, seats[i]); busy.add(p.id); res.terrace.push(seats[i]); });
+  }
   // sala de jogos: parados há muitos dias
   res.stale = desk.filter((p) => !busy.has(p.id) && p.stale);
   const order = games.order(res.stale.length);
@@ -210,8 +219,8 @@ function frontSpots(desk, meeting) {
 const seenImport = new Map();
 
 // pausas variadas: café, plantas, janela e conversas a dois
-function breakSpots(pausedIds) {
-  const spots = office.loungeSpots;
+function breakSpots(pausedIds, taken = []) {
+  const spots = office.loungeSpots.filter((s) => !taken.includes(s));
   const cycle = Math.floor(Date.now() / 35_000);
   const pairs = spots.filter((s) => s.kind === 'conversa');
   const singles = spots.filter((s) => s.kind !== 'conversa');
@@ -235,12 +244,12 @@ async function doApply(st) {
   const rooms = roomsFor(vis);
   const spec = assignSeats(rooms.desk);
   const shown = [...rooms.desk, ...rooms.archived];
-  const zk = JSON.stringify(spec), key = zk + JSON.stringify(rooms.caps);
+  const zk = JSON.stringify(spec), season = seasonFor(st.settings.season), key = zk + JSON.stringify(rooms.caps) + season;
   if (key !== specKey) {
     // se só mudaram as divisões, o open space fica igual: os trabalhadores continuam onde estão e vão a pé
     const zonesChanged = zk !== zonesKey;
     specKey = key; zonesKey = zk;
-    office.build(spec, rooms.caps);
+    office.season = season; office.build(spec, rooms.caps); cat.reset();
     stationByKey = new Map(office.stations.map((s) => [s.key, s]));
     fitShadowAndCamera(first);
     for (const w of workers.values()) { if (zonesChanged) w.placed = false; w._internsN = -1; w.internHost = null; for (const it of w.interns) { it.group.parent?.remove(it.group); it.tag?.remove(); } w.interns = []; if (w.mug) w.mug.parent?.remove(w.mug); }
@@ -249,7 +258,7 @@ async function doApply(st) {
   for (const [id, w] of workers) if (!shown.find((p) => p.id === id)) { w.dispose(); workers.delete(id); }
   const front = frontSpots(rooms.desk, rooms.meeting);
   const paused = rooms.desk.filter((p) => p.status === 'paused' && !front.spots.has(p.id)).map((p) => p.id);
-  const spots = breakSpots(paused);
+  const spots = breakSpots(paused, front.terrace);
   const rec = office.frontRoom('rececao');
   const pending = [];
   for (const p of shown) {
@@ -270,12 +279,12 @@ async function doApply(st) {
     else {
       const s = seatOf.get(p.id); station = stationByKey.get(`${s.zone}#${s.seat}`);
       const decor = lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p));
-      station.setDecor(decor, lk.accent || lk.shirt);
+      station.setDecor(decor, lk.accent || lk.shirt); station.setNote(p.note);
     }
     pending.push(w.ready.then(() => w.setState(p, station, spot, host)));
     reactTo(p, w);
   }
-  for (const s of office.stations) if (![...seatOf.values()].some((v) => `${v.zone}#${v.seat}` === s.key)) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); }
+  for (const s of office.stations) if (![...seatOf.values()].some((v) => `${v.zone}#${v.seat}` === s.key)) { s.setScreen('off'); s.setStatus(null); s.setDecor(null); s.setNote(''); }
   office.setRacks(rooms.racks);
   // envelope a voar para o correio quando chega (ou é atualizado) um chat
   for (const p of vis.filter((x) => x.source === 'chat')) {
@@ -286,17 +295,24 @@ async function doApply(st) {
   const now = Date.now();
   office.updateRooms({
     chats: vis.filter((p) => p.source === 'chat').map((p) => ({ color: look(p).accent || look(p).shirt })),
-    today: st.today, journal: st.journal,
+    today: st.today, journal: st.journal, stats: st.stats,
+    deadlines: agendaProjects().filter((p) => p.deadlineTs).map((p) => ({ name: p.name, color: p.color, ts: p.deadlineTs, done: p.done })).sort((a, b) => a.ts - b.ts),
+    plants: rooms.desk.map((p) => ({ id: p.id, name: p.displayName, color: look(p).accent || look(p).shirt, ...plantOf(p, st.settings.staleDays) })),
     stale: front.stale.map((p) => ({ name: p.displayName, days: Math.floor((now - p.lastActivity) / 86400_000) })),
     gym: front.gym.map((p) => ({ name: p.displayName, h: Math.floor((now - p.lastActivity) / 3600_000) })),
   });
   office.drawMeeting(rooms.meeting.map((p) => ({ name: p.displayName, n: p.subagents })));
   office.setTrophies(rooms.archived.map((p) => ({ name: p.displayName, color: look(p).accent || look(p).shirt })), rooms.archivedExtra);
   await Promise.all(pending);
+  // a gata vai para ao pé de quem espera uma autorização há mais tempo
+  cat.group.visible = st.settings.pet !== false;
+  const waiting = shown.filter((p) => p.attention === 'permission').sort((a, b) => a.attentionSince - b.attentionSince)[0], ww = waiting && workers.get(waiting.id);
+  cat.setWaiting(ww?.target ? { id: waiting.id, name: ww.look.name, pos: ww.target.pos } : null);
   firstApply = false;
   office.drawBoard(vis);
   renderTop(); renderRoster();
   if (dlgJournal.open) renderJournal();
+  if (st.stats) { agenda.refresh(); ritmo.refresh(); }
   if (selected) { if (st.projects.find((p) => p.id === selected)) renderDrawer(); else closeDrawer(); }
   document.body.classList.toggle('labels-off', !st.settings.showLabels);
   applyFocus();
@@ -323,10 +339,11 @@ function chime(kind) {
   } catch { /* sem som */ }
 }
 function notify(title, body, kind, id) {
+  if (pomodoro.hold(kind, title.split(' · ').pop())) return;
   toast(`${title} — ${body}`);
   chime(kind);
   if (notifyOn && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
-    try { const n = new Notification(title, { body, tag: id + kind }); n.onclick = () => { window.focus(); select(id); }; } catch { /* ignorado */ }
+    try { const n = new Notification(title, { body, tag: id + kind }); n.onclick = () => { window.focus(); if (id) select(id); }; } catch { /* ignorado */ }
   }
 }
 function reactTo(p, w) {
@@ -449,9 +466,10 @@ function badgesFor(p) {
   else if (p.attention === 'reply') out.push('<span class="chip reply">💬 à tua espera</span>');
   if (p.stuck) out.push(`<span class="chip stuck">${p.stuck.kind === 'error' ? `🔁 mesmo erro ${p.stuck.n}×` : `⚠ encalhado há ${Worker.waited(p.stuck.since)}`}</span>`);
   else if (p.lastError) out.push('<span class="chip err">! erro</span>');
+  if (p.note) out.push(`<span class="chip" title="${esc(p.note)}">📌 nota</span>`);
   if (p.subagents) out.push(`<span class="chip">${p.subagents} subagente${p.subagents > 1 ? 's' : ''}</span>`);
   if (p.deadlineTs && p.status !== 'done') {
-    const d = Math.ceil((p.deadlineTs - Date.now()) / 86400_000);
+    const d = daysTo(p.deadlineTs);
     out.push(`<span class="chip ${d <= 3 ? 'err' : ''}">⏰ ${d < 0 ? 'prazo passou' : d === 0 ? 'hoje' : d + ' d'}</span>`);
   }
   return out.join('');
@@ -610,6 +628,7 @@ function resumeText(p) {
     + list('Próximo passo', p.nextStep ? [p.nextStep] : [])
     + list('Ficheiros mais mexidos', (p.topFiles || []).map((f) => f.file))
     + (p.lastPrompt ? `\nO meu último pedido foi: "${p.lastPrompt}"\n` : '')
+    + (p.note ? `\nA minha nota sobre isto: ${p.note}\n` : '')
     + '\nConfirma primeiro o estado atual do projeto e diz-me por onde vais continuar.';
 }
 async function copyText(text) {
@@ -647,9 +666,27 @@ function renderDrawer() {
     toast(await copyText(resumeText(p)) ? 'Resumo copiado. Cola-o no Claude Code para continuar.' : 'O browser não deixou copiar o resumo.');
   });
   $('#d-focus').addEventListener('click', () => toggleFocus(p.id));
+  renderNote(p);
   if (tab === 'tasks') renderTasks(p);
   if (tab === 'custom') renderCustom(p, lk);
   if (tab === 'info') renderInfo(p);
+}
+
+// nota do utilizador: grava sozinha e não é redesenhada enquanto se escreve
+const noteEl = $('#d-note'), noteWait = new Map(); // id -> { timer, text } por gravar
+function saveNote(id) {
+  const w = noteWait.get(id); if (!w) return;
+  clearTimeout(w.timer);
+  api('PUT', `/api/projects/${id}`, { note: w.text }).catch((e) => toast('Não consegui guardar a nota: ' + e.message)).finally(() => { if (noteWait.get(id) === w) noteWait.delete(id); });
+}
+noteEl.addEventListener('input', () => {
+  const id = noteEl.dataset.id; clearTimeout(noteWait.get(id)?.timer);
+  noteWait.set(id, { text: noteEl.value, timer: setTimeout(() => saveNote(id), 700) });
+});
+noteEl.addEventListener('blur', () => saveNote(noteEl.dataset.id));
+function renderNote(p) {
+  if (noteEl.dataset.id === p.id && (document.activeElement === noteEl || noteWait.has(p.id))) return;
+  noteEl.dataset.id = p.id; noteEl.value = noteWait.get(p.id)?.text ?? p.note ?? '';
 }
 
 function renderTasks(p) {
@@ -822,6 +859,41 @@ $('#btn-journal').addEventListener('click', openJournal);
 $('#journal-close').addEventListener('click', () => dlgJournal.close());
 $('#journal-body').addEventListener('click', (e) => { const b = e.target.closest('[data-project]'); if (b) { dlgJournal.close(); select(b.dataset.project); } });
 
+// ------------------------------------ agenda, ritmo, pesquisa, pomodoro e cinema
+function agendaProjects() {
+  return visibleProjects().map((p) => ({ id: p.id, name: p.displayName, color: look(p).accent || look(p).shirt, deadlineTs: p.deadlineTs, done: p.status === 'done' }));
+}
+const agenda = createAgenda({
+  get: () => ({ projects: agendaProjects(), days: state.stats.days }), onSelect: (id) => select(id),
+  setDeadline: (id, deadline) => api('PUT', `/api/projects/${id}`, { deadline }).then(() => toast(deadline ? 'Prazo marcado' : 'Prazo retirado')).catch((e) => toast(e.message)),
+});
+const ritmo = createRitmo({ get: () => state.stats, onSelect: (id) => select(id) });
+const needStats = (open) => () => (state?.stats ? open() : toast('Reinicia o servidor para teres a agenda e o ritmo.'));
+const openAgenda = needStats(agenda.open), openRitmo = needStats(ritmo.open);
+$('#btn-agenda').addEventListener('click', openAgenda); $('#btn-ritmo').addEventListener('click', openRitmo);
+const pomodoro = createPomodoro({ announce: (title, body) => notify(title, body, 'done', '') });
+const cinema = createCinema({
+  shots: () => [
+    ...visibleProjects().filter((p) => workers.has(p.id) && (p.status === 'working' || p.attention)).map((p) => ({
+      title: p.displayName, urgent: p.attention === 'permission', dist: 9, pos: () => (workers.get(p.id)?.group.position || controls.target).clone().setY(0),
+      sub: `${look(p).name} · ${p.attention === 'permission' ? 'precisa de ti' : p.currentTask || STATUS_LABELS[p.status]}`,
+    })),
+    ...office.rooms.map((r) => ({ title: r.name, sub: roomCount(r), dist: 12, pos: () => new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2) })),
+  ],
+  fly: (pos, dist) => { camGoal = pos; camDist = dist; },
+  onChange: (on) => { controls.autoRotate = on; controls.autoRotateSpeed = .7; if (on) closeDrawer(); else flyToOverview(); },
+});
+function roomCount(r) { const n = [...workers.values()].filter((w) => office.roomAt(w.group.position) === r).length; return n ? `${n} ${n === 1 ? 'pessoa' : 'pessoas'} cá dentro` : 'sem ninguém agora'; }
+const palette = createPalette({
+  items: () => [
+    ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name} · ${STATUS_LABELS[p.status]}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
+    ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
+    ...[['Vista geral', flyToOverview], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+      ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
+  ],
+});
+$('#btn-search').addEventListener('click', palette.open);
+
 // ---------------------------------------------------------- importação
 const dlgImport = $('#dlg-import');
 $('#btn-import').addEventListener('click', () => { $('#import-msg').textContent = ''; dlgImport.showModal(); });
@@ -860,8 +932,10 @@ addEventListener('drop', async (e) => {
 const dlgSet = $('#dlg-settings'); const sf = $('#settings-form');
 $('#btn-settings').addEventListener('click', () => {
   const s = state.settings;
+  $('#season-select').innerHTML = Object.entries(SEASON_LABELS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+  sf.elements.season.value = s.season || 'auto';
   for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'archiveDays', 'staleDays', 'stuckMin', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
-  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) sf.elements[k].checked = !!s[k];
+  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet']) sf.elements[k].checked = !!s[k];
   dlgSet.showModal();
 });
 sf.addEventListener('submit', async (e) => {
@@ -873,7 +947,7 @@ sf.addEventListener('submit', async (e) => {
       claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), archiveDays: Number(el.archiveDays.value), staleDays: Number(el.staleDays.value), stuckMin: Number(el.stuckMin.value), syncIntervalSec: Number(el.syncIntervalSec.value),
       showLabels: el.showLabels.checked, sceneFile: el.sceneFile.value, sceneScale: Number(el.sceneScale.value) || 1,
       sceneRotY: Number(el.sceneRotY.value) || 0, hideLowPoly: el.hideLowPoly.checked, sceneFlip: el.sceneFlip.checked,
-      demo: el.demo.checked, dayNight: el.dayNight.checked,
+      demo: el.demo.checked, dayNight: el.dayNight.checked, pet: el.pet.checked, season: el.season.value,
     });
     if (wasDemo !== st.settings.demo) { seatOf.clear(); seenCompletion.clear(); firstApply = true; }
     await applyState(st); applyDayNight();
@@ -888,7 +962,8 @@ let downAt = null, dragging = null, dropTarget = null;
 const setNdc = (e) => { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); };
 const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) => w.opacity >= 1).map((w) => w.hit), false)[0];
 
-const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectObject(x.object, true).length); return h?.action; };
+const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectObject(x.object, true).length && (x.action !== 'projeto' || x.id)); return h; };
+const hitCat = () => cat.group.visible && ray.intersectObject(cat.hit, false).length > 0;
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
   downAt = [e.clientX, e.clientY];
@@ -912,7 +987,7 @@ addEventListener('pointermove', (e) => {
     }
     return;
   }
-  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitHotspot() ? 'pointer' : '';
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitCat() || hitHotspot() ? 'pointer' : '';
 });
 addEventListener('pointerup', async (e) => {
   const d = dragging; dragging = null;
@@ -938,7 +1013,10 @@ addEventListener('pointerup', async (e) => {
   setNdc(e);
   const h = hitWorker();
   if (h) return select(h.object.userData.workerId, false);
-  if (hitHotspot() === 'jornal') return openJournal();
+  if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
+  const hs = hitHotspot();
+  if (hs?.action === 'projeto') return select(hs.id, false);
+  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo })[hs.action]();
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];
   if (st) {
     let o = st.object; while (o && !o.name.startsWith('station-')) o = o.parent;
@@ -957,6 +1035,7 @@ addEventListener('resize', () => {
 let lastT = performance.now();
 renderer.setAnimationLoop(() => {
   const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, .1); lastT = nowT;
+  cinema.tick();
   if (camGoal) {
     controls.target.lerp(camGoal, Math.min(1, dt * 3));
     if (camDist) { const off = camera.position.clone().sub(controls.target); const L = off.length(); off.setLength(L + (camDist - L) * Math.min(1, dt * 2.5)); camera.position.copy(controls.target).add(off); }
@@ -964,12 +1043,14 @@ renderer.setAnimationLoop(() => {
   }
   controls.update();
   for (const w of workers.values()) w.update(dt);
+  cat.update(dt);
   office.tickScreens(dt);
   if (ambient.ready) {
     const copa = office.frontRoom('copa');
     ambient.tick([...workers.values()].filter((w) => w.typing).map((w) => ({ id: w.id, pos: w.group.position })), copa?.brewing ? copa.machinePos : null);
   }
   const far = camera.position.distanceTo(controls.target) > 30;
+  document.body.classList.toggle('far', camera.position.distanceTo(controls.target) > 20);
   for (const w of workers.values()) w.labelEl.classList.toggle('compact', far && w.id !== selected);
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
@@ -992,5 +1073,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, ambient, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { scene, camera, controls, workers, office, ambient, cat, cinema, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();

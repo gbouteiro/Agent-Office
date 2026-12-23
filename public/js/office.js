@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { piece } from './assets.js';
 import { WorkScreen, workOf } from './screens.js';
-import { FRONT_ROOMS, FRONT_DEPTH, buildFrontRoom } from './rooms.js';
+import { FRONT_ROOMS, FRONT_DEPTH, PLAN_ROOM, buildFrontRoom } from './rooms.js';
+import { decorate } from './season.js';
+import { daysTo } from './prazos.js';
 
 export const DESK_DX = 2.5;   // espaço entre secretárias (x)
 export const DESK_DZ = 3.0;   // espaço entre filas (z)
@@ -133,6 +135,8 @@ export class Office {
       done: new THREE.MeshBasicMaterial({ map: this.makeDoneTex() }),
     };
     this.signs = [];
+    this.day = 0;              // luz do dia (0..1), atualizada por setTime
+    this.season = 'nenhuma';   // decoração da época (escolhida em main.js antes de build)
     this.rooms = []; this.racks = []; this.hall = null; this.front = {};
     this.tvCanvas = document.createElement('canvas'); this.tvCanvas.width = 512; this.tvCanvas.height = 288;
     this.tvTex = new THREE.CanvasTexture(this.tvCanvas); this.tvTex.colorSpace = THREE.SRGBColorSpace;
@@ -150,7 +154,7 @@ export class Office {
   // luzes e céu conforme a hora; devolve a luz do dia (0..1)
   setTime(hour) {
     this.drawSky(hour);
-    const d = daylight(hour);
+    const d = this.day = daylight(hour);
     for (const l of this.lights) l.intensity = l.userData.base * (d > .6 ? .15 : 1 - d * .9);
     return d;
   }
@@ -189,6 +193,7 @@ export class Office {
     const col = RIGHT_ROOMS.reduce((n, d) => n + this.roomDepth(d.id, rooms[d.cap] || 0), 0);
     this.build_(spec, col);
     this.buildRooms(rooms);
+    this.seasonDecor = decorate(this, this.season);
     return this.bounds;
   }
 
@@ -323,7 +328,8 @@ export class Office {
 
   // ------------------------------------------------ corredor e divisões
   // À direita do open space: corredor vertical com o arquivo, a sala de reuniões e a de servidores.
-  // À frente: corredor horizontal com a receção, a biblioteca, a copa, a sala de jogos e o ginásio.
+  // À frente: corredor horizontal com a receção, a biblioteca, a copa, a sala de jogos, o ginásio e o terraço.
+  // Atrás desse corredor, à direita da coluna: a sala de planeamento.
   // Os dois corredores encontram-se no canto. Paredes baixas para se ver lá dentro.
   buildRooms(caps) {
     this.rooms = []; this.hall = null; this.front = {};
@@ -345,15 +351,20 @@ export class Office {
       r.doorIn = new THREE.Vector3(rx0 + .9, 0, r.door.z); r.doorOut = new THREE.Vector3((hx0 + hx1) / 2, 0, r.door.z);
       this.rooms.push(r); z += depth;
     });
-    // fila da frente, da esquerda para a direita
+    const px1 = rx1 + PLAN_ROOM.width;
+    const xEnd = Math.max(px1, m.xMin + FRONT_ROOMS.reduce((n, d) => n + d.width, 0));
+    // fila da frente, da esquerda para a direita; a última (terraço) estica até à ponta do corredor
     let x = m.xMin;
     for (const d of FRONT_ROOMS) {
-      const r = { ...d, side: 'front', x0: x, x1: x + d.width, z0: fz0, z1: fz1 };
-      r.door = { x: x + d.width / 2, z: fz0 };
+      const r = { ...d, side: 'front', x0: x, x1: d.open ? xEnd : x + d.width, z0: fz0, z1: fz1 };
+      r.door = { x: (r.x0 + r.x1) / 2, z: fz0 };
       r.doorIn = new THREE.Vector3(r.door.x, 0, fz0 + .9); r.doorOut = new THREE.Vector3(r.door.x, 0, (hz0 + hz1) / 2);
       this.rooms.push(r); x += d.width;
     }
-    const xEnd = Math.max(rx1, x);
+    const plan = { ...PLAN_ROOM, side: 'back', x0: rx1, x1: px1, z0: hz0 - PLAN_ROOM.depth, z1: hz0 };
+    plan.door = { x: (rx1 + px1) / 2, z: hz0 };
+    plan.doorIn = new THREE.Vector3(plan.door.x, 0, hz0 - .9); plan.doorOut = new THREE.Vector3(plan.door.x, 0, (hz0 + hz1) / 2);
+    this.rooms.push(plan);
     this.hall = { x0: hx0, x1: hx1, x: (hx0 + hx1) / 2, z0: hz0, z1: hz1, z: (hz0 + hz1) / 2, xEnd };
 
     const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .9, ...o });
@@ -370,6 +381,7 @@ export class Office {
     const slab = (x0, x1, z0, z1) => { box(x1 - x0, .5, z1 - z0, slabMat, (x0 + x1) / 2, -.26, (z0 + z1) / 2).castShadow = false; };
     slab(hx0, rx1 + .15, m.zMin - .15, hz0);
     slab(m.xMin - .15, xEnd + .15, hz0, fz1 + .15);
+    slab(rx1 + .15, px1 + .15, plan.z0 - .15, hz0);
 
     const wallMat = M('#efe5d6', { roughness: .95 }), lowMat = M('#e4d8c5', { roughness: .95 }), frameMat = M('#3d3530', { roughness: .6 });
     // parede do fundo continua por cima do corredor e da primeira sala; exterior direito baixo
@@ -377,10 +389,13 @@ export class Office {
     box(T, LOW, hz0 - m.zMin, lowMat, rx1 + T / 2, LOW / 2, (m.zMin + hz0) / 2);
     // pontas do corredor da frente
     box(T, LOW, HW, lowMat, m.xMin - T / 2, LOW / 2, (hz0 + hz1) / 2);
-    box(T, LOW, HW + FRONT_DEPTH, lowMat, xEnd + T / 2, LOW / 2, (hz0 + fz1) / 2);
-    if (xEnd > rx1 + .01) box(xEnd - rx1, LOW, T, lowMat, (rx1 + xEnd) / 2, LOW / 2, hz0);
+    box(T, LOW, HW, lowMat, xEnd + T / 2, LOW / 2, (hz0 + hz1) / 2);
+    if (xEnd > px1 + .01) box(xEnd - px1, LOW, T, lowMat, (px1 + xEnd) / 2, LOW / 2, hz0);
+    // planeamento: parede do fundo alta (para os quadros) e lateral baixa
+    box(PLAN_ROOM.width + T, H, T, wallMat, (rx1 + px1) / 2 + T / 2, H / 2, plan.z0 - T / 2);
+    box(T, LOW, PLAN_ROOM.depth, lowMat, px1 + T / 2, LOW / 2, (plan.z0 + hz0) / 2);
 
-    // parede com porta: ao longo de z (sala da direita) ou de x (sala da frente)
+    // parede com porta: ao longo de z (sala da direita) ou de x (salas ao longo do corredor da frente)
     const doorWall = (r) => {
       if (r.side === 'right') {
         const a1 = r.door.z - DOOR / 2, c0 = r.door.z + DOOR / 2;
@@ -389,16 +404,16 @@ export class Office {
         box(T + .04, .12, DOOR + .1, frameMat, rx0, 2.3, r.door.z);
       } else {
         const a1 = r.door.x - DOOR / 2, c0 = r.door.x + DOOR / 2;
-        box(a1 - r.x0, LOW, T, lowMat, (r.x0 + a1) / 2, LOW / 2, fz0); box(r.x1 - c0, LOW, T, lowMat, (c0 + r.x1) / 2, LOW / 2, fz0);
-        for (const dx of [a1, c0]) box(.1, 2.3, T + .04, frameMat, dx, 1.15, fz0);
-        box(DOOR + .1, .12, T + .04, frameMat, r.door.x, 2.3, fz0);
+        box(a1 - r.x0, LOW, T, lowMat, (r.x0 + a1) / 2, LOW / 2, r.door.z); box(r.x1 - c0, LOW, T, lowMat, (c0 + r.x1) / 2, LOW / 2, r.door.z);
+        for (const dx of [a1, c0]) box(.1, 2.3, T + .04, frameMat, dx, 1.15, r.door.z);
+        box(DOOR + .1, .12, T + .04, frameMat, r.door.x, 2.3, r.door.z);
       }
     };
     for (const r of this.rooms) {
       if (r.side === 'right') {
         plane(RW, r.z1 - r.z0, M(r.color), (rx0 + rx1) / 2, (r.z0 + r.z1) / 2, .002);
         box(RW, LOW, T, lowMat, (rx0 + rx1) / 2, LOW / 2, r.z1);
-      } else {
+      } else if (r.side === 'front' && !r.open) {
         // parede da frente e divisória à direita; a primeira sala fecha também à esquerda (com a entrada, se tiver)
         box(r.x1 - r.x0, LOW, T, lowMat, (r.x0 + r.x1) / 2, LOW / 2, fz1);
         box(T, LOW, FRONT_DEPTH, lowMat, r.x1, LOW / 2, (fz0 + fz1) / 2);
@@ -421,8 +436,8 @@ export class Office {
       if (r.side === 'right') this.furnishRoom(r);
       else {
         r.inst = buildFrontRoom(this, r, r); this.front[r.id] = r;
-        // a copa entra nas pausas normais (café, água, frigorífico, mesas)
-        if (r.id === 'copa') this.loungeSpots.push(...r.inst.spots);
+        // a copa e o terraço entram nas pausas normais (café, água, frigorífico, mesas, vista)
+        if (r.id === 'copa' || r.id === 'terraco') this.loungeSpots.push(...r.inst.spots);
       }
     }
     b.xMax = xEnd + T; b.zMax = fz1 + T;
@@ -612,6 +627,7 @@ export class Office {
     this._rt = (this._rt || 0) + dt;
     const t = this._rt;
     if ((this._occAcc = (this._occAcc || 0) + dt) > .2 || !this._actors) { this._occAcc = 0; this._actors = this.actors?.() || []; }
+    this.seasonDecor?.tick(dt, t);
     const actors = this._actors;
     for (const r of Object.values(this.front)) {
       const spots = r.inst.spots;
@@ -642,13 +658,26 @@ export class Office {
     const st = {
       index: i, group: g, display: disp, ring, chairPos: new THREE.Vector3(x, 0, z + .64),
       standPos: new THREE.Vector3(x + .95, 0, z + .55), aisleZ: z + 1.75, deskTop: desk.userData.size.y,
-      decor: null, decorKey: '', status: null,
+      decor: null, decorKey: '', status: null, note: null, noteText: '',
       work: null,
       setScreen: (mode, project) => {
         if (mode !== 'work') { disp.material = this.screenMats[mode] || this.screenMats.off; return; }
         st.work ||= new WorkScreen(); st.work.set(workOf(project)); disp.material = st.work.material;
       },
       setStatus: (s) => { st.status = s; ring.material.color.set(STATUS_COLORS[s] || '#8d8a86'); ring.material.opacity = .55; ring.visible = !!s; },
+      // nota do utilizador colada ao canto do monitor
+      setNote: (text = '') => {
+        if (text === st.noteText) return; st.noteText = text;
+        if (st.note) { g.remove(st.note); st.note.material.map.dispose(); st.note.material.dispose(); st.note.geometry.dispose(); st.note = null; }
+        if (!text) return;
+        const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+        x.fillStyle = '#fff27a'; x.fillRect(0, 0, 128, 128); x.fillStyle = 'rgba(120,100,0,.15)'; x.fillRect(0, 0, 128, 16);
+        x.fillStyle = '#4a4012'; x.font = '700 21px "Space Grotesk", sans-serif';
+        let line = '', y = 42; for (const w of text.split(/\s+/)) { if (line && x.measureText(line + ' ' + w).width > 112) { x.fillText(line, 8, y); y += 25; line = w; if (y > 118) break; } else line += (line ? ' ' : '') + w; } if (y <= 118) x.fillText(line, 8, y);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+        st.note = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2), new THREE.MeshBasicMaterial({ map: t }));
+        st.note.position.set(ss.x * .42, desk.userData.size.y + ss.y * .86, -.22 + ss.z / 2 + .012); st.note.rotation.z = -.08; g.add(st.note);
+      },
       setDecor: (type, accent) => {
         const key = `${type}|${accent}`; if (key === st.decorKey) return; st.decorKey = key;
         if (st.decor) g.remove(st.decor); st.decor = null;
@@ -706,7 +735,7 @@ export class Office {
       g.fillStyle = '#efe5d3'; g.fillRect(640, 140, 350, 340);
       g.fillStyle = '#1d1b19'; g.font = '700 28px "Space Grotesk", sans-serif'; g.fillText('Prazos', 662, 182);
       dl.forEach((p, i) => {
-        const y = 230 + i * 50; const days = Math.ceil((p.deadlineTs - Date.now()) / 86400_000);
+        const y = 230 + i * 50; const days = daysTo(p.deadlineTs);
         g.fillStyle = days <= 3 ? '#c8463a' : '#4a4540'; g.font = '600 22px "JetBrains Mono", monospace';
         g.fillText(days < 0 ? 'passou' : days === 0 ? 'hoje' : `${days}d`, 662, y);
         g.fillStyle = '#1d1b19'; g.font = '500 22px "Space Grotesk", sans-serif';

@@ -1,59 +1,14 @@
-// Salas da fila da frente: receção, biblioteca, copa, sala de jogos e ginásio.
+// Salas da fila da frente: receção, biblioteca, copa, sala de jogos, ginásio e terraço (e a de planeamento, atrás).
 // Cada sala é construída em coordenadas locais (x de 0 a W, z de 0 a D, porta para o corredor em z = 0)
 // e devolve: spots (lugares para os trabalhadores, em coordenadas do mundo), tick (animações) e update (dados).
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { piece, loadGLTF } from './assets.js';
+import { loadGLTF } from './assets.js';
+import { Kit, canvasTex, rng, roundRect } from './kit.js';
+import { planeamento } from './planeamento.js';
+import { terraco } from './terraco.js';
 
 export const FRONT_DEPTH = 5.6;
-
-// aleatório previsível (as estantes ficam sempre iguais)
-function rng(seed) { return () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; }
-
-function canvasTex(w, h) {
-  const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
-  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  return { canvas, g: canvas.getContext('2d'), tex };
-}
-
-function roundRect(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
-
-// ajuda a construir uma sala em coordenadas locais
-class Kit {
-  constructor(office, r, group) {
-    this.office = office; this.r = r; this.group = group;
-    this.W = r.x1 - r.x0; this.D = r.z1 - r.z0;
-  }
-  mat(color, o = {}) { return new THREE.MeshStandardMaterial({ color, roughness: .8, ...o }); }
-  add(o, x, y, z, ry = 0) { o.position.set(x, y, z); o.rotation.y = ry; this.group.add(o); return o; }
-  mesh(geo, m, x, y, z, ry = 0) {
-    const o = new THREE.Mesh(geo, m.isMaterial ? m : this.mat(m));
-    o.castShadow = o.receiveShadow = true; return this.add(o, x, y, z, ry);
-  }
-  box(w, h, d, m, x, y, z, ry = 0) { return this.mesh(new THREE.BoxGeometry(w, h, d), m, x, y, z, ry); }
-  cyl(rt, rb, h, m, x, y, z, seg = 16) { return this.mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m, x, y, z); }
-  ball(rad, m, x, y, z, seg = 16) { return this.mesh(new THREE.SphereGeometry(rad, seg, Math.max(8, seg * .7 | 0)), m, x, y, z); }
-  piece(name, x, z, ry = 0, y = 0) { return this.add(piece(name), x, y, z, ry); }
-  world(x, z, y = 0) { return new THREE.Vector3(this.r.x0 + x, y, this.r.z0 + z); }
-  // lugar para um trabalhador (por omissão: de pé, forçado pela sala)
-  spot(x, z, face, extra = {}) { return { pos: this.world(x, z, extra.y || 0), face, mode: 'stand', force: true, ...extra }; }
-  light(color, intensity, dist, x, y, z) {
-    const l = new THREE.PointLight(color, intensity, dist, 1.6); l.position.set(x, y, z); l.userData.base = intensity;
-    this.group.add(l); this.office.lights.push(l); return l;
-  }
-  // ecrã/quadro com textura de canvas (não é afetado pela luz)
-  screen(w, h, cw, ch, x, y, z, ry = 0) {
-    const c = canvasTex(cw, ch);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: c.tex, toneMapped: false }));
-    this.add(m, x, y, z, ry); return { ...c, mesh: m };
-  }
-  floor(draw, size, tile) {
-    const c = canvasTex(size, size); draw(c.g, size);
-    c.tex.wrapS = c.tex.wrapT = THREE.RepeatWrapping; c.tex.repeat.set(this.W / tile, this.D / tile);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(this.W, this.D), new THREE.MeshStandardMaterial({ map: c.tex, roughness: .85 }));
-    m.rotation.x = -Math.PI / 2; m.receiveShadow = true; this.add(m, this.W / 2, .003, this.D / 2);
-  }
-}
 
 // personagem fixa da sala (rececionista)
 async function npc(model) {
@@ -877,7 +832,12 @@ export const FRONT_ROOMS = [
   { id: 'copa', name: 'Copa', width: 5.4, color: '#c8775a', build: copa },
   { id: 'jogos', name: 'Sala de jogos', width: 6.0, color: '#2b2d4a', build: jogos },
   { id: 'ginasio', name: 'Ginásio', width: 6.0, color: '#2a2a2c', build: ginasio },
+  // o terraço é ao ar livre (sem paredes) e estica até à ponta do corredor
+  { id: 'terraco', name: 'Terraço', width: 5.6, color: '#a9c49a', open: true, build: terraco },
 ].map((d) => ({ ...d, depth: FRONT_DEPTH }));
+
+// sala de planeamento: do outro lado do corredor da frente, à direita da coluna de salas (porta em z = profundidade)
+export const PLAN_ROOM = { id: 'planeamento', name: 'Planeamento', width: 6.4, depth: FRONT_DEPTH, color: '#8fa3b8', build: planeamento };
 
 export function buildFrontRoom(office, r, def) {
   const group = new THREE.Group(); group.position.set(r.x0, 0, r.z0); office.lowpoly.add(group);
