@@ -146,10 +146,8 @@ export function terraco(k) {
     { ...k.spot(bx, 1.2, Math.PI), mode: 'interact', force: false, kind: 'energia' },
     { ...k.spot(W / 2 + .75, D - 1.3, 0), mode: 'interact', force: false, kind: 'energia' },
   ];
-  // quando há festa no rio (navio.js), a equipa livre vem para aqui acenar
-  const party = [[-1.9, 1.7], [-.7, 1.9], [.5, 1.7], [1.7, 1.9], [-1.3, 3.1], [1.1, 3.2]].map(([x, z], i) => k.spot(W / 2 + x, z, Math.PI, { mode: 'act', kind: 'festa', act: { clip: i % 2 ? 'cheer' : 'wave', period: 2.6 + i * .3, on: 1.8 } }));
   return {
-    spots, party,
+    spots,
     tick(dt, t) {
       const dark = k.office.day < .35;
       night.visible = dark; bulbM.color.set(dark ? '#ffe2a0' : '#d8cfbd');

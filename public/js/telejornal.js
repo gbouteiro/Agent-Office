@@ -41,10 +41,10 @@ const PLACES = ['da copa', 'do telhado', 'de debaixo da mesa', 'da rotunda', 'da
 export function createTelejornal() {
   const order = NEWS.map((_, i) => i); for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
   order.sort((a, b) => (b === 0) - (a === 0)); // abre com a grande notícia do dia
-  let names = ['O estagiário'], skip = 0, special = null;
+  let names = ['O estagiário'], skip = 0;
   const now = () => performance.now() / 1000 + skip;
   const item = (n) => { const [t, sub, who, move] = NEWS[order[n % order.length]]; return { title: t.replace('{n}', names[n % names.length]), sub, who, move, live: n % 4 === 2, place: PLACES[n % PLACES.length] }; };
-  const at = () => { const t = now(); if (special) { const s = t - special.from; if (s < SEG * 2) return { n: special.n, p: s % SEG, t, it: special.it }; special = null; } const n = Math.floor(t / SEG); return { n, p: t % SEG, t, it: item(n) }; };
+  const at = () => { const t = now(), n = Math.floor(t / SEG); return { n, p: t % SEG, t, it: item(n) }; };
   const font = (g, n, w = 700) => { g.font = `${w} ${n}px "Space Grotesk", sans-serif`; };
   const ell = (g, x, y, rx, ry, c, r = 0) => { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, r, 0, 7); g.fill(); };
 
@@ -133,7 +133,7 @@ export function createTelejornal() {
     g.fillStyle = '#101a33'; g.fillRect(0, 670, W, 50); font(g, 25, 600); g.fillStyle = '#ffd66b'; const strip = Array.from({ length: 6 }, (_, i) => item(n - (n % 6) + 6 + i).title).join('   🐦   ') + '   🐦   ', sw = g.measureText(strip).width; for (let x = -((t * 105) % sw); x < W; x += sw) g.fillText(strip, x, 704);
     // canal, relógio e aviso
     g.fillStyle = 'rgba(10,18,38,.78)'; g.fillRect(40, 26, 300, 46); font(g, 27); g.fillStyle = '#ffd66b'; g.fillText('POMBO TV', 56, 58); g.fillStyle = '#fff'; g.fillText(new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }), 250, 58);
-    font(g, 19, 600); g.fillStyle = 'rgba(255,255,255,.85)'; g.textAlign = 'right'; g.fillText(it.real ? 'esta é mesmo verdade' : 'notícias 100% inventadas', W - 40, 46);
+    font(g, 19, 600); g.fillStyle = 'rgba(255,255,255,.85)'; g.textAlign = 'right'; g.fillText('notícias 100% inventadas', W - 40, 46);
     // cortina entre notícias
     const wipe = p < WIPE ? 1 - p / WIPE : p > SEG - WIPE ? (p - SEG + WIPE) / WIPE : 0;
     if (wipe) { const e = wipe * wipe * (3 - 2 * wipe); g.fillStyle = '#e8692c'; g.fillRect(p < 1 ? W * (1 - e) : 0, 0, W * e, H); g.fillStyle = '#ffd66b'; g.fillRect(p < 1 ? W * (1 - e) - 26 : W * e, 0, 26, H); if (e > .75) { g.globalAlpha = (e - .75) * 4; g.fillStyle = '#fff'; g.textAlign = 'center'; font(g, 110); g.fillText('POMBO TV', W / 2, H / 2 + 20); font(g, 34, 500); g.fillText('as notícias que ninguém pediu', W / 2, H / 2 + 76); } }
@@ -143,11 +143,9 @@ export function createTelejornal() {
   // janela grande
   const dlg = $('#dlg-tv'), cv = $('#tv-canvas'), g = cv.getContext('2d'), live = $('#tv-now'); let last = -1, before = 0;
   const loop = (ms) => { if (!dlg.open) return; requestAnimationFrame(loop); if (ms - before < 30) return; before = ms; draw(g, cv.width); const { n, it } = at(); if (n !== last) { last = n; live.textContent = `${it.title}. ${it.sub}.`; } };
-  const next = () => { special = null; const t = now(); skip += SEG - (t % SEG) + .01; };
+  const next = () => { const t = now(); skip += SEG - (t % SEG) + .01; };
   $('#tv-next').addEventListener('click', next); $('#tv-close').addEventListener('click', () => dlg.close());
-  // interrompe a emissão com uma notícia verdadeira (o navio), em direto, durante dois blocos
-  let flashes = 0; const flash = (it) => { special = { from: now(), n: 10_000 + flashes++, it: { ...it, live: true, real: true } }; };
   // retrato do apresentador, para outros sítios (o dirigível)
   const portrait = (g, x, y, k, t) => { g.save(); g.translate(x, y); g.scale(k, k); pigeon(g, t, t, { live: false }); g.restore(); };
-  return { draw, portrait, flash, next, open() { last = -1; dlg.showModal(); requestAnimationFrame(loop); }, setNames(list) { if (list.length) names = list; } };
+  return { draw, portrait, next, open() { last = -1; dlg.showModal(); requestAnimationFrame(loop); }, setNames(list) { if (list.length) names = list; } };
 }

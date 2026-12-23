@@ -458,7 +458,7 @@ async function readCommits(projects) {
   return out.sort((a, b) => a.ts - b.ts);
 }
 
-// PRs acabados de fundir (o navio). Duas fontes, ambas locais: o ramo principal do GitHub tal como o último pull/fetch o deixou,
+// PRs acabados de fundir (também no dirigível). Duas fontes, ambas locais: o ramo principal do GitHub tal como o último pull/fetch o deixou,
 // e os `gh pr merge` que o Claude correu. Uma fusão feita no site só se vê no pull seguinte.
 const WALK_MAX = 300, mergeCache = new Map();
 // um commit guardado solto (é como chegam num pull pequeno); null se estiver num pacote
@@ -468,11 +468,6 @@ async function readCommitObject(common, hash) {
     return { parents: [...body.slice(0, cut).matchAll(/^parent ([0-9a-f]+)$/gm)].map((m) => m[1]), byGitHub: /^committer GitHub </m.test(body.slice(0, cut)), message: body.slice(cut + 2) };
   } catch { return null; }
 }
-async function ancestorsOf(common, start, stop = new Set()) {
-  const out = new Set(), todo = [start];
-  while (todo.length && out.size < WALK_MAX) { const h = todo.shift(); if (out.has(h) || stop.has(h)) continue; const c = await readCommitObject(common, h); if (!c) continue; out.add(h); todo.push(...c.parents); }
-  return out;
-}
 // PRs entre dois pontos do ramo principal: commit de fusão ("Merge pull request #N") ou commit único ("Título (#N)")
 async function mergedBetween(common, from, to) {
   const key = from + to; if (mergeCache.has(key)) return mergeCache.get(key);
@@ -480,8 +475,8 @@ async function mergedBetween(common, from, to) {
   for (let h = to, i = 0; h && h !== from && i < WALK_MAX; i++) {
     const c = await readCommitObject(common, h); if (!c) break;
     const [head, ...rest] = c.message.split('\n'), m = /^Merge pull request #(\d+) from \S+/.exec(head), one = !m && c.byGitHub && /^(.+) \(#(\d+)\)$/.exec(head);
-    if (m && c.parents[1]) out.push({ number: +m[1], title: clip(rest.find((l) => l.trim()) || '', 90), commits: (await ancestorsOf(common, c.parents[1], await ancestorsOf(common, c.parents[0]))).size || 1 });
-    else if (one) out.push({ number: +one[2], title: clip(one[1], 90), commits: 1 });
+    if (m) out.push({ number: +m[1], title: clip(rest.find((l) => l.trim()) || '', 90) });
+    else if (one) out.push({ number: +one[2], title: clip(one[1], 90) });
     h = c.parents[0];
   }
   mergeCache.set(key, out); return out;
@@ -493,14 +488,14 @@ async function readMerges(projects, sessions) {
     const common = await fsp.readFile(path.join(git, 'commondir'), 'utf8').then((t) => path.resolve(git, t.trim()), () => git); if (seen.has(common)) continue; seen.add(common);
     const head = await fsp.readFile(path.join(common, 'refs', 'remotes', 'origin', 'HEAD'), 'utf8').catch(() => ''), known = /^ref: refs\/remotes\/origin\/([\w./-]+)$/.exec(head.trim())?.[1];
     for (const branch of known && !known.includes('..') ? [known] : ['main', 'master']) {
-      // só os últimos três: um pull depois de férias não lança uma frota
+      // só os últimos três: um pull depois de férias não enche o céu
       const found = []; for (const l of await readReflog(path.join(common, 'logs', 'refs', 'remotes', 'origin', branch))) if (!/^0+$/.test(l.from)) for (const m of (await mergedBetween(common, l.from, l.to)).slice(0, 3).reverse()) found.push({ ...m, ts: l.ts });
       for (const m of found.slice(-3)) out.set(`${p.id}#${m.number}`, { id: `${p.id}#${m.number}`, projectId: p.id, ...m });
     }
   }
   for (const s of sessions) for (const m of s.merges) {
     const projectId = 'cc-' + shortHash(s.cwd || s.folder), id = `${projectId}#${m.number}`;
-    if (Date.now() - m.ts < COMMIT_SHOW && !out.has(id)) out.set(id, { id, projectId, number: m.number, title: '', commits: 0, ts: m.ts });
+    if (Date.now() - m.ts < COMMIT_SHOW && !out.has(id)) out.set(id, { id, projectId, number: m.number, title: '', ts: m.ts });
   }
   return [...out.values()].sort((a, b) => a.ts - b.ts);
 }
@@ -865,10 +860,10 @@ function recentCommits(projects) {
   const n = Math.floor(Date.now() / 90_000), demo = ['Carrinho guarda os produtos', 'Corrige o total com IVA', 'Pagamentos em modo de teste', 'Imagens mais leves na página de produto'];
   return onlyVisible(projects, data.settings.demo ? [{ id: 'demo' + n, projectId: 'demo-loja', title: demo[n % demo.length], ts: n * 90_000 }] : lastScan.commits || []);
 }
-// PRs fundidos (o navio); na demonstração há um por hora
+// PRs fundidos (o dirigível); na demonstração há um por hora
 function recentMerges(projects) {
   const n = Math.floor(Date.now() / 3600_000);
-  return onlyVisible(projects, data.settings.demo ? [{ id: 'demo-pr' + n, projectId: 'demo-loja', number: 10 + n % 90, title: 'Pagamentos com MB Way', commits: 7, ts: n * 3600_000 }] : lastScan.merges || []);
+  return onlyVisible(projects, data.settings.demo ? [{ id: 'demo-pr' + n, projectId: 'demo-loja', number: 10 + n % 90, title: 'Pagamentos com MB Way', ts: n * 3600_000 }] : lastScan.merges || []);
 }
 function onlyVisible(projects, list) {
   return list.flatMap((c) => { const p = projects.find((x) => x.id === c.projectId); return p && !p.hidden ? [{ ...c, project: p.displayName }] : []; });

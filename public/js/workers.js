@@ -390,7 +390,7 @@ export class Worker {
     if (this.mode === 'walk' && this.path.length) {
       const next = this.path[0]; const pos = this.group.position;
       const d = next.clone().sub(pos); d.y = 0; const dist = d.length();
-      const step = this.speed * (this.spot?.kind === 'festa' ? 2.2 : 1) * dt; // para a festa no terraço vai-se a correr
+      const step = this.speed * dt;
       if (dist <= step) { pos.copy(next); this.path.shift(); }
       else { pos.addScaledVector(d.normalize(), step); }
       if (dist > .01) { const ang = Math.atan2(d.x, d.z); this.group.rotation.y = lerpAngle(this.group.rotation.y, ang, Math.min(1, dt * 10)); }
