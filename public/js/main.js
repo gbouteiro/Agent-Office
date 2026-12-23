@@ -262,6 +262,14 @@ function breakSpots(pausedIds, taken = []) {
   return out;
 }
 
+// os que ainda não passaram: cada commit e cada PR só é festejado uma vez, mesmo que se recarregue a página ou se reinicie o servidor
+const shownHere = new Set();
+function unseen(key, list) {
+  const old = store.get(key, []), fresh = list.filter((x) => !old.includes(x.id) && !shownHere.has(x.id));
+  if (fresh.length) { for (const x of fresh) shownHere.add(x.id); store.set(key, [...old, ...fresh.map((x) => x.id)].slice(-200)); }
+  return fresh;
+}
+
 let applyQueue = Promise.resolve(), liveState = null;
 function applyState(st) {
   if (!st.replay) {
@@ -343,15 +351,11 @@ async function doApply(st) {
   cat.group.visible = st.settings.pet !== false;
   const waiting = shown.filter((p) => p.attention === 'permission').sort((a, b) => a.attentionSince - b.attentionSince)[0], ww = waiting && workers.get(waiting.id);
   cat.setWaiting(ww?.target ? { id: waiting.id, name: ww.look.name, pos: ww.target.pos } : null);
-  // commits novos: passa o dirigível (e um aviso curto, menos a meio de um pomodoro)
+  // commit novo: passa o dirigível (e um aviso curto, menos a meio de um pomodoro). PR fundido: lança-se um navio
   if (!st.replay) {
-    const commits = blimp.update(st.commits.map((c) => { const p = st.projects.find((x) => x.id === c.projectId); return { ...c, color: look(p).accent || look(p).shirt }; }));
+    const paint = (x) => { const p = st.projects.find((q) => q.id === x.projectId); return { ...x, color: look(p).accent || look(p).shirt }; };
+    const commits = unseen('commits', st.commits); blimp.add(commits.map(paint)); ship.add(unseen('navios', st.merges).map(paint));
     if (commits.length && !pomodoro.focus) toast(`Commit em ${commits.at(-1).project}: ${commits.at(-1).title}`);
-  }
-  // PR fundido: lança-se um navio. Os já vistos ficam guardados, para não repetir ao recarregar a página
-  if (!st.replay && st.merges.length) {
-    const seen = store.get('navios', []), fresh = st.merges.filter((m) => !seen.includes(m.id));
-    if (fresh.length) { store.set('navios', [...seen, ...fresh.map((m) => m.id)].slice(-30)); ship.add(fresh.map((m) => { const p = st.projects.find((x) => x.id === m.projectId); return { ...m, color: look(p).accent || look(p).shirt }; })); }
   }
   // muito tempo seguido: uma piza e um lembrete, uma vez por cada 90 minutos (nunca a meio de um pomodoro)
   if (!st.replay && !pomodoro.focus && pizza.check(st.settings.breaks === false ? null : st.marathon)) toast(`Estás nisto há ${lasted(Date.now() - st.marathon.since)}. Chegou uma piza à receção.`);

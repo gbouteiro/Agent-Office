@@ -8,7 +8,7 @@ const CREAM = '#fbf6ee', INK = '#1d1b19';
 export class Blimp {
   // portrait(g, x, y, escala, t): desenha o pombo da Pombo TV
   constructor(scene, portrait) {
-    this.portrait = portrait; this.queue = []; this.seen = null; this.now = null; this.t = 0;
+    this.portrait = portrait; this.queue = []; this.now = null; this.t = 0;
     const g = this.group = new THREE.Group(); g.visible = false; scene.add(g);
     const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .6, ...o }), add = (p, geo, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); p.add(o); return o; };
     const skin = M('#efe6d6'), dark = M('#2b2f38'); this.paint = M('#d9774b');
@@ -25,11 +25,9 @@ export class Blimp {
     const geo = new THREE.PlaneGeometry(PW, PH, 32, 10), pos = geo.attributes.position; for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i); pos.setZ(i, R * Math.sqrt(1 - (x / A) ** 2 - (y / R) ** 2) + .03); }
     this.face = canvasTex(1480, 370); const pm = new THREE.MeshBasicMaterial({ map: this.face.tex, toneMapped: false }); add(g, geo, pm); add(g, geo, pm).rotation.y = Math.PI;
   }
-  // commits recentes do servidor; os que já lá estavam ao abrir a página não contam. Devolve os novos.
-  update(commits) {
-    const first = !this.seen; this.seen ||= new Set(); const fresh = commits.filter((c) => !this.seen.has(c.id)); for (const c of fresh) this.seen.add(c.id);
-    if (first) return []; for (const c of fresh) { const same = this.queue.find((q) => q.projectId === c.projectId); if (same) Object.assign(same, c, { more: same.more + 1 }); else this.queue.push({ ...c, more: 0 }); }
-    return fresh;
+  // commits novos, cada um uma só vez; os seguidos do mesmo projeto juntam-se num voo
+  add(commits) {
+    for (const c of commits) { const same = this.queue.find((q) => q.projectId === c.projectId); if (same) Object.assign(same, c, { more: same.more + 1 }); else this.queue.push({ ...c, more: 0 }); }
   }
   draw(c) {
     const { g, tex } = this.face, W = 1480, H = 370, font = (n, w = 700) => { g.font = `${w} ${n}px "Space Grotesk", sans-serif`; };
