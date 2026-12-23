@@ -12,6 +12,7 @@ import { createArquivo } from './arquivo.js';
 import { createTelejornal } from './telejornal.js';
 import { createRoda, wheelItems } from './roda.js';
 import { Pizza, lasted } from './pizza.js';
+import { Blimp } from './dirigivel.js';
 import { $, esc, api, store, toast, fmtTokens } from './ui.js';
 import { createAgenda } from './agenda.js';
 import { createRitmo } from './ritmo.js';
@@ -70,7 +71,7 @@ const office = new Office(scene);
 office.actors = () => [...workers.values()].map((w) => ({ pos: w.group.position, still: w.mode !== 'walk' }));
 Worker.route = (from, to) => office.route(from, to);
 const cat = new Cat(scene, office);
-const tv = office.tv = createTelejornal(), pizza = new Pizza(scene, office);
+const tv = office.tv = createTelejornal(), pizza = new Pizza(scene, office), blimp = new Blimp(scene, tv.portrait);
 const world = new World(scene), sky = { stormy: false, clearedAt: 0 };
 let weather = { kind: 'limpo', why: '' };
 
@@ -339,6 +340,11 @@ async function doApply(st) {
   cat.group.visible = st.settings.pet !== false;
   const waiting = shown.filter((p) => p.attention === 'permission').sort((a, b) => a.attentionSince - b.attentionSince)[0], ww = waiting && workers.get(waiting.id);
   cat.setWaiting(ww?.target ? { id: waiting.id, name: ww.look.name, pos: ww.target.pos } : null);
+  // commits novos: passa o dirigível (e um aviso curto, menos a meio de um pomodoro)
+  if (!st.replay) {
+    const commits = blimp.update(st.commits.map((c) => { const p = st.projects.find((x) => x.id === c.projectId); return { ...c, color: look(p).accent || look(p).shirt }; }));
+    if (commits.length && !pomodoro.focus) toast(`Commit em ${commits.at(-1).project}: ${commits.at(-1).title}`);
+  }
   // muito tempo seguido: uma piza e um lembrete, uma vez por cada 90 minutos (nunca a meio de um pomodoro)
   if (!st.replay && !pomodoro.focus && pizza.check(st.settings.breaks === false ? null : st.marathon)) toast(`Estás nisto há ${lasted(Date.now() - st.marathon.since)}. Chegou uma piza à receção.`);
   if (!st.replay) firstApply = false;
@@ -1050,6 +1056,7 @@ const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) =>
 const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectObject(x.object, true).length && (x.action !== 'projeto' || x.id)); return h; };
 const hitTower = () => (world.on ? ray.intersectObjects(world.hits, false)[0] : null); // só conta se nada do escritório estiver à frente
 const officeInFront = (hit) => ray.intersectObject(office.root, true).some((x) => x.distance < hit.distance);
+const hitBlimp = () => blimp.group.visible && ray.intersectObject(blimp.group, true).length > 0;
 const hitCat = () => cat.group.visible && ray.intersectObject(cat.hit, false).length > 0;
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -1076,7 +1083,7 @@ addEventListener('pointermove', (e) => {
     }
     return;
   }
-  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitBlimp() || hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
 });
 addEventListener('pointerup', async (e) => {
   const d = dragging; dragging = null;
@@ -1102,6 +1109,7 @@ addEventListener('pointerup', async (e) => {
   setNdc(e);
   const h = hitWorker();
   if (h) return select(h.object.userData.workerId, false);
+  if (hitBlimp()) return select(blimp.now.projectId);
   if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
   const hs = hitHotspot();
   if (hs?.action === 'projeto') return select(hs.id, false);
@@ -1143,7 +1151,7 @@ renderer.setAnimationLoop(() => {
   else { scene.fog.color.set('#2a2622'); scene.fog.near = 42; scene.fog.far = 85; }
   const speed = replay.on ? 3 : 1;
   for (const w of workers.values()) w.update(dt * speed);
-  cat.update(dt); pizza.update(dt);
+  cat.update(dt); pizza.update(dt); blimp.tick(dt, camera);
   office.tickScreens(dt);
   if (ambient.ready) {
     const copa = office.frontRoom('copa');
@@ -1173,5 +1181,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, blimp, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();

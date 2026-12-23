@@ -426,3 +426,5 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
 .roda i { position: absolute; left: 50%; top: -10px; margin-left: -12px; border: 12px solid transparent; border-top: 24px solid var(--ink); border-bottom: 0; z-index: 1; } #roda-out { text-align: center; min-height: 66px; margin: 16px 0 0; line-height: 1.45; } #roda-out b { font-size: 18px; }
 .pizza-tag { font: 600 12px var(--sans); color: var(--ink); background: var(--paper); border: 2px solid #d8432f; border-radius: 10px; padding: 7px 10px; max-width: 190px; cursor: pointer; pointer-events: auto; box-shadow: 0 6px 14px -6px rgba(0, 0, 0, .4); }
 .cinema .pizza-tag, .walking .pizza-tag { visibility: hidden; }
+/* enquanto passa o dirigível, as etiquetas apagam-se para se ler a mensagem (os pedidos de autorização ficam) */
+.label, .room-sign, .rack-tag { transition: opacity .5s; } .blimp .label:not(.alert), .blimp .room-sign:not(:hover, :focus-visible), .blimp .rack-tag { opacity: .15; }

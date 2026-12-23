@@ -422,6 +422,36 @@ function resumedAt(s) {
   const slots = [...s.slots].sort((a, b) => b - a), i = slots.findIndex((v, k) => k + 1 < slots.length && (v - slots[k + 1]) * SLOT_MS >= RESUME_GAP);
   return i < 0 ? null : { ts: slots[i] * SLOT_MS, from: slots[i + 1] * SLOT_MS };
 }
+// Commits acabados de fazer, lidos do registo que o próprio Git mantém (.git/logs/HEAD). Só leitura: nunca se corre o git.
+// Do registo só saem a mensagem cortada, a hora e o início do hash; o nome e o email ficam por ler.
+const COMMIT_SHOW = 15 * 60_000, REFLOG_TAIL = 16 * 1024;
+async function gitLogOf(cwd) {
+  if (!path.isAbsolute(cwd)) return '';
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    const git = path.join(dir, '.git');
+    try {
+      if ((await fsp.stat(git)).isDirectory()) return path.join(git, 'logs', 'HEAD');
+      const m = /^gitdir:\s*(.+)$/m.exec(await fsp.readFile(git, 'utf8')); // worktree
+      return m ? path.join(path.resolve(dir, m[1].trim()), 'logs', 'HEAD') : '';
+    } catch { if (path.dirname(dir) === dir) return ''; }
+  }
+}
+async function readCommits(projects) {
+  const now = Date.now(), logs = new Set(), out = [];
+  for (const p of [...projects].sort((a, b) => b.lastActivity - a.lastActivity)) {
+    const file = await gitLogOf(p.path); if (!file || logs.has(file)) continue; logs.add(file);
+    let fh; try {
+      fh = await fsp.open(file, 'r'); const { size, mtimeMs } = await fh.stat(); if (now - mtimeMs > COMMIT_SHOW) continue;
+      const buf = Buffer.alloc(Math.min(size, REFLOG_TAIL)); await fh.read(buf, 0, buf.length, size - buf.length);
+      for (const line of buf.toString('utf8').split('\n')) {
+        const m = /^[0-9a-f]+ ([0-9a-f]{40,64}) .*> (\d+) [+-]\d{4}\tcommit(?: \((?:initial|merge)\))?: (.+)$/.exec(line);
+        if (m && now - m[2] * 1000 < COMMIT_SHOW) out.push({ id: m[1].slice(0, 12), projectId: p.id, title: clip(m[3], 90), ts: m[2] * 1000 });
+      }
+    } catch { /* sem registo: repositório novo ou sem commits */ } finally { await fh?.close(); }
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+}
+
 // sessões guardadas, a partir de `cutoff` (0 = todas); as já lidas vêm da cache
 async function readSessions(root, cutoff) {
   const projDir = path.join(root, 'projects'), sessions = [];
@@ -518,7 +548,7 @@ async function scanClaudeCode() {
       activeMinutes: Math.round(activeMs / 60_000), prompts,
     });
   }
-  return { ok: true, root, projects, sessions };
+  return { ok: true, root, projects, sessions, commits: await readCommits(projects) };
 }
 
 // ------------------------------------------------------- modo demonstração
@@ -774,6 +804,13 @@ function marathon(projects) {
   const i = list.findIndex((ts, k) => ts - (list[k + 1] || 0) > BREAK_MS); return { since: list[i] };
 }
 
+// commits dos projetos à vista (o dirigível); na demonstração há um por minuto e meio
+function recentCommits(projects) {
+  const n = Math.floor(Date.now() / 90_000), demo = ['Carrinho guarda os produtos', 'Corrige o total com IVA', 'Pagamentos em modo de teste', 'Imagens mais leves na página de produto'];
+  const list = data.settings.demo ? [{ id: 'demo' + n, projectId: 'demo-loja', title: demo[n % demo.length], ts: n * 90_000 }] : lastScan.commits || [];
+  return list.flatMap((c) => { const p = projects.find((x) => x.id === c.projectId); return p && !p.hidden ? [{ ...c, project: p.displayName }] : []; });
+}
+
 // arquivo: a que projeto pertence cada conversa recente, da mais nova para a mais antiga (as gavetas da parede)
 function archiveStats(projects) {
   const visible = new Set(projects.filter((p) => !p.hidden).map((p) => p.id));
@@ -893,7 +930,7 @@ function buildState() {
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all), commits: recentCommits(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -974,7 +1011,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: st.commits.map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);

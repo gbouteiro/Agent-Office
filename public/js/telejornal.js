@@ -145,5 +145,7 @@ export function createTelejornal() {
   const loop = (ms) => { if (!dlg.open) return; requestAnimationFrame(loop); if (ms - before < 30) return; before = ms; draw(g, cv.width); const { n, it } = at(); if (n !== last) { last = n; live.textContent = `${it.title}. ${it.sub}.`; } };
   const next = () => { const t = now(); skip += SEG - (t % SEG) + .01; };
   $('#tv-next').addEventListener('click', next); $('#tv-close').addEventListener('click', () => dlg.close());
-  return { draw, next, open() { last = -1; dlg.showModal(); requestAnimationFrame(loop); }, setNames(list) { if (list.length) names = list; } };
+  // retrato do apresentador, para outros sítios (o dirigível)
+  const portrait = (g, x, y, k, t) => { g.save(); g.translate(x, y); g.scale(k, k); pigeon(g, t, t, { live: false }); g.restore(); };
+  return { draw, portrait, next, open() { last = -1; dlg.showModal(); requestAnimationFrame(loop); }, setNames(list) { if (list.length) names = list; } };
 }
