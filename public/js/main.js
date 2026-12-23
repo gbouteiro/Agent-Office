@@ -8,6 +8,7 @@ import { Cat } from './cat.js';
 import { seasonFor, SEASON_LABELS } from './season.js';
 import { daysTo } from './prazos.js';
 import { createEnergia } from './energia.js';
+import { Gull } from './gaivota.js';
 import { createArquivo } from './arquivo.js';
 import { createTelejornal } from './telejornal.js';
 import { createRoda, wheelItems } from './roda.js';
@@ -74,7 +75,7 @@ const office = new Office(scene);
 office.actors = () => [...workers.values()].map((w) => ({ pos: w.group.position, still: w.mode !== 'walk' }));
 Worker.route = (from, to) => office.route(from, to);
 const cat = new Cat(scene, office);
-const tv = office.tv = createTelejornal(), pizza = new Pizza(scene, office), blimp = new Blimp(scene, tv.portrait);
+const tv = office.tv = createTelejornal(), pizza = new Pizza(scene, office), gull = new Gull(scene, office, pizza), blimp = new Blimp(scene, tv.portrait);
 const world = new World(scene), sky = { stormy: false, clearedAt: 0 };
 let weather = { kind: 'limpo', why: '' };
 
@@ -101,7 +102,7 @@ let stationByKey = new Map();
 let selected = null, focusId = null;
 let showHidden = false;
 let specKey = '', zonesKey = '';
-const seenCompletion = new Map(), prevAttention = new Map(), prevError = new Map(), prevStuck = new Map();
+const seenCompletion = new Map(), prevAttention = new Map(), prevError = new Map(), prevStuck = new Map(), prevClash = new Map();
 let firstApply = true;
 
 // aparência por omissão estável: os nomes não mudam quando aparecem projetos novos
@@ -423,6 +424,8 @@ function reactTo(p, w) {
   const stuck = p.stuck?.kind || '';
   if (!firstApply && stuck && stuck !== prevStuck.get(p.id)) notify(name, stuckText(p), 'error', p.id);
   prevStuck.set(p.id, stuck);
+  if (!firstApply && p.clash && p.clash !== prevClash.get(p.id)) { const msg = `Duas sessões estão a mexer em ${p.clash}.`; notify(name, msg, 'error', p.id); toast(msg); }
+  prevClash.set(p.id, p.clash || '');
 }
 const stuckText = (p) => p.stuck.kind === 'error'
   ? `Parece encalhado: o mesmo erro (${p.stuck.tool}) já apareceu ${p.stuck.n} vezes.`
@@ -510,6 +513,7 @@ function badgesFor(p) {
   const out = [];
   if (p.attention === 'permission') out.push(`<span class="chip attn">✋ precisa de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}</span>`);
   else if (p.attention === 'reply') out.push('<span class="chip reply">💬 à tua espera</span>');
+  if (p.clash) out.push(`<span class="chip stuck">🔧 duas sessões em ${esc(p.clash)}</span>`);
   if (p.stuck) out.push(`<span class="chip stuck">${p.stuck.kind === 'error' ? `🔁 mesmo erro ${p.stuck.n}×` : `⚠ encalhado há ${Worker.waited(p.stuck.since)}`}</span>`);
   else if (p.lastError) out.push('<span class="chip err">! erro</span>');
   if (p.note) out.push(`<span class="chip" title="${esc(p.note)}">📌 nota</span>`);
@@ -713,6 +717,7 @@ function renderDrawer() {
   if (p.attention === 'permission') notes.push(['attn', `<b>À espera de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}.</b> O Claude Code fez uma pergunta ou pediu uma autorização. Vai ao terminal ou à app.`]);
   else if (p.attention === 'reply') notes.push(['reply', '<b>Terminou a resposta</b> e está à espera da tua próxima mensagem.']);
   if (p.stuck) notes.push(['stuck', esc(stuckText(p)) + ' Vale a pena ir ver a sessão.']);
+  if (p.clash) notes.push(['stuck', `<b>Duas sessões estão a mexer em ${esc(p.clash)}.</b> Uma pode apagar o trabalho da outra: deixa uma acabar primeiro.`]);
   if (p.lastError) notes.push(['err', `<b>Um comando falhou</b> (${esc(p.lastError.tool)}) ${ago(p.lastError.ts)}.`]);
   if (p.subagents) notes.push(['info', `${p.subagents} subagente${p.subagents > 1 ? 's' : ''} a trabalhar em paralelo.`]);
   $('#d-alerts').innerHTML = notes.map(([k, t]) => `<p class="alert ${k}">${t}</p>`).join('');
@@ -982,7 +987,7 @@ const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name}, ${STATUS_LABELS[p.status].toLowerCase()}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Chamar a gaivota', () => { if (!gull.come()) toast('A gaivota já anda por aí.'); }], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });
@@ -1060,6 +1065,7 @@ const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectOb
 const hitTower = () => (world.on ? ray.intersectObjects(world.hits, false)[0] : null); // só conta se nada do escritório estiver à frente
 const officeInFront = (hit) => ray.intersectObject(office.root, true).some((x) => x.distance < hit.distance);
 const hitBlimp = () => blimp.group.visible && ray.intersectObject(blimp.group, true).length > 0;
+const hitGull = () => gull.state === 'perch' && ray.intersectObject(gull.hit, false).length > 0;
 const hitCat = () => cat.group.visible && ray.intersectObject(cat.hit, false).length > 0;
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -1086,7 +1092,7 @@ addEventListener('pointermove', (e) => {
     }
     return;
   }
-  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitBlimp() || hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitBlimp() || hitGull() || hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
 });
 addEventListener('pointerup', async (e) => {
   const d = dragging; dragging = null;
@@ -1113,6 +1119,7 @@ addEventListener('pointerup', async (e) => {
   const h = hitWorker();
   if (h) return select(h.object.userData.workerId, false);
   if (hitBlimp()) return select(blimp.now.projectId);
+  if (hitGull()) { gull.scare(); return; }
   if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
   const hs = hitHotspot();
   if (hs?.action === 'projeto') return select(hs.id, false);
@@ -1154,7 +1161,7 @@ renderer.setAnimationLoop(() => {
   else { scene.fog.color.set('#2a2622'); scene.fog.near = 42; scene.fog.far = 85; }
   const speed = replay.on ? 3 : 1;
   for (const w of workers.values()) w.update(dt * speed);
-  cat.update(dt); pizza.update(dt); blimp.tick(dt, camera);
+  cat.update(dt); pizza.update(dt); gull.update(dt); blimp.tick(dt, camera);
   office.tickScreens(dt);
   if (ambient.ready) {
     const copa = office.frontRoom('copa');
@@ -1184,5 +1191,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, blimp, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, gull, blimp, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();

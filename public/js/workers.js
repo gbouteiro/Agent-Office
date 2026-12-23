@@ -337,6 +337,7 @@ export class Worker {
     if (p.attention === 'permission') b = ['attn', `✋ Precisa de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}`];
     else if (p.stuck?.kind === 'error') b = ['stuck', `🔁 Mesmo erro ${p.stuck.n}×`];
     else if (p.stuck) b = ['stuck', `⚠ Encalhado há ${Worker.waited(p.stuck.since)}`];
+    else if (p.clash) b = ['due', `🔧 Duas sessões em ${p.clash}`];
     else if (this.spot?.kind === 'ginasio' && p.checks?.running) b = ['check', `🏋 A correr: ${p.checks.running.kind}`];
     else if (this.spot?.kind === 'ginasio' && p.checks?.last) { const c = p.checks.last; b = c.ok === null ? ['check', `🏋 ${c.kind}: acabou`] : c.ok ? ['pass', `✓ ${c.kind}: passou`] : ['err', `✗ ${c.kind}: falhou`]; }
     else if (this.spot?.kind === 'arquivo' && p.resumed) b = ['check', `📁 Retomou a conversa de ${new Date(p.resumed.from).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' })}`];

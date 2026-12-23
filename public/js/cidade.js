@@ -228,17 +228,46 @@ export function buildHill(w, rand, gate) {
   const band = (d0, y0, d1, y1, color) => { for (let i = 0; i < N; i++) { const a = P(i, d1, y1), b = P(i + 1, d1, y1); B.face([a, b, P(i + 1, d0, y0), P(i, d0, y0)], color === 'relva' ? tint(a) : typeof color === 'function' ? color(i) : color); } };
   for (let i = 0; i < N; i++) B.face([P(i, -1.9, -.53), P(i + 1, -1.9, -.53), [w.cx, -.53, w.cz]], '#aac270');
   for (let i = 1; i < TERRACES.length; i++) { const [d0, y0] = TERRACES[i - 1], [d1, y1, wall] = TERRACES[i]; if (wall) band(d0, y0, d1, y1, (k) => (k % 2 ? '#d9cdb4' : '#cfc2a8')); else { const m = (d0 + d1) / 2, y = (y0 + y1) / 2; band(d0, y0, m, y, 'relva'); band(m, y, d1, y1, 'relva'); } }
+  // muretes caiados na beira de cada socalco e caminho de saibro por trás
+  const strip = (a, b, color, up = .03) => band(a, hillY(a) + up, b, hillY(b) + up, color);
+  for (const d of [3.1, 6.3, 9.9]) { strip(d - 1.02, d - .94, '#cbbd9c', .05); strip(d - .94, d - .22, (i) => (i % 2 ? '#eadfc6' : '#e5d9be'), .04); band(d - .2, hillY(d) + .3, d + .06, hillY(d) + .3, LIME); band(d + .06, hillY(d) + .3, d + .06, hillY(d) - .05, STONE); band(d - .2, hillY(d), d - .2, hillY(d) + .3, STONE); }
+  // escadarias, do passeio à avenida
+  const stairs = [-.5, -.17, -.83, .5].map((k) => k * Math.PI), LINE = [[-.1, -.5], [3.1, -2.84], [6.3, -5.54], [9.9, -9.06], [10.95, VALLEY + .06]];
+  const lineY = (d) => { const i = Math.max(1, LINE.findIndex(([x]) => d <= x)), [a, y0] = LINE[i - 1], [b, y1] = LINE[i]; return y0 + (y1 - y0) * (d - a) / (b - a); };
+  for (const a of stairs) {
+    const at = (d) => { const p = w.around(a, d); return V(p.x, lineY(d), p.z); }, o = at(1).sub(at(0)), ry = Math.atan2(o.x, o.z), side = V(Math.cos(ry), 0, -Math.sin(ry));
+    for (let d = 0, i = 0; d < 10.9; d += .3, i++) { const p = at(d); B.place(p.x, p.y - 1.1, p.z, ry); B.box(1.5, 1.1, .32, i % 2 ? '#f3ecdc' : '#e4dac4'); }
+    B.place(); for (let i = 1; i < LINE.length; i++) for (const s of [-1, 1]) { const p = at(LINE[i - 1][0]).addScaledVector(side, s * .84), q = at(LINE[i][0]).addScaledVector(side, s * .84); B.beam(p.setY(p.y - .1), q.setY(q.y - .1), .2, LIME, .95); }
+  }
+  const nearStairs = (p, r = 1.3) => stairs.some((a) => [.5, 4.5, 8.5].some((d) => { const q = w.around(a, d), n = w.around(a, d + 1), k = Math.hypot(n.x - q.x, n.z - q.z); return Math.abs(((p.x - q.x) * (n.z - q.z) - (p.z - q.z) * (n.x - q.x)) / k) < r && (p.x - w.cx) * (q.x - w.cx) + (p.z - w.cz) * (q.z - w.cz) > 0; }));
   // passeio de calçada com lista preta, e balaustrada aberta em frente ao funicular
   band(-1.9, -.53, -1.6, -.52, '#6b6a70'); band(-1.6, -.52, -.55, -.52, (i) => (i % 6 < 3 ? '#efeadd' : '#e2dccb')); band(-.55, -.52, -.1, -.52, '#6b6a70'); band(-.1, -.52, 0, -.53, STONE);
-  const open = (p) => p.x < w.b.xMin && Math.abs(p.z - gate) < 1.4;
+  const atGate = (p, r) => p.x < w.b.xMin && Math.abs(p.z - gate) < r, open = (p) => atGate(p, 1.4) || nearStairs(p, .85);
   for (let i = 0; i < N * 2; i++) { const a = i / 2, p = P(a, -.12, -.5), q = P(a + .5, -.12, -.5); if (open(p) || open(q)) continue; B.place(); if (i % 12 === 0) B.box(.26, .62, .26, LIME, p.x, p.y, p.z); else B.box(.09, .4, .09, LIME, p.x, p.y, p.z); B.beam(p.clone().setY(-.07), q.clone().setY(-.07), .2, WHITE, .09); }
   // avenida: passeios, faixa de rodagem, carris e traços
   const R = w.ringD, y = VALLEY; band(R - 1.9, y + .02, R - 1.2, y + .07, '#e4decf'); band(R - 1.2, y + .05, R + 1.2, y + .05, '#7d7e86'); band(R + 1.2, y + .07, R + 1.9, y + .07, '#e4decf');
   for (const d of [-.75, -.33]) band(R + d, y + .065, R + d + .07, y + .065, '#c9ccd2'); for (let i = 0; i < N; i += 2) B.face([P(i + 1.1, R + .04, y + .066), P(i, R + .04, y + .066), P(i, R + .12, y + .066), P(i + 1.1, R + .12, y + .066)], '#f2efe6');
+  // do lado de lá da avenida: calçada com losangos e, à frente, canteiros de relva com sebe
+  const flat = (i, d, up) => { const p = P(i, d, 0); return p.setY(groundY(w, p.x, p.z) + up); }, patch = (i, n, a, b, up, color) => B.face([flat(i, b, up), flat(i + n, b, up), flat(i + n, a, up), flat(i, a, up)], color);
+  for (let i = 0; i < N; i++) for (let j = 0; j < 3; j++) patch(i, 1, 14.9 + j * 1.55, 16.45 + j * 1.55, .035, (i + j) % 2 ? '#eae4d6' : '#dcd4c3');
+  const front = (i) => A(i) > Math.PI * 1.2 && A(i) < Math.PI * 1.96, beds = [];
+  for (let i = 0; i < N; i++) if (front(i) && i % 9 < 7 && Math.abs(i + .5 - N * .845) > 3) { patch(i, 1, 16, 19.2, .07, tint(P(i, 17, VALLEY))); for (const d of [16, 19.2]) { const p = flat(i, d, .05), q = flat(i + 1, d, .05); B.place(); B.beam(p, q, .26, '#6f9a52', .34); } if (i % 9 === 3) beds.push(flat(i + .5, 17.6, .03)); }
+
+  // plantações em sectores: alfazema no socalco do meio, vinha no de baixo
+  const lavender = [], vines = [], posts = [], LAV = [[-.42, -.24], [-.94, -.88], [.1, .42], [.62, .9]], VINE = [[-.78, -.55], [-.12, .3], [.56, .86]], within = (a, l) => l.some(([x, y]) => { const k = ((a / Math.PI + 1) % 2 + 2) % 2 - 1; return k > x && k < y; });
+  const rows = (list, spans, ds, gap) => { for (const d of ds) { const n = Math.round(w.perimeter(d) / gap); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, p = w.around(a, d); if (within(a, spans) && !nearStairs(p) && !atGate(p, 2.4)) list.push(V(p.x, hillY(d) - .02, p.z)); } } };
+  rows(lavender, LAV, [3.75, 4.25, 4.75], .5); rows(vines, VINE, [7.05, 7.75, 8.45], .72);
+
+  // bancos e candeeiros ao longo dos caminhos
+  for (const [d, gap] of [[2.2, 9], [5.4, 11], [9, 13]]) { const n = Math.round(w.perimeter(d) / gap); for (let i = 0; i < n; i++) { const a = (i + .5) / n * Math.PI * 2, p = w.around(a, d), q = w.around(a, d + 1); if (nearStairs(p, 1.6) || atGate(p, 2.6)) continue; if (i % 2) posts.push(V(p.x, hillY(d) - .05, p.z)); else { B.place(p.x, hillY(d) - .04, p.z, Math.atan2(q.x - p.x, q.z - p.z)); B.box(1.1, .07, .34, '#a5713f', 0, .3, 0); B.box(1.1, .3, .06, '#a5713f', 0, .42, -.18); for (const s of [-1, 1]) B.box(.07, .34, .3, '#3d4250', s * .42, 0, 0); } } }
+  // quiosque verde com esplanada, num dos canteiros da frente
+  { const p = flat(N * .845, 17.5, .05); B.place(p.x, p.y, p.z, .3); const G = '#2f6b52'; B.geo(new THREE.CylinderGeometry(2.6, 2.6, .06, 20), '#e9e1d0', 0, .06, 0); B.geo(new THREE.CylinderGeometry(.72, .72, .75, 8), G, 0, .45, 0); B.geo(new THREE.CylinderGeometry(.66, .66, .7, 8), '#dfeaf0', 0, 1.15, 0); for (let i = 0; i < 8; i++) { const t = (i + .5) / 8 * 6.2832; B.box(.09, 1.5, .09, G, Math.sin(t) * .7, .1, Math.cos(t) * .7); } B.geo(new THREE.CylinderGeometry(.8, 1.12, .28, 8), G, 0, 1.68, 0); B.geo(new THREE.ConeGeometry(.8, .5, 8), '#3f8166', 0, 2.05, 0); B.geo(new THREE.SphereGeometry(.09, 8, 6), '#f0b43a', 0, 2.36, 0);
+    for (const [x, z, c] of [[-1.7, .7, '#f6bd36'], [1.6, 1, WHITE], [-.5, -1.8, '#4f86c6']]) { B.box(.05, 1.25, .05, '#8a6a4e', x, .08, z); B.geo(new THREE.ConeGeometry(.75, .34, 8), c, x, 1.42, z); B.geo(new THREE.CylinderGeometry(.27, .27, .05, 10), WHITE, x, .5, z); } }
+
   // onde crescem as árvores
   const pines = [], cypress = [], bushes = [];
-  for (let i = 0; i < 150; i++) { const u = rand() * 6.2832, k = Math.floor(rand() * 3), d = [.8, 3.9, 7.1][k] + rand() * 1.9, p = w.around(u, d); if (p.x < w.b.xMin - 2 && Math.abs(p.z - gate) < 2.2) continue; const at = V(p.x, hillY(d) - .05, p.z); (k && i % 5 < 2 ? pines : k && i % 5 === 2 ? cypress : bushes).push(at); }
-  return { geo: B.build(), pines, cypress, bushes };
+  for (let i = 0; i < 150; i++) { const u = rand() * 6.2832, k = Math.floor(rand() * 3), d = [.7, 3.8, 7][k] + rand() * 1.2, p = w.around(u, d); if (atGate(p, 2.4) || nearStairs(p, 1.5) || (k && within(u, k === 1 ? LAV : VINE))) continue; const at = V(p.x, hillY(d) - .05, p.z); (k && i % 5 < 2 ? pines : k && i % 5 === 2 ? cypress : bushes).push(at); }
+  return { geo: B.build(), pines, cypress, bushes, beds, lavender, vines, posts };
 }
 
 export const GEO = {
@@ -246,6 +275,8 @@ export const GEO = {
   pinheiro() { const B = new Builder(); B.geo(new THREE.CylinderGeometry(.07, .13, 1.7, 5), '#a07a5a', 0, .85, 0); for (const [x, y, z, r] of [[0, 1.95, 0, 1], [.5, 1.8, .3, .62], [-.45, 1.78, -.3, .66]]) B.geo(new THREE.SphereGeometry(r, 9, 6).scale(1, .42, 1), '#ffffff', x, y, z); return B.build(); },
   cipreste() { const B = new Builder(); B.geo(new THREE.ConeGeometry(.3, 2.4, 7), '#ffffff', 0, 1.25, 0); return B.build(); },
   arbusto() { const B = new Builder(); B.geo(new THREE.IcosahedronGeometry(.42, 1).scale(1, .75, 1), '#ffffff', 0, .25, 0); B.geo(new THREE.IcosahedronGeometry(.28, 1), '#f2f2f2', .38, .18, .1); return B.build(); },
+  alfazema() { const B = new Builder(); B.geo(new THREE.IcosahedronGeometry(.2, 0).scale(1, .7, 1), '#8fa878', 0, .08, 0); B.geo(new THREE.ConeGeometry(.22, .36, 6).rotateX(Math.PI), '#9b83d6', 0, .3, 0); return B.build(); },
+  videira() { const B = new Builder(); B.box(.05, .62, .05, '#8a6a4e'); B.geo(new THREE.IcosahedronGeometry(.36, 0).scale(1.2, .85, 1), '#ffffff', 0, .5, 0); return B.build(); },
   carro(color) { const B = new Builder(); B.box(.36, .17, .78, color, 0, .08, 0); B.box(.32, .15, .42, '#dfeaf0', 0, .25, -.04); B.box(.33, .03, .36, color, 0, .4, -.04); for (const s of [-1, 1]) for (const z of [-.24, .24]) B.box(.06, .15, .16, '#2c2f38', s * .17, 0, z); return B.build(); },
   // eléctrico 28: frente ao longo de x, como os outros veículos sobre carris
   eletrico(L) {
@@ -254,6 +285,7 @@ export const GEO = {
     for (const s of [-1, 1]) B.box(.05, .12, .2, '#fff3c4', s * (L / 2 + .02), .34, 0); if (L > 2) B.beam(V(-.2, 1.29, 0), V(.55, 1.85, 0), .04, '#3d4250'); return B.build();
   },
   veleiro() { const B = new Builder(); B.box(.5, .24, 1.7, WHITE, 0, 0, 0); B.face([[-.25, .24, .85], [0, .24, 1.3], [0, 0, 1.2], [-.25, 0, .85]].reverse(), WHITE); B.face([[.25, .24, .85], [0, .24, 1.3], [0, 0, 1.2], [.25, 0, .85]], WHITE); B.box(.05, 2.7, .05, '#8a6a4e', 0, .2, .15); for (const s of [1, -1]) { const a = [[.01 * s, .5, .1], [.01 * s, .5, -.95], [.01 * s, 2.75, .1]], b = [[.01 * s, .45, 1.1], [.01 * s, .45, .22], [.01 * s, 2.3, .2]]; B.face(s > 0 ? a : a.reverse(), '#ffffff'); B.face(s > 0 ? b : b.reverse(), '#f6bd36'); } return B.build(); },
+  golfinho() { const B = new Builder(), c = '#6f8aa3'; B.geo(new THREE.SphereGeometry(.34, 10, 8).scale(.75, .8, 2.5), c); B.geo(new THREE.SphereGeometry(.28, 10, 8).scale(.7, .6, 2.3), '#dfe9ef', 0, -.1, .06); B.geo(new THREE.ConeGeometry(.1, .4, 6).rotateX(Math.PI / 2), c, 0, -.04, 1); B.geo(new THREE.ConeGeometry(.13, .4, 4).rotateX(-.6), c, 0, .36, -.1); for (const s of [-1, 1]) B.geo(new THREE.ConeGeometry(.13, .5, 4).scale(1, 1, .3).rotateZ(-s * 1.3).rotateY(s * .5), c, s * .22, 0, -.95); return B.build(); },
   cacilheiro() { const B = new Builder(); B.box(1.5, .5, 4.6, '#e4682f', 0, 0, 0); B.box(1.55, .12, 4.7, WHITE, 0, .5, 0); B.box(1.3, .6, 3.7, WHITE, 0, .62, 0); for (const s of [-1, 1]) B.box(.02, .26, 3.3, '#4d6378', s * .66, .82, 0); B.box(1, .5, 1.5, WHITE, 0, 1.22, .5); B.box(1.02, .22, 1.3, '#4d6378', 0, 1.4, .55); B.geo(new THREE.CylinderGeometry(.16, .18, .7, 8), '#e4682f', 0, 1.55, -.75); return B.build(); },
 };
 export const materials = (w) => ({ base: w.mat('#ffffff', { map: atlasTex() }), night: new THREE.MeshBasicMaterial({ map: (night ||= drawNight()), transparent: true, depthWrite: false }), water: w.mat('#7fbcd6', { map: (water ||= drawWater()) }) });
