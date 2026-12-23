@@ -49,7 +49,7 @@ public/
   js/rooms.js             salas da fila da frente (receção, biblioteca, copa, jogos, ginásio)
   js/kit.js               peças comuns das salas (Kit, canvasTex, instances)
   js/salas.js             arquivo, reuniões e servidores   js/arquivo.js  diálogo do arquivo
-  js/largo.js             largo com o ecrã gigante   js/telejornal.js  emissão animada   js/roda.js  roda da sorte   js/pizza.js  estafeta   js/dirigivel.js  commits
+  js/largo.js             largo com o ecrã gigante   js/telejornal.js  emissão animada   js/roda.js  roda da sorte   js/pizza.js  estafeta   js/dirigivel.js  commits   js/navio.js  PRs fundidos
   js/planeamento.js       sala de planeamento (calendário, ritmo, próximo prazo)
   js/terraco.js           terraço (central de energia: tokens; céu, lua, telescópio)   js/energia.js  diálogo da energia
   js/season.js            decoração da época   js/cat.js  a Bica (gata)
@@ -118,6 +118,7 @@ public/
 - **Mundo** (`World`): a cidade usa só `MeshBasicMaterial` com sombreado nos vértices e malhas instanciadas; as cores mudam com a hora em `applyTint`. Materiais novos passam por `this.mat()`, senão não escurecem à noite. `layout` refaz o terreno quando a sala muda; `update` só refaz os edifícios cujo aspeto mudou. A neblina começa sempre depois do escritório.
 - **Largo** (`largo.js`, `office.square`, `office.front.largo`): canto atrás do planeamento, sem porta e fora de `office.rooms`. O telejornal (`telejornal.js`) é um só `draw(g, largura)` para o ecrã e para a janela; só desenha com o ecrã à vista (`onBeforeRender`) e a 5 imagens/s ao longe. Notícias sempre inventadas, sem pessoas nem marcas reais, com o aviso no ecrã.
 - **Dirigível** (`readCommits` → `state.commits`, `dirigivel.js`): commits dos últimos 15 min lidos de `.git/logs/HEAD` (só leitura, nunca se corre `git`; o nome e o email do registo não saem do servidor). `--amend`, rebase e pull não contam. Os que já existiam ao abrir a página não voam. O percurso calcula-se a partir da câmara no momento do lançamento.
+- **Navio** (`readMerges` → `state.merges`, `navio.js`): PRs fundidos nos últimos 15 min, só com leitura local: registo de `origin/<ramo principal>` + commits soltos em `.git/objects` (“Merge pull request #N”, ou “Título (#N)” com o GitHub como autor da fusão), e `gh pr merge N` bem sucedido nas sessões. Fusões para outros ramos só se veem pela segunda via; commits dentro de pacotes não se leem. Os já vistos ficam em `localStorage` (`navios`). O navio espera por `ready()` (diálogos, escrita, pomodoro, passeio, rever o dia). Com `ship.filming` a câmara é do navio; qualquer clique ou tecla devolve-a. O casco tem de caber por baixo da ponte (3,8 de altura).
 - **Roda** (`wheelItems`): projetos que não estão a trabalhar com tarefas por fazer; a fatia desenhada é a probabilidade.
 - **Piza** (`marathon` no servidor, `pizza.js`): conta os pedidos escritos pelo utilizador, não a atividade do Claude; uma entrega por cada 90 min, guardada em `localStorage` para não repetir.
 - **Rever o dia:** os estados repetidos levam `replay: true` e nunca passam por `reactTo` (sem avisos falsos). O estado verdadeiro fica em `liveState`; `select` não abre o painel durante a repetição, porque o painel grava. Projetos sem atividade nesse dia levam `away` e mantêm o lugar.
@@ -140,7 +141,7 @@ public/
 - Personalização: 13 personagens, cores, acessórios (headphones, óculos, boné, caneca, gravata, capacete espacial, gorro, coroa), objeto da secretária (automático pelo tema: planeta, router, cartas, livros; troféu quando concluído).
 - Planeamento, terraço, gata, épocas, Agenda, Ritmo, notas, pomodoro, pesquisa (Ctrl+K) e modo cinema (2026-12-23).
 - Cidade dos projetos, tempo lá fora, rever o dia, passeio a pé, conversas, rádio e postal (2026-12-23, branch `feat/mundo`).
-- Telejornal da Pombo TV, roda da sorte, piza e dirigível dos commits (2026-12-23, branch `feat/ideias`).
+- Telejornal da Pombo TV, roda da sorte, piza, dirigível dos commits e navio dos PRs (2026-12-23, branch `feat/ideias`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Próximo trabalho: novas divisões (aprovado pelo Gonçalo — todas)
@@ -159,7 +160,7 @@ Mobiliário disponível: o Kenney Furniture Kit completo (CC0) tem mais peças d
 
 ## Pendentes que precisam de aprovação explícita (ver docs/proximos-passos.md)
 
-1. Integração com Git (branch, commits de hoje, alterações por fazer). O dirigível dos commits, pedido pelo Gonçalo, só lê o registo; o resto continua por aprovar.
+1. Integração com Git (branch, commits de hoje, alterações por fazer). O dirigível dos commits e o navio dos PRs, pedidos pelo Gonçalo, só leem o que o Git guarda; o resto continua por aprovar.
 2. Botão para abrir a pasta no Explorador (o servidor lança um programa).
 3. Hooks do Claude Code em `~/.claude/settings.json` para avisos instantâneos.
 4. Arrancar com o Windows.
