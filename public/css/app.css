@@ -386,3 +386,29 @@ body.focus-mode .rack-tag { opacity: .35; }
 @media (max-width: 960px) { .brand > div { display: none; } }
 @media (max-width: 760px) { #agenda-body { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr 1fr; } .topbar { overflow-x: auto; } .cal td { height: 48px; } .hbars li { grid-template-columns: 110px 1fr 60px; } }
 @media (prefers-reduced-motion: reduce) { .label.alert .bubble { animation: none; } }
+
+/* ---------- cidade, rever o dia, passeio, conversas e postal ---------- */
+.mm-row { display: flex; flex-wrap: wrap; gap: 5px; }
+.btn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.city-tag { font-family: var(--sans); text-align: center; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .75); pointer-events: none; white-space: nowrap; border-bottom: 3px solid var(--tc); padding-bottom: 2px; }
+.city-tag b { display: block; font-size: 11.5px; } .city-tag span { font: 500 10px var(--mono); }
+body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: none; }
+.mm-wx { margin: 0; font-size: 11.5px; line-height: 1.35; color: var(--ink-2); }
+.speech { font-size: 12px; line-height: 1.35; font-weight: 500; background: var(--ink); color: var(--paper); border-radius: 10px; padding: 7px 10px; margin: 0 auto 5px; max-width: 220px; width: max-content; animation: speech .25s ease-out; }
+@keyframes speech { from { opacity: 0; transform: translateY(6px); } }
+.replay { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 20; width: min(820px, calc(100vw - 32px)); display: flex; align-items: center; gap: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; box-shadow: var(--shadow); }
+.replay[hidden], .walk-hud[hidden] { display: none; }
+.replay output { font: 600 26px var(--mono); min-width: 84px; }
+.rp-mid { flex: 1; min-width: 0; } .rp-mid input { width: 100%; margin: 0; display: block; accent-color: var(--clay); }
+.rp-track { display: flex; align-items: flex-end; height: 26px; margin: 0 8px; } .rp-track i { flex: 1; background: var(--clay); opacity: .55; }
+.rp-mid p { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-2); height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-days { display: flex; gap: 4px; }
+.replaying .minimap, .replaying .actions { visibility: hidden; }
+.walking .topbar, .walking .roster, .walking .minimap, .walking .drawer, .walking .room-sign { visibility: hidden; }
+.walk-hud { position: fixed; inset: 0; z-index: 12; pointer-events: none; }
+.walk-hud i { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .45); }
+.walk-hud p { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); margin: 0; background: var(--ink); color: var(--paper); padding: 9px 15px; border-radius: 10px; font-size: 13.5px; white-space: nowrap; }
+.walk-hud .btn { position: absolute; right: 20px; top: 20px; pointer-events: auto; }
+#postal-canvas { width: 100%; height: auto; display: block; border: 1px solid var(--line); }
+@media (max-width: 760px) { .replay { flex-wrap: wrap; } .rp-mid { order: 5; flex-basis: 100%; } }
+@media (prefers-reduced-motion: reduce) { .speech { animation: none; } }

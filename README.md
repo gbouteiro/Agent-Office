@@ -71,6 +71,18 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Pomodoro:** 25/5 ou 50/10. Durante o foco só és interrompido por pedidos de autorização; o resto chega num resumo no fim.
 - **Pesquisa (Ctrl+K):** salta para um projeto, uma sala ou uma ação.
 - **Modo cinema:** a câmara passeia sozinha pelos projetos, bom para um segundo ecrã. Abre-se pela pesquisa; sai com Esc.
+
+## O mundo à volta
+
+- **Cidade dos projetos:** o escritório fica num miradouro e cada edifício alto lá em baixo é um projeto. A altura são as horas de trabalho dos últimos dias, as janelas acesas são as tarefas feitas, a grua aparece enquanto se trabalha, a bandeira quando está concluído, a luz laranja quando precisa de ti e o fumo quando há um erro por resolver. Clicar num edifício abre o projeto. Quando acaba uma tarefa há foguetes por cima do edifício.
+- **Tempo lá fora:** céu limpo quando está tudo bem, nublado quando alguém espera por ti, nevoeiro quando um projeto parou a meio, chuva com um erro por resolver, trovoada quando o mesmo erro se repete e arco-íris quando deixa de haver erros. O motivo aparece por baixo do mini-mapa. Não usa meteorologia da internet.
+- **Rever o dia:** repete hoje ou ontem em câmara rápida, com quem trabalhou a cada hora e as tarefas que acabaram. Se alguém precisar de ti a meio, volta sozinho ao presente.
+- **Passear:** andar pelo escritório em primeira pessoa (WASD, rato para olhar, E para falar com alguém, Esc para sair).
+- **Conversas:** de vez em quando alguém diz uma frase com factos verdadeiros do seu projeto.
+- **Rádio:** música calma composta na hora. Quanto mais gente a trabalhar, mais instrumentos. Também se liga clicando no rádio da sala de estar.
+- **Postal do dia:** imagem para guardar com o escritório, a cidade e os números de hoje, sem nomes de projetos no resumo.
+
+Os botões estão por baixo do mini-mapa e na pesquisa (Ctrl+K). A cidade e o tempo desligam-se nas Definições.
 - **Nota:** no painel do projeto podes deixar um recado para ti. Fica um post-it no monitor da secretária.
 
 ## Organizar

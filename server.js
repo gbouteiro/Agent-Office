@@ -41,6 +41,7 @@ const DEFAULT_DATA = {
     stuckMin: 10,            // a trabalhar sem atividade nova há N minutos = encalhado (0 = não avisa)
     season: 'auto',          // decoração da época: auto (pela data), nenhuma, ou uma de SEASONS
     pet: true,               // a Bica, a gata do escritório
+    world: true,             // cidade dos projetos e tempo lá fora
     minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
   },
   workers: {},     // personalização por projeto
@@ -518,7 +519,7 @@ function demoProjects() {
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
     attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, checks: extra.checks || null,
-    activeMinutes: 120, prompts: 20,
+    activeMinutes: 40 + parseInt(shortHash(id).slice(0, 4), 16) % 2600, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
   const T = (title, status, activeForm = '') => ({ id: title, title, status, activeForm });
@@ -788,6 +789,32 @@ function buildStats(projects) {
       .filter((p) => p.minutes).sort((a, b) => b.minutes - a.minutes).slice(0, 8),
   };
 }
+// Rever o dia: blocos de 10 min em que cada projeto teve atividade e as tarefas que acabou (hoje ou ontem)
+function buildReplay(day) {
+  const d = new Date(); d.setHours(0, 0, 0, 0); if (day === 'yesterday') d.setDate(d.getDate() - 1);
+  const dayStart = d.getTime(), key = dayKey(dayStart), { projects, journal } = buildState();
+  const visible = new Map(projects.filter((p) => !p.hidden && !p.short).map((p) => [p.id, p])), by = new Map();
+  const of = (id) => { if (!by.has(id)) by.set(id, { slots: new Set(), done: [] }); return by.get(id); };
+  const addDone = (id, list) => { for (const c of list || []) if (dayKey(c.ts) === key) of(id).done.push({ title: c.title, ts: c.ts }); };
+  if (data.settings.demo) {
+    const per = new Map(); demoSlots([{ ts: dayStart }], [...visible.values()], new Set(), per);
+    for (const [id, set] of per) if (set.size) of(id).slots = set;
+    for (const t of journal[day].tasks) if (visible.has(t.id) && t.ts <= Date.now()) addDone(t.id, [t]);
+  } else {
+    for (const s of lastScan.sessions || []) {
+      const id = 'cc-' + shortHash(s.cwd || s.folder); if (!visible.has(id)) continue;
+      for (const slot of s.slots) if (dayKey(slot * SLOT_MS) === key) of(id).slots.add(slot);
+      addDone(id, s.completions);
+    }
+    for (const p of visible.values()) if (p.source === 'chat') addDone(p.id, p.completions);
+  }
+  // o bloco conta-se a partir da meia-noite; uma tarefa acabada também conta como atividade
+  const rel = (ts) => Math.floor((ts - dayStart) / SLOT_MS);
+  return { day, dayStart, projects: [...by].map(([id, e]) => ({
+    id, name: visible.get(id).displayName, done: e.done,
+    slots: [...new Set([...[...e.slots].map((s) => rel(s * SLOT_MS)), ...e.done.map((c) => rel(c.ts))])].filter((n) => n >= 0 && n < 144).sort((a, b) => a - b),
+  })).filter((p) => p.slots.length) };
+}
 // demonstração: manhãs e tardes cheias, alguns serões, fins de semana calmos (sempre igual para o mesmo dia)
 function demoSlots(days, projects, all, perProject) {
   const ps = projects.filter((p) => p.source === 'claude-code').slice(0, 6); const now = Date.now();
@@ -898,6 +925,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 403, { error: 'Origem não permitida' });
   try {
     if (p === '/api/state' && req.method === 'GET') return send(res, 200, { ...buildState(), rev });
+    if (p === '/api/replay' && req.method === 'GET') return send(res, 200, buildReplay(url.searchParams.get('day') === 'yesterday' ? 'yesterday' : 'today'));
     if (p === '/api/diagnostico' && req.method === 'GET') return send(res, 200, await diagnostics());
     if (p === '/api/events' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -965,7 +993,7 @@ const server = http.createServer(async (req, res) => {
       if (Number.isFinite(b.syncIntervalSec)) s.syncIntervalSec = Math.max(5, Math.min(3600, Math.round(b.syncIntervalSec)));
       if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
       if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
-      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world']) if (typeof b[k] === 'boolean') s[k] = b[k];
       if (SEASONS.includes(b.season)) s.season = b.season;
       if (Number.isFinite(b.staleDays)) s.staleDays = Math.max(0, Math.min(365, Math.round(b.staleDays)));
       if (Number.isFinite(b.stuckMin)) s.stuckMin = Math.max(0, Math.min(120, Math.round(b.stuckMin)));

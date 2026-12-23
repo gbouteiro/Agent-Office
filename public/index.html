@@ -136,6 +136,7 @@
       <label class="check"><input type="checkbox" name="showLabels" /> Mostrar balões por cima dos trabalhadores</label>
       <label class="check"><input type="checkbox" name="dayNight" /> Céu e luzes seguem a hora do computador (dia/noite)</label>
       <label class="check"><input type="checkbox" name="pet" /> A Bica, a gata do escritório, anda por cá</label>
+      <label class="check"><input type="checkbox" name="world" /> Cidade dos projetos e tempo lá fora (desliga se o computador ficar lento)</label>
       <label>Decoração da época <select name="season" id="season-select"></select></label>
       <label class="check"><input type="checkbox" name="demo" /> Modo demonstração: mostrar projetos fictícios em vez dos teus (para apresentações)</label>
       <fieldset>
@@ -189,6 +190,13 @@
     <footer><button class="btn ghost" type="button" id="pomo-close">Fechar</button></footer>
   </dialog>
 
+  <dialog id="dlg-postal" class="dialog wide" aria-labelledby="postal-title">
+    <header><h2 id="postal-title">Postal do dia</h2></header>
+    <canvas id="postal-canvas" role="img" aria-label="Postal com o escritório, a cidade e o resumo de hoje"></canvas>
+    <p class="hint">O resumo só leva números, sem nomes de projetos nem de tarefas.</p>
+    <footer><button class="btn ghost" type="button" id="postal-close">Fechar</button><button class="btn primary" type="button" id="postal-save">Guardar imagem</button></footer>
+  </dialog>
+
   <dialog id="dlg-import" class="dialog">
     <form method="dialog" id="import-form">
       <h2>Importar projeto de um chat</h2>
@@ -206,8 +214,24 @@
   <div class="dropping" id="dropping" hidden><div>Larga o .json para adicionar o projeto ao escritório</div></div>
   <nav class="minimap" id="minimap" aria-label="Mapa do escritório" hidden>
     <canvas width="200" height="150" title="Clica numa divisão para lá ir"></canvas>
-    <button class="btn small" id="mm-overview" type="button">Vista geral</button>
+    <p class="mm-wx" id="mm-wx" title="O tempo lá fora mostra como estão os projetos" hidden></p>
+    <div class="mm-row">
+      <button class="btn small" id="mm-overview" type="button">Vista geral</button>
+      <button class="btn small" id="mm-city" type="button" title="Cada edifício é um projeto">Cidade</button>
+      <button class="btn small" id="mm-walk" type="button" title="Andar pelo escritório em primeira pessoa">Passear</button>
+      <button class="btn small" id="mm-replay" type="button" title="Repetir o dia em câmara rápida">Rever o dia</button>
+      <button class="btn small" id="mm-radio" type="button" aria-pressed="false" title="Música composta na hora, conforme o trabalho">Rádio</button>
+      <button class="btn small" id="mm-postal" type="button" title="Imagem com o resumo de hoje, para guardar">Postal</button>
+    </div>
   </nav>
+  <section class="replay" id="replay" aria-label="Rever o dia" hidden>
+    <button class="btn icon" id="rp-play" type="button" aria-label="Parar">❚❚</button>
+    <output id="rp-clock">00:00</output>
+    <div class="rp-mid"><div class="rp-track" id="rp-track" aria-hidden="true"></div><input type="range" id="rp-range" step="1" aria-label="Hora do dia" /><p id="rp-cap"></p></div>
+    <div class="rp-days"><button class="btn small" type="button" data-day="yesterday" aria-pressed="false">Ontem</button><button class="btn small" type="button" data-day="today" aria-pressed="false">Hoje</button></div>
+    <button class="btn primary" id="rp-close" type="button">Voltar ao presente</button>
+  </section>
+  <div class="walk-hud" id="walk-hud" hidden><i aria-hidden="true"></i><p id="walk-hint" role="status"></p><button class="btn" id="walk-exit" type="button">Sair do passeio</button></div>
   <div class="cinema-cap" id="cinema-cap" hidden><b></b><span></span></div>
   <div class="toast" id="toast" role="status"></div>
   <div class="loading" id="loading"><div class="loader"></div><p>A montar as secretárias…</p></div>
