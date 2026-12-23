@@ -7,8 +7,8 @@ import { Ambient } from './ambient.js';
 import { Cat } from './cat.js';
 import { seasonFor, SEASON_LABELS } from './season.js';
 import { daysTo } from './prazos.js';
-import { plantOf } from './terraco.js';
-import { $, esc, api, store, toast } from './ui.js';
+import { createEnergia } from './energia.js';
+import { $, esc, api, store, toast, fmtTokens } from './ui.js';
 import { createAgenda } from './agenda.js';
 import { createRitmo } from './ritmo.js';
 import { createPalette } from './palette.js';
@@ -29,7 +29,6 @@ function ago(ts) {
   if (s < 45) return 'agora mesmo'; if (s < 3600) return `há ${Math.round(s / 60)} min`;
   if (s < 86400) return `há ${Math.round(s / 3600)} h`; return `há ${Math.round(s / 86400)} d`;
 }
-const fmtTokens = (n) => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : String(n);
 
 // ------------------------------------------------------------------ cena
 const stage = $('#stage');
@@ -222,7 +221,7 @@ function frontSpots(desk, meeting) {
     .sort((a, b) => a.deadlineTs - b.deadlineTs).slice(0, plan.spots.length).forEach((p, i) => { out.set(p.id, plan.spots[i]); busy.add(p.id); });
   // terraço: à noite, quem está em pausa vai ver as estrelas
   if (office.day < .2) {
-    const seats = terrace.spots.filter((s) => s.kind !== 'regar');
+    const seats = terrace.spots.filter((s) => s.kind !== 'energia');
     desk.filter((p) => !busy.has(p.id) && p.status === 'paused' && !p.stale).slice(0, seats.length)
       .forEach((p, i) => { out.set(p.id, seats[i]); busy.add(p.id); res.terrace.push(seats[i]); });
   }
@@ -322,7 +321,7 @@ async function doApply(st) {
     chats: vis.filter((p) => p.source === 'chat').map((p) => ({ color: look(p).accent || look(p).shirt })),
     today: st.today, journal: st.journal, stats: st.stats,
     deadlines: agendaProjects().filter((p) => p.deadlineTs).map((p) => ({ name: p.name, color: p.color, ts: p.deadlineTs, done: p.done })).sort((a, b) => a.ts - b.ts),
-    plants: rooms.desk.map((p) => ({ id: p.id, name: p.displayName, color: look(p).accent || look(p).shirt, ...plantOf(p, st.settings.staleDays) })),
+    energy: st.energy, working: vis.filter((p) => p.status === 'working').length,
     stale: front.stale.map((p) => ({ name: p.displayName, days: Math.floor((now - p.lastActivity) / 86400_000) })),
     gym: vis.filter((p) => p.checks && (p.checks.running || p.checks.passed + p.checks.failed + p.checks.unknown)).map((p) => ({ name: p.displayName, ...p.checks }))
       .sort((a, b) => !!b.running - !!a.running || (b.last?.ts || 0) - (a.last?.ts || 0)),
@@ -342,6 +341,7 @@ async function doApply(st) {
   renderTop(); renderRoster();
   if (dlgJournal.open) renderJournal();
   if (st.stats) { agenda.refresh(); ritmo.refresh(); }
+  if (st.energy) energia.refresh();
   if (selected) { if (st.projects.find((p) => p.id === selected)) renderDrawer(); else closeDrawer(); }
   document.body.classList.toggle('labels-off', !st.settings.showLabels);
   applyFocus();
@@ -910,6 +910,8 @@ const agenda = createAgenda({
   setDeadline: (id, deadline) => api('PUT', `/api/projects/${id}`, { deadline }).then(() => toast(deadline ? 'Prazo marcado' : 'Prazo retirado')).catch((e) => toast(e.message)),
 });
 const ritmo = createRitmo({ get: () => state.stats, onSelect: (id) => select(id) });
+const energia = createEnergia({ get: () => state.energy, onSelect: (id) => select(id) });
+const openEnergia = () => (state?.energy ? energia.open() : toast('Reinicia o servidor para veres a energia.'));
 const needStats = (open) => () => (state?.stats ? open() : toast('Reinicia o servidor para teres a agenda e o ritmo.'));
 const openAgenda = needStats(agenda.open), openRitmo = needStats(ritmo.open);
 $('#btn-agenda').addEventListener('click', openAgenda); $('#btn-ritmo').addEventListener('click', openRitmo);
@@ -955,7 +957,7 @@ const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name} · ${STATUS_LABELS[p.status]}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });
@@ -1087,7 +1089,7 @@ addEventListener('pointerup', async (e) => {
   if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
   const hs = hitHotspot();
   if (hs?.action === 'projeto') return select(hs.id, false);
-  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio })[hs.action]();
+  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, cidade: flyToCity })[hs.action]();
   const tw = hitTower();
   if (tw && !officeInFront(tw)) { const id = tw.object.userData.project; select(id, false); flyToTower(id); return; }
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];

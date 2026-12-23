@@ -752,6 +752,27 @@ function demoJournal(projects) {
   };
 }
 
+// energia: tokens dos últimos 7 dias e, hoje, por projeto. `used` = entrada nova + saída; o que veio da cache vai à parte
+const ENERGY_DAYS = 7;
+function buildEnergy(projects) {
+  const zero = () => ({ input: 0, output: 0, cacheRead: 0, used: 0 });
+  const add = (o, t) => { o.input += t.input; o.output += t.output; o.cacheRead += t.cacheRead; o.used += t.input + t.output; };
+  const days = Array.from({ length: Math.min(ENERGY_DAYS, data.settings.activeDays) }, (_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i); return { ts: d.getTime(), ...zero() }; }).reverse();
+  const visible = new Map(projects.filter((p) => !p.hidden).map((p) => [p.id, p])), per = new Map(), today = dayKey(Date.now());
+  const count = (day, id, t) => { add(day, t); if (dayKey(day.ts) === today) { if (!per.has(id)) per.set(id, zero()); add(per.get(id), t); } };
+  if (data.settings.demo) {
+    const ps = projects.filter((p) => p.source === 'claude-code').slice(0, 5);
+    days.forEach((d, i) => ps.forEach((p, k) => { const n = 30000 + parseInt(shortHash(`${i}|${p.id}`).slice(0, 4), 16) * (k < 2 ? 4 : 1); count(d, p.id, { input: n, output: Math.round(n * .3), cacheRead: n * (4 + k) }); }));
+  } else {
+    const byKey = new Map(days.map((d) => [dayKey(d.ts), d]));
+    for (const s of lastScan.sessions || []) {
+      const id = 'cc-' + shortHash(s.cwd || s.folder); if (!visible.has(id)) continue;
+      for (const [key, v] of Object.entries(s.days)) if (byKey.has(key)) count(byKey.get(key), id, v.tokens);
+    }
+  }
+  return { days, projects: [...per].map(([id, t]) => ({ id, name: visible.get(id)?.displayName, ...t })).filter((p) => p.name && p.used).sort((a, b) => b.used - a.used).slice(0, 8) };
+}
+
 // ritmo: minutos ativos por dia e hora (blocos de 10 min com alguma mensagem; sessões em paralelo contam uma vez)
 const STATS_DAYS = 14;
 function buildStats(projects) {
@@ -842,7 +863,7 @@ function buildState() {
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -890,7 +911,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);

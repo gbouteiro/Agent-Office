@@ -39,7 +39,7 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 - **Sala de jogos:** projetos em pausa há mais de 7 dias (ajustável nas Definições) vão jogar, como lembrete. Um sozinho joga na arcada; dois jogam pingue-pongue; há matraquilhos e TV com pufes. O quadro de cortiça diz quantos dias estão parados.
 - **Ginásio:** onde o código treina. Quem está a correr testes, verificações (lint, tipos) ou builds vai para lá, e fica mais uns 45 s com o resultado no balão. O placar mostra os treinos de hoje por projeto: ✓ passaram, ✗ falharam e ? quando o comando não deixa saber (por exemplo, com `| tail`). Comandos em segundo plano não contam.
 - **Planeamento:** quem tem um prazo a 7 dias ou menos (e não está a trabalhar) vem para aqui. Na parede, o calendário do mês com os prazos e o mapa das horas em que trabalhas; por cima, o próximo prazo. Clicar nos quadros abre a *Agenda* e o *Ritmo*.
-- **Terraço:** cada projeto tem um vaso. A planta cresce com as tarefas feitas, dá flor quando está tudo concluído e murcha se o projeto ficar parado. Clicar num vaso abre o projeto. À noite há estrelas, a lua na fase certa e um telescópio, e parte das pausas passa-se cá fora.
+- **Terraço:** a central de energia do escritório. O contador compara os tokens gastos hoje com o habitual da semana e mostra quem mais gastou; os painéis solares acesos são a parte da entrada que veio da cache; a turbina roda mais depressa com mais gente a trabalhar. Clicar no contador ou nos painéis abre os números todos, e o telescópio leva à cidade. À noite há estrelas, a lua na fase certa e parte das pausas passa-se cá fora.
 
 ## Avisos e reações
 

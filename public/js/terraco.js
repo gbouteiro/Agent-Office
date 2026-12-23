@@ -1,45 +1,20 @@
-// Terraço-jardim: um vaso por projeto (a planta cresce com as tarefas feitas e murcha se o projeto fica parado),
-// telescópio e cadeiras para as pausas; à noite, céu com a fase real da lua.
+// Terraço: central de energia. Os tokens são a energia do escritório: o contador compara o gasto de hoje com o habitual,
+// os painéis solares acesos são a parte da entrada que veio da cache e a turbina roda com quem está a trabalhar.
+// Também há telescópio (para a cidade) e cadeiras para as pausas; à noite, céu com a fase real da lua.
 import * as THREE from 'three';
-import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTex, rng, instances } from './kit.js';
+import { fmtTokens } from './ui.js';
 
 // fase da lua: 0 = nova, .5 = cheia (mês sinódico a partir da lua nova de 6 jan 2000)
 export const moonPhase = (ts = Date.now()) => { const p = ((ts - Date.UTC(2000, 0, 6, 18, 14)) / 86400_000 / 29.530588853) % 1; return p < 0 ? p + 1 : p; };
 
-const LEAF = { ok: '#4f9a6b', sede: '#b5a742', murcha: '#94714a' };
-// saúde da planta: verde até 2 dias sem atividade, com sede até ficar "parado há muito", depois murcha
-export function plantOf(p, staleDays) {
-  const days = (Date.now() - p.lastActivity) / 86400_000, limit = staleDays || 7;
-  const health = p.status === 'done' || days < 2 ? 'ok' : days < limit ? 'sede' : 'murcha';
-  return { stage: p.status === 'done' ? 5 : p.progress.total ? Math.min(4, Math.floor(p.progress.pct / 25) + 1) : 1, health };
+// contas da energia: gasto novo de hoje, média dos outros dias com atividade e parte da entrada lida da cache
+export function energyFacts(energy) {
+  const today = energy.days.at(-1), before = energy.days.slice(0, -1).map((d) => d.used).filter(Boolean);
+  const usual = before.length ? before.reduce((a, b) => a + b, 0) / before.length : 0, read = today.input + today.cacheRead;
+  return { today, usual, ratio: usual ? today.used / usual : null, share: read ? today.cacheRead / read : 0 };
 }
-
-function makePlant(kit, { stage, health, color }) {
-  const g = new THREE.Group(), leafM = kit.mat(LEAF[health], { side: THREE.DoubleSide }), h = .12 + stage * .1;
-  const add = (geo, m, x, y, z, parent = g) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; parent.add(o); return o; };
-  const stem = new THREE.Group(); g.add(stem);
-  // caule e folhas (e pétalas) numa só malha por cor
-  const leaves = [], petals = [], M = new THREE.Object3D();
-  const part = (list, geo, x, y, z, set) => { M.position.set(x, y, z); M.rotation.set(0, 0, 0, 'YXZ'); M.scale.set(1, 1, 1); set?.(M); M.updateMatrix(); list.push(geo.applyMatrix4(M.matrix)); };
-  const flush = (list, m) => { if (!list.length) return; add(mergeGeometries(list), m, 0, 0, 0, stem); for (const x of list) x.dispose(); };
-  part(leaves, new THREE.CylinderGeometry(.012, .018, h, 6), 0, h / 2, 0);
-  for (let i = 0; i < 1 + stage * 2; i++) {
-    const a = i * 2.4, y = h * (.25 + .7 * i / (1 + stage * 2));
-    part(leaves, new THREE.SphereGeometry(.075 + stage * .008, 8, 5), Math.sin(a) * .08, y, Math.cos(a) * .08, (l) => { l.scale.set(.55, .25, 1.15); l.rotation.set(health === 'ok' ? -.35 : .7, a, 0, 'YXZ'); });
-  }
-  flush(leaves, leafM);
-  if (stage >= 4) {
-    const petal = kit.mat(health === 'ok' ? color : '#b89a78'), n = stage === 5 ? 7 : 4, r = stage === 5 ? .075 : .04;
-    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; part(petals, new THREE.SphereGeometry(r * .62, 8, 6), Math.sin(a) * r, h + .02, Math.cos(a) * r, (o) => { o.scale.y = .55; }); }
-    flush(petals, petal);
-    add(new THREE.SphereGeometry(r * .55, 10, 8), kit.mat('#e8b43c'), 0, h + .035, 0, stem);
-  }
-  if (health !== 'ok') stem.rotation.z = health === 'sede' ? .22 : .6;
-  g.userData.stem = stem; g.userData.lean = stem.rotation.z;
-  return g;
-}
+export const ratioText = (r) => (r === null ? 'ainda sem dias para comparar' : `${r.toFixed(1).replace('.', ',')}× o habitual`);
 
 export function terraco(k) {
   const { W, D } = k, rand = rng(23);
@@ -59,25 +34,49 @@ export function terraco(k) {
   };
   rail(W, W / 2, D - .03, 0); rail(D, W - .03, D / 2, Math.PI / 2);
 
-  // vasos: ao longo da guarda da frente, depois à direita e à esquerda
-  const slots = [];
-  const nf = Math.floor((W - .9) / .92) + 1;
-  const place = [];
-  for (let i = 0; i < nf; i++) place.push([.45 + i * (W - .9) / Math.max(1, nf - 1), D - .42]);
-  for (const x of [W - .45, .45]) for (let i = 0; i < 3; i++) place.push([x, D - 1.4 - i * .95]);
-  const clay = k.mat('#b36a45'), soil = k.mat('#4a3425', { roughness: 1 });
-  for (const [x, z] of place) {
-    const pot = k.cyl(.17, .13, .26, clay, x, .13, z);
-    const holder = new THREE.Group(); k.add(holder, x, .29, z);
-    const el = document.createElement('div'); el.className = 'trophy-tag plant-tag';
-    const tag = new CSS2DObject(el); tag.center.set(.5, 0); tag.visible = false; k.add(tag, x, .1, z + .2); k.office.signs.push(tag);
-    const hot = { object: holder, action: 'projeto', id: null }, hotPot = { object: pot, action: 'projeto', id: null };
-    k.office.hotspots.push(hot, hotPot);
-    slots.push({ holder, tag, hot, hotPot, key: '', plant: null, grow: 1, phase: rand() * 6 });
+  // painéis solares junto à guarda da frente
+  const N = Math.max(5, Math.floor((W - .8) / .86)), cell = (lit) => {
+    const c = canvasTex(64, 64); c.g.fillStyle = lit ? '#2f7fd6' : '#2b3138'; c.g.fillRect(0, 0, 64, 64);
+    c.g.strokeStyle = lit ? '#bfe3ff' : '#49515a'; c.g.lineWidth = 2; for (const v of [0, 16, 32, 48, 64]) { c.g.beginPath(); c.g.moveTo(v, 0); c.g.lineTo(v, 64); c.g.moveTo(0, v); c.g.lineTo(64, v); c.g.stroke(); }
+    return new THREE.MeshStandardMaterial({ map: c.tex, roughness: .25, metalness: .2, emissive: lit ? '#2f7fd6' : '#000000', emissiveIntensity: lit ? .35 : 0 });
+  };
+  const litM = cell(true), offM = cell(false), panels = [];
+  for (let i = 0; i < N; i++) {
+    const x = .55 + i * (W - 1.1) / (N - 1), g = new THREE.Group(); k.add(g, x, .42, D - .5); g.rotation.x = .75;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(.78, .04, .62), metal), face = new THREE.Mesh(new THREE.PlaneGeometry(.72, .56).rotateX(-Math.PI / 2), offM); face.position.y = .024; frame.castShadow = true; g.add(frame, face); panels.push(face);
+    k.box(.05, .4, .05, metal, x, .2, D - .55);
+    k.office.hotspots.push({ object: g, action: 'energia' });
   }
 
-  instances(k.group, new THREE.CylinderGeometry(.185, .185, .05, 16), clay, place.map(([x, z]) => new THREE.Vector3(x, .26, z)));
-  instances(k.group, new THREE.CylinderGeometry(.155, .155, .02, 16), soil, place.map(([x, z]) => new THREE.Vector3(x, .285, z)));
+  // contador: mostrador com ponteiro, os últimos 7 dias e quem mais gastou hoje
+  const bw = Math.min(2.1, W / 2 - .75), bx = .3 + bw / 2;
+  for (const s of [-1, 1]) k.box(.07, 1.9, .07, metal, bx + s * (bw / 2 - .1), .95, .3);
+  const back = k.box(bw + .1, 1.36, .07, k.mat('#2f3338'), bx, 1.5, .34), panel = k.screen(bw, 1.26, 672, 404, bx, 1.5, .385);
+  k.office.hotspots.push({ object: back, action: 'energia' }, { object: panel.mesh, action: 'energia' });
+
+  // turbina: mais depressa quanto mais gente a trabalhar
+  const white = k.mat('#f4f1ea', { roughness: .4 }); k.cyl(.035, .06, 2.7, white, W - .7, 1.35, .65, 12);
+  const rotor = new THREE.Group(); k.add(rotor, W - .7, 2.7, .75); rotor.add(new THREE.Mesh(new THREE.SphereGeometry(.075, 12, 10), k.mat('#d9774b')));
+  for (let i = 0; i < 3; i++) { const arm = new THREE.Group(), b = new THREE.Mesh(new THREE.BoxGeometry(.09, .85, .02), white); b.position.y = .46; b.castShadow = true; arm.rotation.z = i * Math.PI * 2 / 3; arm.add(b); rotor.add(arm); }
+  let spin = 0, spinGoal = 0, shown = '';
+  const drawPanel = (e) => {
+    const g = panel.g, font = (n, w = 600) => { g.font = `${w} ${n}px "Space Grotesk", sans-serif`; }; g.fillStyle = '#14202a'; g.fillRect(0, 0, 672, 404); g.textAlign = 'left';
+    g.fillStyle = '#ffd27a'; font(26, 700); g.fillText('ENERGIA DE HOJE', 24, 42);
+    if (!e) { g.fillStyle = '#e8eef2'; font(24); g.fillText('Reinicia o servidor para veres o contador.', 24, 210); panel.tex.needsUpdate = true; return; }
+    const { today, ratio, share } = energyFacts(e), cx = 170, cy = 210, R = 112;
+    // mostrador de 0 a 2× o habitual, com o habitual ao centro
+    g.lineWidth = 20; g.strokeStyle = '#33495a'; g.beginPath(); g.arc(cx, cy, R, Math.PI, 0); g.stroke();
+    if (ratio !== null) {
+      const a = Math.PI * (1 + Math.min(2, ratio) / 2); g.strokeStyle = '#ffb347'; g.beginPath(); g.arc(cx, cy, R, Math.PI, a); g.stroke();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 6; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * 86, cy + Math.sin(a) * 86); g.stroke(); g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy - R - 14); g.lineTo(cx, cy - R + 14); g.stroke();
+    }
+    g.textAlign = 'center'; g.fillStyle = '#ffffff'; font(44, 700); g.fillText(fmtTokens(today.used), cx, cy + 54); g.fillStyle = '#b9c8d2'; font(20); g.fillText('tokens gastos', cx, cy + 82); font(22); g.fillStyle = '#ffd27a'; g.fillText(ratioText(ratio), cx, cy + 116); g.fillStyle = '#8cc8ff'; g.fillText(`☀ ${Math.round(share * 100)}% da cache`, cx, cy + 150);
+    const max = Math.max(1, ...e.days.map((d) => d.used)); e.days.forEach((d, i) => { const h = d.used / max * 120, x = 350 + i * 43; g.fillStyle = i === e.days.length - 1 ? '#ffb347' : '#5d7c92'; g.fillRect(x, 184 - h, 31, h); g.fillStyle = '#b9c8d2'; font(18); g.fillText(new Date(d.ts).toLocaleDateString('pt-PT', { weekday: 'narrow' }), x + 15, 206); });
+    g.textAlign = 'left'; font(20); g.fillStyle = '#b9c8d2'; g.fillText('Quem mais gastou hoje', 350, 250);
+    e.projects.slice(0, 4).forEach((p, i) => { const y = 284 + i * 31; g.fillStyle = '#ffffff'; font(21); let n = p.name; while (n.length > 3 && g.measureText(n).width > 205) n = n.slice(0, -2) + '…'; g.fillText(n, 350, y); g.textAlign = 'right'; g.fillStyle = '#ffd27a'; g.fillText(fmtTokens(p.used), 648, y); g.textAlign = 'left'; });
+    if (!e.projects.length) { g.fillStyle = '#ffffff'; font(21); g.fillText('ainda ninguém', 350, 284); }
+    panel.tex.needsUpdate = true;
+  };
 
   // telescópio num tripé
   const tel = new THREE.Group(); k.add(tel, W / 2 + 1.35, 0, 1.75, .5);
@@ -85,12 +84,11 @@ export function terraco(k) {
   const tube = new THREE.Group(); tube.position.y = 1.08; tube.rotation.x = -.55; tel.add(tube);
   const bar = (r1, r2, len, m, z) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, len, 16), m); o.rotation.x = Math.PI / 2; o.position.z = z; o.castShadow = true; tube.add(o); };
   bar(.085, .07, .75, k.mat('#f2ece2', { roughness: .35 }), .15); bar(.095, .095, .07, k.mat('#d9774b'), .52); bar(.03, .035, .16, metal, -.29);
+  k.office.hotspots.push({ object: tel, action: 'cidade' });
 
-  // cadeiras, mesinha e regador
+  // cadeiras e mesinha
   k.piece('loungeChairRelax', W / 2 - 1.35, 2.5, .15); k.piece('loungeChairRelax', W / 2 - .05, 2.65, -.1);
   k.cyl(.2, .2, .03, k.mat('#efe8dc'), W / 2 - .72, .42, 2.95, 20); k.cyl(.025, .025, .42, metal, W / 2 - .72, .21, 2.95, 8);
-  const can = k.mat('#4f7fd1', { metalness: .3, roughness: .4 });
-  k.cyl(.09, .1, .17, can, W / 2 + .95, .085, 4.35); const spout = k.cyl(.012, .02, .22, can, W / 2 + 1.09, .13, 4.35, 8); spout.rotation.z = -.8;
 
   // fio de luzes em postes
   const bulbM = new THREE.MeshBasicMaterial({ color: '#ffe2a0' }), corners = [[.2, .3], [W - .15, .3], [W - .15, D - .15], [.2, D - .15]];
@@ -145,18 +143,15 @@ export function terraco(k) {
     { ...k.spot(W / 2 + 1.1, 1.3, .5), mode: 'interact', force: false, kind: 'telescopio' },
     { ...k.spot(W / 2 - 1.35, 2.5, .15), mode: 'sit', force: false, kind: 'terraco' },
     { ...k.spot(W / 2 - .05, 2.65, -.1), mode: 'sit', force: false, kind: 'terraco' },
-    { ...k.spot(W / 2 + .75, D - 1.0, 0), mode: 'interact', force: false, kind: 'regar' },
-    { ...k.spot(W / 2 - 1.2, D - 1.0, .2), mode: 'stand', force: false, kind: 'terraco' },
+    { ...k.spot(bx, 1.2, Math.PI), mode: 'interact', force: false, kind: 'energia' },
+    { ...k.spot(W / 2 + .75, D - 1.3, 0), mode: 'interact', force: false, kind: 'energia' },
   ];
   return {
     spots,
     tick(dt, t) {
       const dark = k.office.day < .35;
       night.visible = dark; bulbM.color.set(dark ? '#ffe2a0' : '#d8cfbd');
-      for (const s of slots) if (s.plant) {
-        s.grow = Math.min(1, s.grow + dt * 1.2); s.plant.scale.setScalar(.2 + .8 * (1 - (1 - s.grow) ** 3));
-        s.plant.userData.stem.rotation.z = s.plant.userData.lean + Math.sin(t * 1.1 + s.phase) * .035;
-      }
+      spin += (spinGoal - spin) * Math.min(1, dt); rotor.rotation.z -= spin * dt;
       tube.rotation.y = Math.sin(t * .15) * .35;
       if (dark) {
         const d = new Date().toDateString(); if (d !== moonDay) { moonDay = d; drawMoon(); }
@@ -174,17 +169,10 @@ export function terraco(k) {
       }
       if (snow) { for (let i = 0; i < 160; i++) { snow.arr[i * 3 + 1] -= dt * (.45 + (i % 5) * .08); snow.arr[i * 3] += Math.sin(t + i) * dt * .08; if (snow.arr[i * 3 + 1] < 0) snow.arr[i * 3 + 1] = 4; } snow.geo.attributes.position.needsUpdate = true; }
     },
-    update(data) {
-      const plants = data.plants || [];
-      slots.forEach((s, i) => {
-        const p = plants[i], key = p ? JSON.stringify(p) : ''; if (key === s.key) return;
-        const first = s.key === '' || !p || JSON.parse(s.key).id !== p.id || JSON.parse(s.key).stage !== p.stage; s.key = key;
-        if (s.plant) { s.plant.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); s.holder.remove(s.plant); s.plant = null; }
-        s.hot.id = s.hotPot.id = p?.id || null; s.tag.visible = !!p;
-        if (!p) return;
-        s.plant = makePlant(k, p); s.holder.add(s.plant); s.grow = first ? 0 : 1;
-        s.tag.element.textContent = p.name; s.tag.element.style.setProperty('--tc', LEAF[p.health]);
-      });
+    update({ energy, working }) {
+      spinGoal = working ? Math.min(6, .8 + working * .9) : 0;
+      const key = JSON.stringify([energy, new Date().getDate()]); if (key === shown) return; shown = key;
+      drawPanel(energy); const on = energy ? Math.round(energyFacts(energy).share * N) : 0; panels.forEach((p, n) => { p.material = n < on ? litM : offM; });
     },
   };
 }
