@@ -364,7 +364,7 @@ function reactTo(p, w) {
   }
   const att = p.attention || '';
   if (!firstApply && att && att !== prevAttention.get(p.id)) {
-    if (att === 'permission') notify(name, 'O Claude Code está à espera de autorização (ou de um comando longo).', 'attn', p.id);
+    if (att === 'permission') notify(name, 'O Claude Code está à espera de uma resposta ou autorização tua.', 'attn', p.id);
     else if (att === 'reply') notify(name, 'Terminou e está à tua espera.', 'reply', p.id);
   }
   prevAttention.set(p.id, att);
@@ -659,7 +659,7 @@ function renderDrawer() {
   $('#d-current').textContent = p.currentTask || p.nextStep || (p.lastPrompt ? '“' + p.lastPrompt + '”' : '');
   // avisos
   const notes = [];
-  if (p.attention === 'permission') notes.push(['attn', `<b>À espera de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}.</b> O Claude Code pediu uma autorização ou está a correr um comando demorado. Vai ao terminal ou à app.`]);
+  if (p.attention === 'permission') notes.push(['attn', `<b>À espera de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}.</b> O Claude Code fez uma pergunta ou pediu uma autorização. Vai ao terminal ou à app.`]);
   else if (p.attention === 'reply') notes.push(['reply', '<b>Terminou a resposta</b> e está à espera da tua próxima mensagem.']);
   if (p.stuck) notes.push(['stuck', esc(stuckText(p)) + ' Vale a pena ir ver a sessão.']);
   if (p.lastError) notes.push(['err', `<b>Um comando falhou</b> (${esc(p.lastError.tool)}) ${ago(p.lastError.ts)}.`]);

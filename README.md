@@ -32,7 +32,7 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 
 - **Arquivo:** projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desliga) saem do open space. O troféu fica na estante e o trabalhador fica ao lado dele.
 - **Sala de reuniões:** quando o Claude Code tem subagentes ativos, o trabalhador senta-se à mesa com os estagiários e a TV mostra quantos são. A secretária fica guardada.
-- **Sala de servidores:** cada comando ainda a correr (Bash/PowerShell) é um bastidor com LEDs verdes e a etiqueta “projeto · comando”. Um comando que falhou fica vermelho até o problema ser ultrapassado. Um comando à espera de autorização também aparece aqui, porque as sessões não guardam a diferença.
+- **Sala de servidores:** cada comando ainda a correr (Bash/PowerShell) é um bastidor com LEDs verdes e a etiqueta “projeto · comando”. Um comando que falhou fica vermelho até o problema ser ultrapassado. Um comando à espera de autorização também aparece aqui.
 - **Receção:** é a porta da rua. Um chat acabado de importar (ou atualizado) entra pelas portas de vidro, espera no balcão durante uns 45 s e um envelope voa para o cacifo do correio, onde fica um por chat. O painel tem um relógio e a contagem dos chats.
 - **Biblioteca:** quando a maior parte do que o Claude fez nos últimos 2 minutos foi ler ficheiros, procurar ou ir à web, o trabalhador vai para lá (fica pelo menos 45 s). Ler: senta-se à mesa com um livro aberto ou no cadeirão. Procurar: vai às estantes. Web: usa o posto de pesquisa.
 - **Copa:** substitui a cozinha da sala de estar. A máquina de café mostra as sessões de hoje e o quadro de giz resume o dia (sessões, projetos, hora do primeiro café). As pausas normais passam por aqui: café, água, frigorífico e mesas com canecas a fumegar.
@@ -43,7 +43,7 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 
 ## Avisos e reações
 
-- **✋ Precisa de ti:** o Claude Code pediu uma autorização (ou está a correr um comando demorado). O trabalhador levanta a mão, o anel da secretária pisca e o ecrã fica laranja. O balão diz há quanto tempo espera, e quem espera há mais tempo fica no topo da lista “Equipa”.
+- **✋ Precisa de ti:** o Claude Code fez-te uma pergunta ou pediu uma autorização. Um comando demorado não conta: esse trabalhador continua a trabalhar. Quem espera por ti levanta a mão, o anel da secretária pisca e o ecrã fica laranja. O balão diz há quanto tempo espera, e quem espera há mais tempo fica no topo da lista “Equipa”.
 - **⚠ Encalhado:** o projeto está a meio do trabalho mas não há atividade nova há 10 minutos (ajustável nas Definições; 0 desliga), ou o mesmo erro já apareceu 3 ou mais vezes em 20 minutos.
 - **💬 À tua espera:** a sessão acabou a resposta há pouco.
 - **! Erro:** um comando falhou; o trabalhador abana a cabeça. O aviso (e o bastidor vermelho) sai quando o mesmo comando já corre bem, depois de 3 ações bem-sucedidas, quando o turno acaba ou quando envias outro pedido; no máximo, ao fim de 10 minutos.

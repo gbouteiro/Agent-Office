@@ -163,12 +163,14 @@ async function parseSession(file) {
     days: {}, slots: new Set(), errors: [],
     checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
     sinceError: 0,           // ações bem-sucedidas desde o último erro
+    mode: '',                // modo de permissões da sessão (auto, default, …)
     pending: [], lastError: null, completions: [], lastKind: '', lastStop: '',
     diag: { types: {}, tools: {}, resultKeys: {} },
   };
   const tasks = new Map(); let counter = 0; let usedTaskTools = false; let todoList = null;
   const pendingCreates = new Map(); // tool_use_id -> tarefa
   const pending = new Map();        // tool_use_id -> { name, ts }
+  const started = new Set();        // ids das ferramentas que já arrancaram (linhas "call-started")
   const seenMsg = new Set();
   // o erro ficou para trás: pedido novo ou turno acabado
   const forgetErrors = () => { info.lastError = null; info.errors = []; };
@@ -233,6 +235,8 @@ async function parseSession(file) {
     if (o.cwd && !info.cwd) info.cwd = o.cwd;
     if (o.gitBranch) info.branch = o.gitBranch;
     if (o.sessionId) info.sessionId = o.sessionId;
+    if (o.permissionMode) info.mode = o.permissionMode;
+    if (o.type === 'call-started' && o.toolUseId) { started.add(o.toolUseId); const p = pending.get(o.toolUseId); if (p) p.started = true; }
     let ts = 0;
     if (o.timestamp) {
       ts = Date.parse(o.timestamp) || 0;
@@ -308,7 +312,7 @@ async function parseSession(file) {
         info.lastKind = 'tool';
         const d = describeTool(c.name, c.input);
         // key: reconhece a mesma ação repetida (só o hash, para não guardar o comando)
-        pending.set(c.id, { name: c.name, ts, label: d.label, kind: d.kind, check: checkOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
+        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, kind: d.kind, check: checkOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
         if (d.kind === 'edit' && d.file) {
@@ -369,7 +373,35 @@ async function tasksFromDisk(root, sessionId) {
   return null;
 }
 
-const ATTENTION_MIN = 15_000, ATTENTION_MAX = 2 * 3600_000;
+const ATTENTION_MIN = 15_000, ATTENTION_AUTO = 3 * 60_000, ATTENTION_MAX = 2 * 3600_000;
+// ferramentas que só acabam quando o utilizador responde
+const ASKS_USER = /^(AskUserQuestion|ExitPlanMode)$|__(request_access|request_full_control|request_directory)$/;
+const NO_PROMPTS = new Set(['auto', 'bypassPermissions', 'dontAsk']);
+
+// Sessões abertas agora: o Claude Code escreve o estado de cada uma em sessions/<pid>.json.
+// Só se leem estes campos; os ficheiros .key ao lado nunca são abertos.
+async function liveSessions(root) {
+  const out = new Map(), dir = path.join(root, 'sessions');
+  let files = []; try { files = (await fsp.readdir(dir)).filter((f) => /^\d+\.json$/.test(f)); } catch { return out; }
+  for (const f of files) {
+    const s = await readJsonSafe(path.join(dir, f)); if (!s?.sessionId || !['busy', 'idle', 'waiting'].includes(s.status)) continue;
+    // o ficheiro pode ficar para trás se o programa fechou mal (o sinal 0 só pergunta se o processo existe)
+    try { process.kill(parseInt(f, 10), 0); } catch (e) { if (e.code !== 'EPERM') continue; }
+    out.set(s.sessionId, { status: s.status, since: Number(s.statusUpdatedAt) || 0 });
+  }
+  return out;
+}
+// Desde quando é que a sessão está à espera do utilizador (0 = não está). Uma ferramenta demorada não é um pedido.
+function waitingSince(s, live, now) {
+  const blocked = s.pending.filter((p) => !SUBAGENT_TOOLS.has(p.name)), oldest = (l) => Math.min(...l.map((p) => p.ts || s.lastTs));
+  const asks = blocked.filter((p) => ASKS_USER.test(p.name));
+  if (asks.length) return oldest(asks);
+  if (live) return live.status === 'waiting' ? live.since || s.lastTs : 0;
+  // sem estado da sessão (versões antigas): já arrancou alguma? então está a correr, e as outras estão na fila
+  if (!blocked.length || s.pending.some((p) => p.started)) return 0;
+  const since = oldest(blocked);
+  return now - since > (NO_PROMPTS.has(s.mode) ? ATTENTION_AUTO : ATTENTION_MIN) ? since : 0;
+}
 const REPEAT_MIN = 3, REPEAT_WINDOW = 20 * 60_000;
 // quantas ações bem-sucedidas depois de um erro para o dar como ultrapassado (o repetido precisa de mais: entre tentativas há edições)
 const ERROR_PASSED = 3, REPEAT_PASSED = 8;
@@ -420,7 +452,7 @@ async function scanClaudeCode() {
     if (!groups.has(cwd)) groups.set(cwd, []);
     groups.get(cwd).push(s);
   }
-  const now = Date.now();
+  const now = Date.now(), open = await liveSessions(root);
   const projects = [];
   for (const [cwd, list] of groups) {
     list.sort((a, b) => b.lastTs - a.lastTs);
@@ -428,6 +460,7 @@ async function scanClaudeCode() {
     const withTasks = list.find((s) => s.tasks && s.tasks.length);
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const files = {};
+    const busy = list.some((s) => open.get(s.sessionId)?.status === 'busy');
     let subagents = 0; let attention = ''; let attentionSince = 0; let activeMs = 0; let prompts = 0; const commands = [];
     for (const s of list) {
       for (const k in tokens) tokens[k] += s.tokens[k];
@@ -438,10 +471,9 @@ async function scanClaudeCode() {
         subagents += s.pending.filter((p) => SUBAGENT_TOOLS.has(p.name)).length;
         // comandos ainda sem resultado (a correr ou à espera de autorização): um bastidor cada
         for (const p of s.pending) if (COMMAND_TOOLS.has(p.name)) commands.push({ label: p.label, ts: p.ts });
-        const blocked = s.pending.filter((p) => !SUBAGENT_TOOLS.has(p.name));
-        if (blocked.length && age > ATTENTION_MIN) {
+        const since = waitingSince(s, open.get(s.sessionId), now);
+        if (since) {
           attention = 'permission';
-          const since = Math.min(...blocked.map((p) => p.ts || s.lastTs));
           if (!attentionSince || since < attentionSince) attentionSince = since;
         }
       }
@@ -464,7 +496,7 @@ async function scanClaudeCode() {
       tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
       lastAction: actions[0] || null, actions,
       topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
-      tokens, attention, attentionSince, subagents,
+      tokens, attention, attentionSince, subagents, busy,
       // turno a meio sem nada pendente: o Claude devia estar a escrever (se parar aqui, encalhou)
       turnOpen: ['prompt', 'result'].includes(latest.lastKind) && !latest.pending.length,
       repeat: repeatedError(latest, now), completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
@@ -594,7 +626,8 @@ function computeStatus(p) {
   const done = p.tasks.filter((t) => t.status === 'completed').length;
   const current = p.tasks.find((t) => t.status === 'in_progress');
   const age = Date.now() - (p.lastActivity || 0);
-  const live = p.source === 'claude-code' && age < LIVE_MS;
+  // um comando demorado não escreve nada na sessão: se o Claude Code diz que está ocupado, continua a trabalhar
+  const live = p.source === 'claude-code' && (age < LIVE_MS || (!!p.busy && age < ATTENTION_MAX));
   let status;
   if (live) status = 'working';
   else if (total && done === total) status = 'done';
@@ -974,9 +1007,9 @@ function watchInbox() {
 function watchClaude() {
   try {
     let t = null;
-    fs.watch(path.join(claudeDir(), 'projects'), { recursive: true }, (ev, f) => {
-      if (f && String(f).endsWith('.jsonl')) { clearTimeout(t); t = setTimeout(sync, 1500); }
-    });
+    const soon = (ext) => (ev, f) => { if (f && String(f).endsWith(ext)) { clearTimeout(t); t = setTimeout(sync, 1500); } };
+    fs.watch(path.join(claudeDir(), 'projects'), { recursive: true }, soon('.jsonl'));
+    fs.watch(path.join(claudeDir(), 'sessions'), soon('.json')); // estado das sessões abertas
   } catch { /* sem suporte para recursive: fica o intervalo */ }
 }
 // mantém o estado "ao vivo" correto mesmo sem novas sincronizações
