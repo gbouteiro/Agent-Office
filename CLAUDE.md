@@ -59,6 +59,7 @@ public/
   js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/conversas.js  frases com factos
   js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
   js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
+  js/etiquetas.js         evita que balões e placas se sobreponham   js/retratos.js  fotografias das personagens (Personalizar)
   js/ambient.js           som ambiente sintetizado (WebAudio)
   js/assets.js            carregamento/cache de GLB (Meshopt) e escala do mobiliário
   models/                 Kenney Furniture Kit + Kenney Mini Characters + Quaternius (todos CC0)
@@ -124,6 +125,8 @@ public/
 - **Rever o dia:** os estados repetidos levam `replay: true` e nunca passam por `reactTo` (sem avisos falsos). O estado verdadeiro fica em `liveState`; `select` não abre o painel durante a repetição, porque o painel grava. Projetos sem atividade nesse dia levam `away` e mantêm o lugar.
 - **Passeio:** os obstáculos são as caixas das malhas com sombra à altura da cintura. Nada pode ficar em frente às portas (`doorIn`/`doorOut`).
 - **Som ambiente:** `ambient.tick` só toca quem tem `w.typing`; o browser só deixa começar depois de um clique (`resume`). Objetos clicáveis da cena: `office.hotspots` (`{object, action}`), refeitos em cada `build`.
+- **Aspeto (azulejo):** os tokens estão no `:root` de `app.css`: vidrado branco, cobalto (`--azul`) para ações e seleção, amarelo do elétrico para o passo em curso. O vermelho-telha (`--telha`) só quer dizer “precisa de ti”; não o usar para mais nada. As placas das salas imitam as de rua de Lisboa e são o único elemento vistoso; o resto fica discreto. Frases normais em vez de maiúsculas, sem cadeias de “·”; `--mono` só para código e caminhos; texto nunca abaixo de 11 px.
+- **Etiquetas** (`etiquetas.js`): 4 vezes por segundo, as que se tocam ficam por ordem de importância (`RANK`) e as outras apagam-se (`.dodged`). Um tipo novo de etiqueta 3D tem de entrar em `RANK` e no seletor.
 - Nomes por omissão dos trabalhadores são atribuídos por ordem de id (estáveis).
 - `localStorage` é usado só para preferências de notificação/som/som ambiente, sempre dentro de try/catch.
 
@@ -170,5 +173,4 @@ Mobiliário disponível: o Kenney Furniture Kit completo (CC0) tem mais peças d
 ## Ideias menores em aberto
 
 - "💬 À tua espera" desaparece ao fim de ~4 min sem atividade; o Gonçalo pode preferir que fique até ele responder (com limite de horas) — perguntar.
-- Botões de personagem mostram "M·A", "F·B"…; miniaturas renderizadas seriam mais claras.
-- Balões sobrepõem-se quando há muitos trabalhadores próximos.
+

@@ -30,7 +30,7 @@ export function createReplay({ live, apply, onTime, onToggle, toast }) {
   const show = (slot) => {
     if (slot === shown) return; shown = slot; range.value = slot; range.setAttribute('aria-valuetext', hhmm(slot)); clock.textContent = hhmm(slot); onTime(slot / 6);
     const start = data.dayStart + slot * SLOT_MS, done = data.projects.flatMap((p) => p.done.filter((c) => c.ts >= start && c.ts < start + SLOT_MS).map((c) => `${p.name}: ${c.title} ✓`)), n = data.projects.filter((p) => p.slots.includes(slot)).length;
-    if (done.length) cap.textContent = done.join(' · '); else if (!playing || slot === from || slot % 6 === 0) cap.textContent = n ? `${n} ${n === 1 ? 'projeto ativo' : 'projetos ativos'}` : 'sem atividade';
+    if (done.length) cap.textContent = done.join(', '); else if (!playing || slot === from || slot % 6 === 0) cap.textContent = n ? `${n} ${n === 1 ? 'projeto ativo' : 'projetos ativos'}` : 'sem atividade';
     apply(stateAt(slot));
   };
   const setPlaying = (v) => { playing = v; play.textContent = v ? '❚❚' : '▶'; play.setAttribute('aria-label', v ? 'Parar' : 'Reproduzir'); };

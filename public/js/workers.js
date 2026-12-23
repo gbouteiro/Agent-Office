@@ -334,7 +334,7 @@ export class Worker {
     const badge = el.querySelector('.badge');
     const days = p.deadlineTs ? daysTo(p.deadlineTs) : null;
     let b = null;
-    if (p.attention === 'permission') b = ['attn', `✋ Precisa de ti${p.attentionSince ? ' · ' + Worker.waited(p.attentionSince) : ''}`];
+    if (p.attention === 'permission') b = ['attn', `✋ Precisa de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}`];
     else if (p.stuck?.kind === 'error') b = ['stuck', `🔁 Mesmo erro ${p.stuck.n}×`];
     else if (p.stuck) b = ['stuck', `⚠ Encalhado há ${Worker.waited(p.stuck.since)}`];
     else if (this.spot?.kind === 'ginasio' && p.checks?.running) b = ['check', `🏋 A correr: ${p.checks.running.kind}`];

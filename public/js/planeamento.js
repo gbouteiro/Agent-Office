@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { daysTo, daysText } from './prazos.js';
 
 // rampa sequencial (um só tom, claro → escuro) para os minutos ativos por hora
-export const HEAT = ['#efe6d8', '#f3cdb6', '#e9a27d', '#d9774b', '#9c4722'];
+export const HEAT = ['#e6edf6', '#94b1e1', '#6b92d4', '#3a66ba', '#1b3a7a'];
 export const heatStep = (min) => (min <= 0 ? 0 : min <= 10 ? 1 : min <= 30 ? 2 : min <= 50 ? 3 : 4);
 
 function fit(g, text, max) {
