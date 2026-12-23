@@ -9,6 +9,9 @@ import { seasonFor, SEASON_LABELS } from './season.js';
 import { daysTo } from './prazos.js';
 import { createEnergia } from './energia.js';
 import { createArquivo } from './arquivo.js';
+import { createTelejornal } from './telejornal.js';
+import { createRoda, wheelItems } from './roda.js';
+import { Pizza, lasted } from './pizza.js';
 import { $, esc, api, store, toast, fmtTokens } from './ui.js';
 import { createAgenda } from './agenda.js';
 import { createRitmo } from './ritmo.js';
@@ -67,6 +70,7 @@ const office = new Office(scene);
 office.actors = () => [...workers.values()].map((w) => ({ pos: w.group.position, still: w.mode !== 'walk' }));
 Worker.route = (from, to) => office.route(from, to);
 const cat = new Cat(scene, office);
+const tv = office.tv = createTelejornal(), pizza = new Pizza(scene, office);
 const world = new World(scene), sky = { stormy: false, clearedAt: 0 };
 let weather = { kind: 'limpo', why: '' };
 
@@ -325,7 +329,7 @@ async function doApply(st) {
     deadlines: agendaProjects().filter((p) => p.deadlineTs).map((p) => ({ name: p.name, color: p.color, ts: p.deadlineTs, done: p.done })).sort((a, b) => a.ts - b.ts),
     racks: rooms.racks, archive: st.archive, colors: new Map(vis.map((p) => [p.id, look(p).accent || look(p).shirt])),
     meeting: rooms.meeting.map((p) => ({ name: p.displayName, n: p.subagents, agents: p.agents || [], color: look(p).accent || look(p).shirt })),
-    energy: st.energy, working: vis.filter((p) => p.status === 'working').length,
+    wheel: wheelNow(), names: here.map((p) => look(p).name), energy: st.energy, working: vis.filter((p) => p.status === 'working').length,
     stale: front.stale.map((p) => ({ name: p.displayName, days: Math.floor((now - p.lastActivity) / 86400_000) })),
     gym: vis.filter((p) => p.checks && (p.checks.running || p.checks.passed + p.checks.failed + p.checks.unknown)).map((p) => ({ name: p.displayName, ...p.checks }))
       .sort((a, b) => !!b.running - !!a.running || (b.last?.ts || 0) - (a.last?.ts || 0)),
@@ -335,6 +339,8 @@ async function doApply(st) {
   cat.group.visible = st.settings.pet !== false;
   const waiting = shown.filter((p) => p.attention === 'permission').sort((a, b) => a.attentionSince - b.attentionSince)[0], ww = waiting && workers.get(waiting.id);
   cat.setWaiting(ww?.target ? { id: waiting.id, name: ww.look.name, pos: ww.target.pos } : null);
+  // muito tempo seguido: uma piza e um lembrete, uma vez por cada 90 minutos (nunca a meio de um pomodoro)
+  if (!st.replay && !pomodoro.focus && pizza.check(st.settings.breaks === false ? null : st.marathon)) toast(`Estás nisto há ${lasted(Date.now() - st.marathon.since)}. Chegou uma piza à receção.`);
   if (!st.replay) firstApply = false;
   world.on = st.settings.world !== false && !st.settings.sceneFile;
   world.update(vis, new Map(vis.map((p) => [p.id, look(p).accent || look(p).shirt])));
@@ -558,6 +564,7 @@ controls.addEventListener('start', () => { if (camPos) camGoal = camPos = null; 
 // a câmara voa até uma divisão (placa por cima da porta ou mini-mapa)
 function flyToRoom(r) { camPos = null; camGoal = new THREE.Vector3((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2); camDist = 16; }
 office.onRoomClick = flyToRoom;
+function flyToSquare() { const r = office.square, x = (r.x0 + r.x1) / 2; flyTo({ target: new THREE.Vector3(x, 2.2, r.z0 + 1.2), pos: new THREE.Vector3(x + .3, 6.2, r.z0 + 12.5) }); }
 function flyTo({ target, pos }) { camGoal = target; camPos = pos; camDist = null; }
 function flyToTower(id) { const v = world.on && world.viewOf(id); if (v) flyTo(v); }
 // a cidade vista do miradouro, por cima do escritório
@@ -958,12 +965,15 @@ function shoot(w, h) {
 }
 const postcard = createPostcard({ shoot, toast, info: () => ({ journal: liveState.journal.today, minutes: liveState.stats.days.at(-1).minutes, streak: liveState.stats.streak, streakCapped: liveState.stats.streakCapped, weather: weather.kind }) });
 const openPostcard = needStats(postcard.open);
-for (const [id, run] of [['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio], ['#mm-postal', openPostcard]]) $(id).addEventListener('click', (e) => { e.currentTarget.blur(); run(); });
+for (const [id, run] of [['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio], ['#mm-postal', openPostcard], ['#mm-tv', flyToSquare], ['#mm-roda', openRoda]]) $(id).addEventListener('click', (e) => { e.currentTarget.blur(); run(); });
+const wheelNow = () => wheelItems(visibleProjects().map((p) => ({ ...p, color: look(p).accent || look(p).shirt })));
+const roda = createRoda({ items: wheelNow, onPick: (id) => select(id), onSpin: (s) => office.frontRoom('largo')?.spin(s) });
+function openRoda() { if (replay.on) return toast('Sai de “Rever o dia” para rodar.'); roda.open(); }
 const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name} · ${STATUS_LABELS[p.status]}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });
@@ -1010,7 +1020,7 @@ $('#btn-settings').addEventListener('click', () => {
   $('#season-select').innerHTML = Object.entries(SEASON_LABELS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
   sf.elements.season.value = s.season || 'auto';
   for (const k of ['claudeDir', 'activeDays', 'syncIntervalSec', 'minMinutes', 'archiveDays', 'staleDays', 'stuckMin', 'sceneFile', 'sceneScale', 'sceneRotY']) sf.elements[k].value = s[k] ?? '';
-  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world']) sf.elements[k].checked = !!s[k];
+  for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world', 'breaks']) sf.elements[k].checked = !!s[k];
   dlgSet.showModal();
 });
 sf.addEventListener('submit', async (e) => {
@@ -1022,7 +1032,7 @@ sf.addEventListener('submit', async (e) => {
       claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), archiveDays: Number(el.archiveDays.value), staleDays: Number(el.staleDays.value), stuckMin: Number(el.stuckMin.value), syncIntervalSec: Number(el.syncIntervalSec.value),
       showLabels: el.showLabels.checked, sceneFile: el.sceneFile.value, sceneScale: Number(el.sceneScale.value) || 1,
       sceneRotY: Number(el.sceneRotY.value) || 0, hideLowPoly: el.hideLowPoly.checked, sceneFlip: el.sceneFlip.checked,
-      demo: el.demo.checked, dayNight: el.dayNight.checked, pet: el.pet.checked, world: el.world.checked, season: el.season.value,
+      demo: el.demo.checked, dayNight: el.dayNight.checked, pet: el.pet.checked, world: el.world.checked, breaks: el.breaks.checked, season: el.season.value,
     });
     if (wasDemo !== st.settings.demo) { seatOf.clear(); seenCompletion.clear(); firstApply = true; }
     await applyState(st); applyDayNight();
@@ -1095,7 +1105,7 @@ addEventListener('pointerup', async (e) => {
   if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
   const hs = hitHotspot();
   if (hs?.action === 'projeto') return select(hs.id, false);
-  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, arquivo: openArquivo, cidade: flyToCity })[hs.action]();
+  if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, arquivo: openArquivo, telejornal: tv.open, roda: openRoda, cidade: flyToCity })[hs.action]();
   const tw = hitTower();
   if (tw && !officeInFront(tw)) { const id = tw.object.userData.project; select(id, false); flyToTower(id); return; }
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];
@@ -1133,7 +1143,7 @@ renderer.setAnimationLoop(() => {
   else { scene.fog.color.set('#2a2622'); scene.fog.near = 42; scene.fog.far = 85; }
   const speed = replay.on ? 3 : 1;
   for (const w of workers.values()) w.update(dt * speed);
-  cat.update(dt);
+  cat.update(dt); pizza.update(dt);
   office.tickScreens(dt);
   if (ambient.ready) {
     const copa = office.frontRoom('copa');
@@ -1163,5 +1173,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, ambient, cat, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();

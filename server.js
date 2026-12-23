@@ -41,6 +41,7 @@ const DEFAULT_DATA = {
     stuckMin: 10,            // a trabalhar sem atividade nova há N minutos = encalhado (0 = não avisa)
     season: 'auto',          // decoração da época: auto (pela data), nenhuma, ou uma de SEASONS
     pet: true,               // a Bica, a gata do escritório
+    breaks: true,            // piza ao fim de muito tempo seguido de trabalho
     world: true,             // cidade dos projetos e tempo lá fora
     minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
   },
@@ -763,6 +764,16 @@ function demoJournal(projects) {
   };
 }
 
+// maratona: desde quando fazes pedidos sem uma pausa de BREAK_MS (null se já paraste); conta o que escreves, não o que o Claude faz sozinho
+const BREAK_MS = 30 * 60_000, DEMO_START = Date.now();
+function marathon(projects) {
+  const now = Date.now(); if (data.settings.demo) return { since: DEMO_START - 100 * 60_000 };
+  const visible = new Set(projects.filter((p) => !p.hidden).map((p) => p.id));
+  const list = (lastScan.sessions || []).filter((s) => visible.has('cc-' + shortHash(s.cwd || s.folder))).flatMap((s) => s.prompts.map((p) => p.ts)).filter((ts) => ts && ts <= now).sort((a, b) => b - a);
+  if (!list.length || now - list[0] > BREAK_MS) return null;
+  const i = list.findIndex((ts, k) => ts - (list[k + 1] || 0) > BREAK_MS); return { since: list[i] };
+}
+
 // arquivo: a que projeto pertence cada conversa recente, da mais nova para a mais antiga (as gavetas da parede)
 function archiveStats(projects) {
   const visible = new Set(projects.filter((p) => !p.hidden).map((p) => p.id));
@@ -882,7 +893,7 @@ function buildState() {
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -963,7 +974,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
@@ -1069,7 +1080,7 @@ const server = http.createServer(async (req, res) => {
       if (Number.isFinite(b.syncIntervalSec)) s.syncIntervalSec = Math.max(5, Math.min(3600, Math.round(b.syncIntervalSec)));
       if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
       if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
-      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world', 'breaks']) if (typeof b[k] === 'boolean') s[k] = b[k];
       if (SEASONS.includes(b.season)) s.season = b.season;
       if (Number.isFinite(b.staleDays)) s.staleDays = Math.max(0, Math.min(365, Math.round(b.staleDays)));
       if (Number.isFinite(b.stuckMin)) s.stuckMin = Math.max(0, Math.min(120, Math.round(b.stuckMin)));

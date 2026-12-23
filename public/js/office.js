@@ -4,6 +4,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { piece } from './assets.js';
 import { WorkScreen, workOf } from './screens.js';
 import { RIGHT_ROOMS } from './salas.js';
+import { largo } from './largo.js';
 import { FRONT_ROOMS, FRONT_DEPTH, PLAN_ROOM, buildFrontRoom } from './rooms.js';
 import { decorate } from './season.js';
 import { daysTo } from './prazos.js';
@@ -425,6 +426,10 @@ export class Office {
       // a copa e o terraço entram nas pausas normais (café, água, frigorífico, mesas, vista)
       if (r.id === 'copa' || r.id === 'terraco') this.loungeSpots.push(...r.inst.spots);
     }
+    // o largo ocupa o canto atrás do planeamento; não tem porta, vê-se de fora
+    const lz = plan.z0 - T; slab(rx1 + .15, px1 + .15, m.zMin - .15, plan.z0 - .15);
+    this.square = { id: 'largo', name: 'Largo do telejornal', color: '#8a8f99', x0: rx1 + T, x1: px1 + T, z0: m.zMin - .15, z1: lz };
+    this.square.inst = buildFrontRoom(this, this.square, { build: (k) => largo(k, this.tv) }); this.front.largo = this.square;
     b.xMax = xEnd + T; b.zMax = fz1 + T;
     // a receção tem uma porta para a rua: o pátio lá fora conta para a câmara
     b.xMin = Math.min(b.xMin, m.xMin - 2.6);
