@@ -39,10 +39,12 @@ const DEFAULT_DATA = {
     archiveDays: 3,          // concluídos há mais de N dias vão para o arquivo (0 = nunca)
     staleDays: 7,            // em pausa há mais de N dias vão para a sala de jogos (0 = nunca)
     stuckMin: 10,            // a trabalhar sem atividade nova há N minutos = encalhado (0 = não avisa)
+    season: 'auto',          // decoração da época: auto (pela data), nenhuma, ou uma de SEASONS
+    pet: true,               // a Bica, a gata do escritório
     minMinutes: 10,          // esconde sozinho projetos do Claude Code com menos atividade do que isto (0 = mostra todos)
   },
   workers: {},     // personalização por projeto
-  projectsMeta: {},// { hidden, displayName, zone, seat, deadline }
+  projectsMeta: {},// { hidden, displayName, zone, seat, deadline, note }
   chatProjects: {},// projetos importados de chats
 };
 
@@ -102,6 +104,7 @@ function textOf(content) {
   if (Array.isArray(content)) return content.filter((c) => c && c.type === 'text').map((c) => c.text).join(' ');
   return '';
 }
+const SLOT_MS = 10 * 60_000; // ritmo de trabalho: conta-se em blocos de 10 minutos
 const dayKey = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 // "impressão digital" de um erro: ignora números (tempos, linhas, pids) para reconhecer o mesmo erro repetido.
 // Fica só o hash; o texto do erro nunca sai daqui.
@@ -137,7 +140,7 @@ async function parseSession(file) {
     sessionId: path.basename(file, '.jsonl'), cwd: '', branch: '', title: '',
     firstPrompt: '', lastPrompt: '', lastTs: 0, firstTs: 0, tasks: null, messages: 0,
     actions: [], files: {}, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    days: {}, errors: [],
+    days: {}, slots: new Set(), errors: [],
     pending: [], lastError: null, completions: [], lastKind: '', lastStop: '',
     diag: { types: {}, tools: {}, resultKeys: {} },
   };
@@ -202,7 +205,7 @@ async function parseSession(file) {
     let ts = 0;
     if (o.timestamp) {
       ts = Date.parse(o.timestamp) || 0;
-      if (ts) { if (!info.firstTs) info.firstTs = ts; if (ts > info.lastTs) info.lastTs = ts; day(ts); }
+      if (ts) { if (!info.firstTs) info.firstTs = ts; if (ts > info.lastTs) info.lastTs = ts; day(ts); info.slots.add(Math.floor(ts / SLOT_MS)); }
     }
     if (o.type === 'summary' && o.summary) info.title = o.summary;
     if ((o.type === 'custom-title' || o.type === 'ai-title' || o.type === 'title') && (o.title || o.customTitle || o.aiTitle))
@@ -573,7 +576,7 @@ function computeStatus(p) {
     activity,
     deadline: meta.deadline || p.deadline || '', deadlineTs,
     zone: meta.zone || '', seat: Number.isInteger(meta.seat) ? meta.seat : null,
-    keep: !!meta.keep,
+    keep: !!meta.keep, note: meta.note || '',
     // sessões curtas (perguntas rápidas, testes) ficam fora do escritório, salvo se tiverem tarefas ou estiverem ativas
     short: p.source === 'claude-code' && !meta.keep && data.settings.minMinutes > 0 && !live && !total && !stuck
       && (p.activeMinutes ?? 0) < data.settings.minMinutes,
@@ -583,6 +586,7 @@ function computeStatus(p) {
 const WORKER_MODELS = ['base_human', ...['a', 'b', 'c', 'd', 'e', 'f'].flatMap((s) => [`mini_male_${s}`, `mini_female_${s}`])];
 const ACCESSORIES = ['nenhum', 'headphones', 'oculos', 'bone', 'caneca', 'gravata', 'capacete', 'gorro', 'coroa'];
 const DECOR = ['auto', 'planeta', 'router', 'cartas', 'livros', 'planta', 'trofeu', 'nenhum'];
+const SEASONS = ['auto', 'nenhuma', 'natal', 'cravos', 'santos', 'halloween'];
 const HEX = /^#[0-9a-f]{6}$/i;
 function sanitizeWorker(w = {}) {
   const out = {};
@@ -668,6 +672,60 @@ function demoJournal(projects) {
   };
 }
 
+// ritmo: minutos ativos por dia e hora (blocos de 10 min com alguma mensagem; sessões em paralelo contam uma vez)
+const STATS_DAYS = 14;
+function buildStats(projects) {
+  const nDays = Math.min(STATS_DAYS, data.settings.activeDays);
+  const days = []; const byKey = new Map();
+  for (let i = nDays - 1; i >= 0; i--) {
+    const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - i);
+    const e = { ts: d.getTime(), hours: new Array(24).fill(0), minutes: 0, done: 0 };
+    days.push(e); byKey.set(dayKey(e.ts), e);
+  }
+  const visible = new Map(projects.filter((p) => !p.hidden).map((p) => [p.id, p]));
+  const weekStart = days[Math.max(0, nDays - 7)].ts;
+  const all = new Set(); const perProject = new Map();
+  if (data.settings.demo) demoSlots(days, projects, all, perProject);
+  else {
+    for (const s of lastScan.sessions || []) {
+      const p = visible.get('cc-' + shortHash(s.cwd || s.folder)); if (!p) continue;
+      if (!perProject.has(p.id)) perProject.set(p.id, new Set());
+      for (const slot of s.slots) { all.add(slot); if (slot * SLOT_MS >= weekStart) perProject.get(p.id).add(slot); }
+      for (const c of s.completions) { const d = byKey.get(dayKey(c.ts)); if (d) d.done++; }
+    }
+    for (const p of visible.values()) if (p.source === 'chat') for (const c of p.completions || []) { const d = byKey.get(dayKey(c.ts)); if (d) d.done++; }
+  }
+  for (const slot of all) {
+    const ts = slot * SLOT_MS; const d = byKey.get(dayKey(ts)); if (!d) continue;
+    d.hours[new Date(ts).getHours()] += SLOT_MS / 60_000; d.minutes += SLOT_MS / 60_000;
+  }
+  // dias seguidos com atividade; o dia de hoje ainda pode estar por começar
+  let i = days.length - 1, streak = 0;
+  if (!days[i].minutes) i--;
+  while (i >= 0 && days[i].minutes) { streak++; i--; }
+  return {
+    days, streak, streakCapped: streak > 0 && i < 0,
+    projects: [...perProject].map(([id, set]) => ({ id, name: visible.get(id).displayName, minutes: set.size * SLOT_MS / 60_000 }))
+      .filter((p) => p.minutes).sort((a, b) => b.minutes - a.minutes).slice(0, 8),
+  };
+}
+// demonstração: manhãs e tardes cheias, alguns serões, fins de semana calmos (sempre igual para o mesmo dia)
+function demoSlots(days, projects, all, perProject) {
+  const ps = projects.filter((p) => p.source === 'claude-code').slice(0, 6); const now = Date.now();
+  for (const p of ps) perProject.set(p.id, new Set());
+  days.forEach((d, di) => {
+    const wd = new Date(d.ts).getDay(); const weekend = wd === 0 || wd === 6;
+    for (let k = 0; k < 144; k++) {
+      const h = k / 6; const r = parseInt(shortHash(`${d.ts}|${k}`).slice(0, 4), 16) / 65536;
+      const chance = (h >= 9 && h < 13 ? .75 : h >= 14 && h < 19 ? .85 : h >= 21 && h < 24 ? .4 : 0) * (weekend ? .3 : 1);
+      const slot = Math.floor((d.ts + k * SLOT_MS) / SLOT_MS);
+      if (r >= chance || slot * SLOT_MS > now) continue;
+      all.add(slot); if (di >= days.length - 7) perProject.get(ps[Math.floor(r * 97) % ps.length].id).add(slot);
+    }
+    d.done = weekend ? 1 : 2 + (di * 5) % 4;
+  });
+}
+
 function buildState() {
   const meta = data.projectsMeta;
   const base = data.settings.demo ? demoProjects() : [...lastScan.projects, ...Object.values(data.chatProjects)];
@@ -678,7 +736,7 @@ function buildState() {
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -726,7 +784,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince]), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
@@ -804,6 +862,7 @@ const server = http.createServer(async (req, res) => {
         if ('displayName' in body) cur.displayName = clip(body.displayName, 80);
         if ('zone' in body) { cur.zone = clip(body.zone, 40); delete cur.seat; }
         if ('deadline' in body) cur.deadline = /^\d{4}-\d{2}-\d{2}$/.test(body.deadline || '') ? body.deadline : '';
+        if (typeof body.note === 'string') cur.note = body.note.trim().slice(0, 500);
         data.projectsMeta[id] = cur;
         if (data.chatProjects[id] && Array.isArray(body.tasks)) {
           const before = new Map(data.chatProjects[id].tasks.map((t) => [t.id, t.status]));
@@ -827,7 +886,8 @@ const server = http.createServer(async (req, res) => {
       if (Number.isFinite(b.syncIntervalSec)) s.syncIntervalSec = Math.max(5, Math.min(3600, Math.round(b.syncIntervalSec)));
       if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
       if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
-      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet']) if (typeof b[k] === 'boolean') s[k] = b[k];
+      if (SEASONS.includes(b.season)) s.season = b.season;
       if (Number.isFinite(b.staleDays)) s.staleDays = Math.max(0, Math.min(365, Math.round(b.staleDays)));
       if (Number.isFinite(b.stuckMin)) s.stuckMin = Math.max(0, Math.min(120, Math.round(b.stuckMin)));
       if (Number.isFinite(b.archiveDays)) s.archiveDays = Math.max(0, Math.min(365, Math.round(b.archiveDays)));
