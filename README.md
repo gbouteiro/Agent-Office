@@ -47,6 +47,7 @@ Os projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desli
 
 - **✋ Precisa de ti:** o Claude Code fez-te uma pergunta ou pediu uma autorização. Um comando demorado não conta: esse trabalhador continua a trabalhar. Quem espera por ti levanta a mão, o anel da secretária pisca e o ecrã fica laranja. O balão diz há quanto tempo espera, e quem espera há mais tempo fica no topo da lista “Equipa”.
 - **⚠ Encalhado:** o projeto está a meio do trabalho mas não há atividade nova há 10 minutos (ajustável nas Definições; 0 desliga), ou o mesmo erro já apareceu 3 ou mais vezes em 20 minutos.
+- **🔧 Duas sessões em …:** duas sessões do Claude Code estão a mexer no mesmo ficheiro ao mesmo tempo, e uma pode apagar o trabalho da outra. Deixa uma acabar primeiro.
 - **💬 À tua espera:** a sessão acabou a resposta há pouco.
 - **! Erro:** um comando falhou; o trabalhador abana a cabeça. O aviso (e o bastidor vermelho) sai quando o mesmo comando já corre bem, depois de 3 ações bem-sucedidas, quando o turno acaba ou quando envias outro pedido; no máximo, ao fim de 10 minutos.
 - **Tarefa concluída:** o trabalhador levanta-se e celebra.
@@ -83,6 +84,7 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Passear:** andar pelo escritório em primeira pessoa (WASD, rato para olhar, E para falar com alguém, Esc para sair).
 - **Conversas:** de vez em quando alguém diz uma frase com factos verdadeiros do seu projeto.
 - **Rádio:** música calma composta na hora. Quanto mais gente a trabalhar, mais instrumentos. Também se liga clicando no rádio da sala de estar.
+- **Gaivota e golfinhos:** só por graça. A gaivota pousa de vez em quando no escritório (clica nela para a assustar) e, se houver piza, leva uma fatia. Um grupo de golfinhos atravessa o rio aos saltos.
 - **Postal do dia:** imagem para guardar com o escritório, a cidade e os números de hoje, sem nomes de projetos no resumo.
 - **Telejornal:** no largo, atrás do planeamento, um ecrã gigante passa a Pombo TV. O pombo apresentador baralha os papéis e lê notícias inventadas, com diretos à chuva e uma faixa a correr em baixo. Clicar no ecrã abre a emissão em grande. É só para rir: nada ali é verdade.
 - **Dirigível:** cada commit feito e cada PR fundido num projeto passa uma vez a voar em frente à câmara, com o pombo a festejar e a mensagem pintada de lado. Clicar nele abre o projeto. O escritório só lê o que o Git já guarda na pasta do projeto, por isso também conta os commits que fazes à mão; uma fusão feita no site do GitHub só aparece depois do `git pull` (ou `fetch`) seguinte.

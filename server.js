@@ -113,6 +113,8 @@ const dayKey = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${d.
 // Fica só o hash; o texto do erro nunca sai daqui.
 const REFUSED = /doesn't want to proceed|tool use was rejected|Request interrupted/i;
 const errorSig = (tool, text) => shortHash(tool + '|' + String(text).slice(0, 400).replace(/\d+/g, '#').replace(/\s+/g, ' '));
+// o caminho completo não sai do servidor: só serve para saber se é o mesmo ficheiro
+const pathKey = (p) => shortHash(String(p || '').replace(/\\/g, '/').toLowerCase());
 const isRealPrompt = (t) => t && !/^\s*</.test(t) && !/^\s*\[Request interrupted/.test(t) && !/^Caveat:/.test(t);
 const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
 const PLAN_TOOL = 'mcp__ccd_turn__update_plan';
@@ -163,7 +165,7 @@ async function parseSession(file) {
     sessionId: path.basename(file, '.jsonl'), cwd: '', branch: '', title: '',
     firstPrompt: '', lastPrompt: '', prompts: [], // prompts: { ts, text } para a pesquisa do arquivo
     lastTs: 0, firstTs: 0, tasks: null, messages: 0,
-    actions: [], files: {}, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    actions: [], files: {}, touches: [], tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     days: {}, slots: new Set(), errors: [],
     merges: [],              // `gh pr merge` que correram bem: { number, ts }
     checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
@@ -284,6 +286,7 @@ async function parseSession(file) {
         }
         if (p?.merge && !c.is_error && !/not mergeable|graphql|failed/i.test(textOf(c.content) || String(c.content || ''))) info.merges.push({ number: p.merge, ts });
         if (p && !c.is_error && p.kind !== 'plan') succeeded(p);
+        if (p?.touch && !c.is_error && ts) { info.touches.push({ id: c.tool_use_id, ts, ...p.touch }); if (info.touches.length > 300) info.touches.shift(); }
         if (c.is_error && p) {
           info.lastError = { ts, tool: p.name }; info.errorKey = p.key; info.sinceError = 0;
           if (!refused) { info.errors.push({ ts, tool: p.name, key: p.key, sig: errorSig(p.name, text) }); if (info.errors.length > 20) info.errors.shift(); }
@@ -318,7 +321,7 @@ async function parseSession(file) {
         info.lastKind = 'tool';
         const d = describeTool(c.name, c.input);
         // key: reconhece a mesma ação repetida (só o hash, para não guardar o comando)
-        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
+        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, touch: d.kind === 'edit' && d.file ? { file: d.file, key: pathKey(c.input.file_path || c.input.notebook_path) } : null, desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
         if (d.kind === 'edit' && d.file) {
@@ -611,7 +614,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, checks: extra.checks || null,
+    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', checks: extra.checks || null,
     activeMinutes: 40 + parseInt(shortHash(id).slice(0, 4), 16) % 2600, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -642,7 +645,7 @@ function demoProjects() {
     mk('migracao', 'migracao-bd', [T('Exportar dados', 'completed'), T('Converter esquema', 'in_progress', 'A converter o esquema'), T('Validar', 'pending')],
       { description: 'Migração de MySQL para PostgreSQL', ago: 14 * min, turnOpen: true, action: { kind: 'edit', label: 'A editar schema.sql', file: 'schema.sql', ts: now - 14 * min }, files: [{ file: 'schema.sql', edits: 9 }] }),
     mk('dados', 'analise-dados', [T('Limpar dados', 'completed'), T('Gráficos', 'in_progress', 'A gerar os gráficos')],
-      { resumed: { ts: now - 5 * min, from: now - 9 * day }, description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null, repeat: stage === 2 ? { n: 4, tool: 'Bash', ts: now - 30_000 } : null,
+      { clash: stage === 1 ? 'graficos.py' : '', resumed: { ts: now - 5 * min, from: now - 9 * day }, description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null, repeat: stage === 2 ? { n: 4, tool: 'Bash', ts: now - 30_000 } : null,
         checks: { running: stage === 0 ? { kind: 'testes', ts: now - 3_000 } : null, last: { kind: 'testes', ts: now - (stage === 0 ? 20 * min : (c - .33) * 90_000), ok: true }, passed: stage ? 5 : 4, failed: 2, unknown: 0 },
         commands: stage < 2 ? [{ label: 'A correr python analise.py', ts: now - 8_000 }, { label: 'A correr npm test', ts: now - 3_000 }] : [] }),
     { ...mk('ideias', 'ideias-do-chat', [T('Juntar ideias', 'completed'), T('Escolher a melhor', 'in_progress', 'A escolher a melhor ideia'), T('Plano', 'pending')],
@@ -898,6 +901,24 @@ function buildEnergy(projects) {
   return { days, projects: [...per].map(([id, t]) => ({ id, name: visible.get(id)?.displayName, ...t })).filter((p) => p.name && p.used).sort((a, b) => b.used - a.used).slice(0, 8) };
 }
 
+// choque: duas sessões a mexer no mesmo ficheiro ao mesmo tempo (uma pode apagar o trabalho da outra) → p.clash = nome do ficheiro
+const CLASH_MS = 30 * 60_000;
+function markClashes(projects) {
+  const now = Date.now(), per = new Map();
+  for (const s of lastScan.sessions || []) for (const t of s.touches) {
+    if (now - t.ts > CLASH_MS) continue;
+    if (!per.has(t.key)) per.set(t.key, { file: t.file, seen: new Set(), first: new Map() });
+    const f = per.get(t.key);
+    if (f.seen.has(t.id)) continue; // uma conversa retomada pode trazer cópias das mesmas linhas
+    f.seen.add(t.id); f.first.set(s, Math.min(t.ts, f.first.get(s) ?? Infinity));
+  }
+  for (const f of per.values()) {
+    // só conta se uma sessão ainda estava ativa depois de a outra começar (passar o trabalho de uma para a outra não é choque)
+    const l = [...f.first], hit = l.filter(([a, x]) => l.some(([b, y]) => a !== b && Math.max(x, y) < Math.min(a.lastTs, b.lastTs)));
+    for (const [s] of hit) { const p = projects.find((q) => q.id === 'cc-' + shortHash(s.cwd || s.folder)); if (p) p.clash ||= f.file; }
+  }
+}
+
 // ritmo: minutos ativos por dia e hora (blocos de 10 min com alguma mensagem; sessões em paralelo contam uma vez)
 const STATS_DAYS = 14;
 function buildStats(projects) {
@@ -986,6 +1007,7 @@ function buildState() {
     worker: data.workers[p.id] || null,
   }));
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
+  if (!data.settings.demo) markClashes(all);
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
     rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all), commits: recentCommits(all), merges: recentMerges(all),
@@ -1069,7 +1091,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);

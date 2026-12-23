@@ -37,6 +37,7 @@ export class Pizza {
     this.stop = new THREE.Vector3(b.xMin - .75, GRASS, e.z + 1.6); this.far = new THREE.Vector3(b.xMin - 6.2, -6, e.z + 1.6); this.put = new THREE.Vector3(e.x + .1, 0, e.z + 1.25);
     this.el.textContent = time ? `🍕 ${time} seguidos. Come uma fatia e estica as pernas.` : '🍕 Piza para a mesa do canto!'; this.state = 'in'; this.t = 0; this.bike.visible = true; return true;
   }
+  stolen() { this.el.textContent = '🍕 A gaivota levou uma fatia! Come o resto antes que ela volte.'; }
   eat() { this.box.visible = this.crate.visible = this.tag.visible = false; if (this.state === 'here') this.state = 'off'; }
   // sobe a encosta até à relva e segue até à porta
   ride(u) { const p = this.bike.position; p.lerpVectors(this.far, this.stop, u); p.y = Math.min(GRASS, -6 + u * 7.6); this.bike.rotation.x = p.y < GRASS - .01 ? -.6 : 0; }

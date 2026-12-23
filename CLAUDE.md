@@ -57,6 +57,7 @@ public/
   js/agenda.js, ritmo.js, palette.js, pomodoro.js, cinema.js   diálogos e modos
   js/mundo.js             cidade dos projetos, céu, o que anda e desenho do tempo   js/tempo.js  regras do tempo
   js/cidade.js            paisagem parada: casario, monumentos, pontes, miradouro   js/comum.js  zona onde a equipa trabalha
+  js/gaivota.js           a gaivota que pousa no escritório e rouba piza
   js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/conversas.js  frases com factos
   js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
   js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
@@ -116,9 +117,10 @@ public/
 - **Prazos:** contam-se sempre com `daysTo` (`prazos.js`), em dias de calendário. Na Agenda a data só grava ao sair do campo.
 - **Desempenho:** objetos pequenos repetidos (lâmpadas, vasos, bandeirolas) usam `instances()` ou geometria fundida; não acrescentar uma malha por peça.
 - **Época:** mudar de época reconstrói a sala (entra na chave de `office.build`).
-- **Energia** (`buildEnergy` → `state.energy`): tokens dos últimos 7 dias e, hoje, por projeto; `used` = entrada nova (com escrita na cache) + saída, `cacheRead` à parte. É a função do terraço. Os vasos por projeto saíram a 2026-12-23: o Gonçalo achou-os iguais à cidade. **Cada sala precisa de uma função que mais nenhuma tenha.**
+- **Choque** (`markClashes` → `p.clash`): duas sessões mexeram no mesmo ficheiro nos últimos 30 min (`info.touches`, só edições com sucesso) **e** uma ainda estava ativa depois de a outra começar; passar o trabalho de uma para a outra não conta, nem as cópias de uma conversa retomada. O caminho completo só existe no servidor, como hash. É um aviso, não tem sala.
+- **Energia** (`buildEnergy` → `state.energy`): tokens dos últimos 7 dias e, hoje, por projeto; `used` = entrada nova (com escrita na cache) + saída, `cacheRead` à parte. É a função do terraço. Os vasos por projeto saíram a 2026-12-23: o Gonçalo achou-os iguais à cidade. **Cada sala precisa de uma função que mais nenhuma tenha.** E **não acrescentar mais salas** (decisão do Gonçalo a 2026-12-23): já custa lembrar para que serve cada uma. As ideias novas entram no que já existe.
 - **Mundo** (`World`): a cidade usa só `MeshBasicMaterial` com sombreado nos vértices e malhas instanciadas; as cores mudam com a hora em `applyTint`. Materiais novos passam por `this.mat()`, senão não escurecem à noite. `layout` refaz o terreno quando a sala muda; `update` só refaz os edifícios cujo aspeto mudou. A neblina começa sempre depois do escritório.
-- **Paisagem** (`cidade.js`): casas, pontes e monumentos vão para poucas malhas fundidas com o `Builder` (cores nos vértices, um só atlas de texturas; `CELL` diz onde está cada fachada). As janelas acesas do casario são só enfeite; o que tem significado são os edifícios dos projetos (`makeTower`). `hillY` é o relevo do miradouro e `groundY` o da cidade: quem põe coisas no chão usa-os.
+- **Paisagem** (`cidade.js`): casas, pontes e monumentos vão para poucas malhas fundidas com o `Builder` (cores nos vértices, um só atlas de texturas; `CELL` diz onde está cada fachada). As janelas acesas do casario são só enfeite; o que tem significado são os edifícios dos projetos (`makeTower`). `hillY` é o relevo do miradouro e `groundY` o da cidade: quem põe coisas no chão usa-os. A encosta é um jardim em socalcos (`buildHill`): caminhos, quatro escadarias, alfazema, vinha e quiosque; `nearStairs` e `atGate` mantêm livres as escadas e o funicular.
 - **Zona comum** (`comum.js`): a equipa anda só pelos corredores `z = 1,75 + 3n` e pela passagem `bounds.pass`, entre as secretárias e o estar; nenhum móvel pode lá ficar. Para mudar a cor de um móvel usa-se `recolor` (`assets.js`), porque as cópias partilham o material.
 - **Largo** (`largo.js`, `office.square`, `office.front.largo`): canto atrás do planeamento, sem porta e fora de `office.rooms`. O telejornal (`telejornal.js`) é um só `draw(g, largura)` para o ecrã e para a janela; só desenha com o ecrã à vista (`onBeforeRender`) e a 5 imagens/s ao longe. Notícias sempre inventadas, sem pessoas nem marcas reais, com o aviso no ecrã.
 - **Dirigível** (`readCommits` → `state.commits`, `dirigivel.js`): commits dos últimos 15 min lidos de `.git/logs/HEAD` (só leitura, nunca se corre `git`; o nome e o email do registo não saem do servidor). `--amend`, rebase e pull não contam. Cada commit voa uma só vez: os já vistos ficam em `localStorage` (`commits`, ver `unseen` em main.js), porque a página pode abrir antes da primeira leitura do servidor. O percurso calcula-se a partir da câmara no momento do lançamento.
@@ -149,9 +151,10 @@ public/
 - Cidade dos projetos, tempo lá fora, rever o dia, passeio a pé, conversas, rádio e postal (2026-12-23, branch `feat/mundo`).
 - Telejornal da Pombo TV, roda da sorte, piza e dirigível dos commits e PRs (2026-12-23, branch `feat/ideias`).
 - Paisagem lisboeta (casario, duas pontes, praça, castelo, rio com barcos) e zona comum em azulejo e carvalho (2026-12-23, branch `feat/paisagem`).
+- Aviso de choque entre sessões, gaivota e golfinhos (2026-12-23, branch `feat/surpresas`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
-## Próximo trabalho: novas divisões (aprovado pelo Gonçalo — todas)
+## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)
 
 Ideia geral: deixar de ser uma sala única e passar a **corredor com portas e salas à volta**, navegação por clique no nome da sala (câmara voa até lá) e/ou mini-mapa. ~~Cada divisão só aparece se tiver alguém lá dentro~~ — mudou: as divisões existem sempre (2026-12-21). Ordem sugerida:
 

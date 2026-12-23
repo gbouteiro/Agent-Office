@@ -67,6 +67,7 @@ export class World {
     this.water = water; add(shade(river), water, cx, VALLEY - .35, this.riverZ - 23);
     const hill = buildHill(this, rand, zDoor); add(hill.geo, base);
     plant(GEO.pinheiro(), hill.pines, ['#6f9a4f', '#7da657', '#638c4c'], .85, .4); plant(GEO.cipreste(), hill.cypress, ['#4f7a4c', '#5a8552'], .8, .4); plant(GEO.arbusto(), hill.bushes, ['#8fb45c', '#a3bf66', '#7ba258', '#d98fb0'], .7, .7);
+    plant(GEO.alfazema(), hill.lavender, ['#ffffff', '#f3eaff'], .85, .35); plant(GEO.videira(), hill.vines, ['#7fa03f', '#93ad48', '#6d9140'], .85, .3); plant(GEO.arvore(), hill.beds, ['#8fb560', '#7fa858', '#a58ad0'], 1, .3);
 
     // cidade (e, de noite, as janelas acesas), pontes e árvores das ruas; uma em cada seis é um jacarandá
     const city = buildHouses(this, rand), bridges = buildBridges(this); add(city.houses, base); add(bridges.geo, base);
@@ -85,9 +86,12 @@ export class World {
     this.cars = ['#d5573f', '#f4f5f3', '#4f86c6', '#3d4250', '#7fb39a', '#f0c25a', '#c9ccd2'].map((c) => add(GEO.carro(c), base));
     const sail = GEO.veleiro(); this.boats = Array.from({ length: 6 }, (_, i) => ({ o: add(sail, base), z: this.riverZ - 8 - i * 5.6, x: i * 47, v: (i % 2 ? -1 : 1) * (.5 + i % 3 * .16) })); this.ferry = add(GEO.cacilheiro(), base);
 
+    // golfinhos: de vez em quando um grupo de três atravessa o rio aos saltos
+    const fin = GEO.golfinho(), foam = new THREE.TorusGeometry(.55, .09, 5, 16).rotateX(Math.PI / 2); this.pod = [0, 1, 2].map((i) => ({ o: add(fin, base), ring: add(shade(foam.clone()), this.mat('#ffffff', { transparent: true, opacity: .8 })), i }));
+
     // candeeiros: avenida, ruas e luzes das pontes
-    const posts = this.ringPath(this.ringD + 1.6, 64).slice(0, -1).map((p) => V(p.x, VALLEY, p.z)); plant(shade(new THREE.CylinderGeometry(.035, .05, 1.3, 5).translate(0, .65, 0)), posts, ['#59606e'], 1, 0);
-    this.lamps = new THREE.Points(new THREE.BufferGeometry().setFromPoints([...posts.map((p) => V(p.x, VALLEY + 1.35, p.z)), ...city.lamps, ...bridges.lights]), new THREE.PointsMaterial({ color: '#ffd37a', size: 1.7, transparent: true, opacity: .95, toneMapped: false, depthWrite: false, map: this.glow() })); land.add(this.lamps);
+    const posts = this.ringPath(this.ringD + 1.6, 64).slice(0, -1).map((p) => V(p.x, VALLEY, p.z)).concat(hill.posts); plant(shade(new THREE.CylinderGeometry(.035, .05, 1.3, 5).translate(0, .65, 0)), posts, ['#59606e'], 1, 0);
+    this.lamps = new THREE.Points(new THREE.BufferGeometry().setFromPoints([...posts.map((p) => V(p.x, p.y + 1.35, p.z)), ...city.lamps, ...bridges.lights]), new THREE.PointsMaterial({ color: '#ffd37a', size: 1.7, transparent: true, opacity: .95, toneMapped: false, depthWrite: false, map: this.glow() })); land.add(this.lamps);
     this.makeWeather(land, rand);
     this.applyTint();
   }
@@ -109,6 +113,18 @@ export class World {
   ringPath(d, n = 120) { return Array.from({ length: n + 1 }, (_, i) => { const p = this.around(i / n * Math.PI * 2, d); return V(p.x, 0, p.z); }); }
   groundAt(p) { // altura da encosta à esquerda (para os pilares do funicular)
     return hillY(this.cx - this.hx - p.x);
+  }
+
+  // cada passagem dura 22 s em cada 75 s; muda de lado e de distância à margem
+  swim(t) {
+    const n = Math.floor(t / 75), u = (t % 75) - 20, dir = n % 2 ? -1 : 1, top = VALLEY - .4, on = u > 0 && u < 22;
+    for (const { o, ring, i } of this.pod) {
+      const s = u / 1.9 - i * .28, a = s - Math.floor(s), jump = a / .62, x = (k) => this.cx + 6 + dir * ((k + .62 * Math.min(1, jump)) * 3.4 - 20), z = this.riverZ - 9 - (n * 7) % 16 - i * 1.5;
+      o.visible = on && jump < 1; ring.visible = on;
+      if (!on) continue;
+      o.position.set(x(Math.floor(s)), top - .5 + Math.sin(jump * Math.PI) * 2.1, z); o.rotation.set(-Math.cos(jump * Math.PI) * .95, dir * Math.PI / 2, 0, 'YXZ');
+      const w = jump < 1 ? jump : (a - .62) / .38; ring.position.set(this.cx + 6 + dir * ((Math.floor(s) + (jump < 1 ? 0 : .62)) * 3.4 - 20), top + .05, z); ring.scale.setScalar(.4 + w * 1.4); ring.material.opacity = .75 * (1 - Math.min(1, w));
+    }
   }
 
   // -------------------------------------------------------------- edifícios
@@ -250,6 +266,7 @@ export class World {
     // rio: a água corre devagar, os veleiros cruzam-na e o cacilheiro vai e vem entre a praça e a outra margem
     this.water.map.offset.set(t * .006, Math.sin(t * .1) * .04);
     for (const b of this.boats) { const x = (((b.x + t * b.v) % 260) + 260) % 260; b.o.position.set(this.cx - 130 + x, VALLEY - .42 + Math.sin(t * 1.1 + b.x) * .04, b.z); b.o.rotation.set(Math.sin(t * .8 + b.x) * .05, Math.sign(b.v) * Math.PI / 2, 0); }
+    this.swim(t);
     const go = THREE.MathUtils.smootherstep(Math.abs(((t / 70) % 2) - 1), .08, .92); this.ferry.position.set(this.cx + 25, VALLEY - .5 + Math.sin(t * .9) * .03, this.riverZ - 4 - go * 37);
     const f = THREE.MathUtils.smoothstep(Math.abs(((t / 40) % 2) - 1), .15, .85); this.funi.car.position.lerpVectors(this.funi.A, this.funi.B, f).y += .62;
     for (const B of this.bursts) {
