@@ -7,13 +7,12 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { canvasTex, rng } from './kit.js';
 import { skyAt, daylight } from './office.js';
 
-export const VALLEY = -10;
-const FLOOR = .55;
+const VALLEY = -10, FLOOR = .55;
 const WALLS = ['#f6efe2', '#f3dcae', '#efc7b6', '#cfe0e6', '#f8f4ec', '#e9d3c0', '#dfe6d2'], ROOFS = ['#c8643c', '#b95832', '#d27a4c', '#a94f30'];
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 // sombreado fixo por orientação da face (luz a vir da direita e da frente)
-export function shade(geo, k = 1) {
+function shade(geo, k = 1) {
   const g = geo.index ? geo.toNonIndexed() : geo; g.computeVertexNormals();
   const n = g.attributes.normal, c = new Float32Array(n.count * 3);
   for (let i = 0; i < n.count; i++) {
@@ -267,15 +266,13 @@ export class World {
   // foguetes por cima do edifício quando acaba uma tarefa
   celebrate(id, color) {
     const t = this.towers.get(id); if (!t || !this.on) return;
-    for (let k = 0; k < 3; k++) this.burst(V(t.pos.x + (k - 1) * 2.2, VALLEY + t.H + 6 + k * 1.6, t.pos.z), k === 1 ? '#ffe08a' : color, k * .45);
-  }
-  // um foguete: rebenta em `at` daqui a `wait` segundos, `k` vezes maior do que o normal
-  burst(at, color, wait = 0, k = 1) {
-    const n = 60, geo = new THREE.BufferGeometry(), vel = [];
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-    for (let i = 0; i < n; i++) vel.push(V(Math.random() - .5, Math.random() - .5, Math.random() - .5).normalize().multiplyScalar((2.6 + Math.random() * 1.6) * k));
-    const o = new THREE.Points(geo, new THREE.PointsMaterial({ color, toneMapped: false, size: (this.day < .5 ? .55 : .95) * k, map: this.glow(), transparent: true, depthWrite: false, blending: this.day < .5 ? THREE.AdditiveBlending : THREE.NormalBlending, fog: false })); o.frustumCulled = false; o.visible = false; this.group.add(o);
-    this.bursts.push({ o, vel, at, t: -wait });
+    for (let k = 0; k < 3; k++) {
+      const n = 60, geo = new THREE.BufferGeometry(), at = V(t.pos.x + (k - 1) * 2.2, VALLEY + t.H + 6 + k * 1.6, t.pos.z), vel = [];
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      for (let i = 0; i < n; i++) { const v = V(Math.random() - .5, Math.random() - .5, Math.random() - .5).normalize().multiplyScalar(2.6 + Math.random() * 1.6); vel.push(v); }
+      const o = new THREE.Points(geo, new THREE.PointsMaterial({ color: k === 1 ? '#ffe08a' : color, size: .55, map: this.glow(), transparent: true, depthWrite: false, blending: this.day < .5 ? THREE.AdditiveBlending : THREE.NormalBlending, fog: false })); o.frustumCulled = false; o.visible = false; this.group.add(o);
+      this.bursts.push({ o, vel, at, t: -k * .45 });
+    }
   }
 
   tick(dt, camera) {

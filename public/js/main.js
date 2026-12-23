@@ -13,7 +13,6 @@ import { createTelejornal } from './telejornal.js';
 import { createRoda, wheelItems } from './roda.js';
 import { Pizza, lasted } from './pizza.js';
 import { Blimp } from './dirigivel.js';
-import { Ship } from './navio.js';
 import { $, esc, api, store, toast, fmtTokens } from './ui.js';
 import { createAgenda } from './agenda.js';
 import { createRitmo } from './ritmo.js';
@@ -210,8 +209,6 @@ function frontSpots(desk, meeting) {
     if (!gymSeat.has(p.id)) { const used = new Set(gymSeat.values()), i = gym.spots.findIndex((_, j) => !used.has(j)); if (i < 0) continue; gymSeat.set(p.id, i); }
     out.set(p.id, gym.spots[gymSeat.get(p.id)]); busy.add(p.id);
   }
-  // navio no rio: quem não está a trabalhar nem à tua espera vai para o terraço acenar
-  if (ship.now) desk.filter((p) => !busy.has(p.id) && p.status !== 'working' && p.attention !== 'permission').slice(0, terrace.party.length).forEach((p, i) => { out.set(p.id, terrace.party[i]); busy.add(p.id); });
   // arquivo: acabou de pegar numa conversa antiga, vai buscar a pasta
   const arq = office.frontRoom('arquivo');
   desk.filter((p) => !busy.has(p.id) && p.status === 'working' && p.resumed && now - p.resumed.ts < RESUME_STAY).slice(0, arq.spots.length).forEach((p, i) => { out.set(p.id, arq.spots[i]); busy.add(p.id); });
@@ -351,11 +348,11 @@ async function doApply(st) {
   cat.group.visible = st.settings.pet !== false;
   const waiting = shown.filter((p) => p.attention === 'permission').sort((a, b) => a.attentionSince - b.attentionSince)[0], ww = waiting && workers.get(waiting.id);
   cat.setWaiting(ww?.target ? { id: waiting.id, name: ww.look.name, pos: ww.target.pos } : null);
-  // commit novo: passa o dirigível (e um aviso curto, menos a meio de um pomodoro). PR fundido: lança-se um navio
+  // commit novo ou PR fundido: passa o dirigível (e um aviso curto, menos a meio de um pomodoro)
   if (!st.replay) {
-    const paint = (x) => { const p = st.projects.find((q) => q.id === x.projectId); return { ...x, color: look(p).accent || look(p).shirt }; };
-    const commits = unseen('commits', st.commits); blimp.add(commits.map(paint)); ship.add(unseen('navios', st.merges).map(paint));
-    if (commits.length && !pomodoro.focus) toast(`Commit em ${commits.at(-1).project}: ${commits.at(-1).title}`);
+    const news = [...unseen('commits', st.commits), ...unseen('prs', st.merges)].map((x) => { const p = st.projects.find((q) => q.id === x.projectId); return { ...x, color: look(p).accent || look(p).shirt }; });
+    blimp.add(news); const n = news.at(-1);
+    if (n && !pomodoro.focus) toast(`${n.number ? `PR #${n.number} fundido` : 'Commit'} em ${n.project}${n.title ? `: ${n.title}` : ''}`);
   }
   // muito tempo seguido: uma piza e um lembrete, uma vez por cada 90 minutos (nunca a meio de um pomodoro)
   if (!st.replay && !pomodoro.focus && pizza.check(st.settings.breaks === false ? null : st.marathon)) toast(`Estás nisto há ${lasted(Date.now() - st.marathon.since)}. Chegou uma piza à receção.`);
@@ -391,15 +388,6 @@ function chime(kind) {
       o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.12, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .5);
       o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + .55);
     });
-  } catch { /* sem som */ }
-}
-// buzina do navio: duas notas graves
-function horn() {
-  if (!soundOn) return;
-  try {
-    const ctx = chime.ctx || (chime.ctx = new AudioContext()), t = ctx.currentTime, f = ctx.createBiquadFilter(), g = ctx.createGain(); f.frequency.value = 420;
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16, t + .12); g.gain.setValueAtTime(.16, t + 1.3); g.gain.exponentialRampToValueAtTime(.001, t + 1.9); f.connect(g).connect(ctx.destination);
-    for (const hz of [98, 131]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(t); o.stop(t + 2); }
   } catch { /* sem som */ }
 }
 function notify(title, body, kind, id) {
@@ -973,21 +961,6 @@ const talk = createTalk({ workers: () => [...workers.values()], near: (p) => p.d
 const radio = createRadio({ mood: () => { const v = visibleProjects(); return { working: v.filter((p) => p.status === 'working').length, sad: v.some((p) => p.lastError || p.stuck) }; } });
 function toggleRadio() { const on = radio.toggle(); $('#mm-radio').setAttribute('aria-pressed', String(on)); toast(on ? 'Rádio ligada. Quanto mais gente a trabalhar, mais instrumentos.' : 'Rádio desligada'); }
 const walk = createWalk({ camera, canvas: renderer.domElement, office, talk, workers: () => [...workers.values()], onToggle: (on) => { controls.enabled = !on; if (on) { closeDrawer(); camGoal = camDist = camPos = null; } } });
-// navio dos PRs fundidos: espera que não estejas a meio de nada
-const shipCap = $('#ship-cap'), commitsText = (n) => (n ? `${n} ${n === 1 ? 'commit' : 'commits'} a bordo` : '');
-const ship = new Ship(world, office, {
-  ready: () => state && !replay.on && !walk.on && !pomodoro.focus && !dragging && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, textarea, select'),
-  onStart: (m) => {
-    if (!ship.filming) toast(`PR #${m.number} fundido em ${m.project}${m.title ? `: ${m.title}` : ''}`); applyState(state);
-    shipCap.querySelector('b').textContent = `PR #${m.number} fundido${m.title ? `: ${m.title}` : ''}`; shipCap.querySelector('span').textContent = [m.project, commitsText(m.commits), 'clica para saltar'].filter(Boolean).join(' · ');
-  },
-  onNews: (m) => {
-    tv.flash({ title: `PR #${m.number} já navega: “${m.title || m.project}”`, sub: [m.project, commitsText(m.commits)].filter(Boolean).join(' · '), who: ['🚢', '🎆'], move: 'cresce', place: 'da beira-rio' });
-  },
-  onHorn: () => horn(), onFilm: (on) => { shipCap.hidden = !on; document.body.classList.toggle('filming', on); controls.enabled = !on; },
-  onEnd: () => applyState(state),
-});
-for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, (e) => { if (ship.filming) { e.stopPropagation(); e.preventDefault(); ship.cut(camera); } }, true);
 const replay = createReplay({
   live: () => liveState, toast,
   apply: (st) => { applyState(st); },
@@ -1170,8 +1143,8 @@ addEventListener('resize', () => {
 let lastT = performance.now();
 renderer.setAnimationLoop(() => {
   const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, .1); lastT = nowT;
-  if (!ship.filming) cinema.tick(); replay.tick(dt); talk.tick(); walk.tick(dt);
-  if (ship.filming) { /* a câmara está no rio */ } else if (camPos) {
+  cinema.tick(); replay.tick(dt); talk.tick(); walk.tick(dt);
+  if (camPos) {
     const k = Math.min(1, dt * 2.6); camera.position.lerp(camPos, k); controls.target.lerp(camGoal, k);
     if (camera.position.distanceTo(camPos) < .05) camGoal = camPos = null;
   } else if (camGoal) {
@@ -1179,8 +1152,7 @@ renderer.setAnimationLoop(() => {
     if (camDist) { const off = camera.position.clone().sub(controls.target); const L = off.length(); off.setLength(L + (camDist - L) * Math.min(1, dt * 2.5)); camera.position.copy(controls.target).add(off); }
     if (controls.target.distanceTo(camGoal) < .02 && (!camDist || Math.abs(camera.position.distanceTo(controls.target) - camDist) < .05)) { camGoal = null; camDist = null; }
   }
-  if (!walk.on && !ship.filming) controls.update();
-  ship.tick(dt, camera);
+  if (!walk.on) controls.update();
   // o ar: a cidade desvanece-se ao longe, e mais perto quando há nevoeiro (nunca tapa o escritório)
   world.tick(dt, camera);
   const away = world.on ? camera.position.distanceTo(world.dome.position.set(world.cx, 0, world.cz)) : 0; world.dome.position.copy(camera.position);
@@ -1188,7 +1160,7 @@ renderer.setAnimationLoop(() => {
   else { scene.fog.color.set('#2a2622'); scene.fog.near = 42; scene.fog.far = 85; }
   const speed = replay.on ? 3 : 1;
   for (const w of workers.values()) w.update(dt * speed);
-  cat.update(dt); pizza.update(dt); if (!ship.filming) blimp.tick(dt, camera);
+  cat.update(dt); pizza.update(dt); blimp.tick(dt, camera);
   office.tickScreens(dt);
   if (ambient.ready) {
     const copa = office.frontRoom('copa');
@@ -1218,5 +1190,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, blimp, ship, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, blimp, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();

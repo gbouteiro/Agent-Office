@@ -1,4 +1,4 @@
-// Dirigível: cada commit feito num projeto passa a voar em frente à câmara, com a imagem e a mensagem pintadas de lado.
+// Dirigível: cada commit feito e cada PR fundido num projeto passa a voar em frente à câmara, com a imagem e a mensagem pintadas de lado.
 import * as THREE from 'three';
 import { canvasTex } from './kit.js';
 
@@ -25,9 +25,9 @@ export class Blimp {
     const geo = new THREE.PlaneGeometry(PW, PH, 32, 10), pos = geo.attributes.position; for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i); pos.setZ(i, R * Math.sqrt(1 - (x / A) ** 2 - (y / R) ** 2) + .03); }
     this.face = canvasTex(1480, 370); const pm = new THREE.MeshBasicMaterial({ map: this.face.tex, toneMapped: false }); add(g, geo, pm); add(g, geo, pm).rotation.y = Math.PI;
   }
-  // commits novos, cada um uma só vez; os seguidos do mesmo projeto juntam-se num voo
-  add(commits) {
-    for (const c of commits) { const same = this.queue.find((q) => q.projectId === c.projectId); if (same) Object.assign(same, c, { more: same.more + 1 }); else this.queue.push({ ...c, more: 0 }); }
+  // commits e PRs novos (os PRs têm `number`); os seguidos do mesmo projeto juntam-se num voo
+  add(news) {
+    for (const c of news) { const same = this.queue.find((q) => q.projectId === c.projectId && !q.number === !c.number); if (same) Object.assign(same, c, { more: same.more + 1 }); else this.queue.push({ ...c, more: 0 }); }
   }
   draw(c) {
     const { g, tex } = this.face, W = 1480, H = 370, font = (n, w = 700) => { g.font = `${w} ${n}px "Space Grotesk", sans-serif`; };
@@ -38,9 +38,10 @@ export class Blimp {
     this.portrait(g, 200, 372, .8, 12.75);
     for (let i = 0; i < 26; i++) { g.save(); g.translate((i * 83) % 400, (i * 57) % 240); g.rotate(i); g.fillStyle = ['#ffd66b', '#ffffff', '#8fd6a8', '#ff9d7a'][i % 4]; g.fillRect(-8, -4, 16, 8); g.restore(); } g.restore();
     // carimbo e texto
-    g.fillStyle = '#2f8a5c'; g.beginPath(); g.roundRect(436, 30, 360, 58, 29); g.fill(); g.fillStyle = '#fff'; font(34); g.fillText(c.more ? `✓  ${c.more + 1} COMMITS FEITOS` : '✓  COMMIT FEITO', 462, 71, 316);
+    const n = c.more + 1, stamp = c.number ? (c.more ? `${n} PRs FUNDIDOS` : `PR #${c.number} FUNDIDO`) : c.more ? `${n} COMMITS FEITOS` : 'COMMIT FEITO';
+    g.fillStyle = c.number ? '#7a4bb0' : '#2f8a5c'; g.beginPath(); g.roundRect(436, 30, 360, 58, 29); g.fill(); g.fillStyle = '#fff'; font(34); g.fillText(`✓  ${stamp}`, 462, 71, 316);
     g.fillStyle = '#6b6259'; font(36, 600); g.fillText(cut(c.project, 600), 822, 72);
-    g.fillStyle = INK; let size = 80, lines; const wrap = () => { lines = ['']; for (const w of c.title.split(/\s+/)) { const s = `${lines.at(-1)} ${w}`.trim(); if (g.measureText(s).width > 1000 && lines.at(-1)) lines.push(w); else lines[lines.length - 1] = s; } };
+    g.fillStyle = INK; let size = 80, lines; const wrap = () => { lines = ['']; for (const w of (c.title || `PR #${c.number}`).split(/\s+/)) { const s = `${lines.at(-1)} ${w}`.trim(); if (g.measureText(s).width > 1000 && lines.at(-1)) lines.push(w); else lines[lines.length - 1] = s; } };
     for (; ; size -= 4) { font(size); wrap(); if (lines.length <= 2 || size <= 56) break; }
     if (lines.length > 2) lines = [lines[0], lines.slice(1).join(' ')]; lines = lines.map((l) => cut(l, 1000));
     lines.forEach((l, i) => g.fillText(l, 436, (lines.length === 1 ? 240 : 186) + i * (size + 14)));
