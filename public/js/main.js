@@ -26,7 +26,7 @@ import { createCinema } from './cinema.js';
 import { World } from './mundo.js';
 import { Batches, BATCHED } from './lotes.js';
 import { skipFarLights } from './luzes.js';
-import { fitResolution, warmUp } from './fluidez.js';
+import { fitResolution, sendScreens, sortByProgram, warmUp } from './fluidez.js';
 import { weatherOf, WEATHER } from './tempo.js';
 import { createReplay } from './rever.js';
 import { createTalk } from './conversas.js';
@@ -52,11 +52,11 @@ const coarse = matchMedia('(pointer: coarse)').matches; // telemóvel ou tablet:
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
-skipFarLights();
+skipFarLights(); sortByProgram(renderer);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false; // ver o ciclo: imagem sim, imagem não
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 stage.appendChild(renderer.domElement);
-const labelRenderer = new CSS2DRenderer();
+const labelRenderer = new CSS2DRenderer(); labelRenderer.sortObjects = false; // percorria a cena inteira em cada imagem; a ordem é dada em etiquetas.js
 labelRenderer.setSize(innerWidth, innerHeight);
 Object.assign(labelRenderer.domElement.style, { position: 'absolute', inset: '0', pointerEvents: 'none' });
 stage.appendChild(labelRenderer.domElement);
@@ -95,7 +95,7 @@ Worker.route = (from, to) => office.route(from, to);
 const cat = new Cat(scene, office);
 const tv = office.tv = createTelejornal(), pizza = new Pizza(scene, office), gull = new Gull(scene, office, pizza), blimp = new Blimp(scene, tv.portrait);
 const world = new World(scene), sky = { stormy: false, clearedAt: 0 };
-const batches = new Batches(scene, [office.root, world.group]);
+const batches = new Batches(scene, [office.root, world.group], renderer);
 let weather = { kind: 'limpo', why: '' };
 
 // ------------------------------------------------------- dia e noite
@@ -1002,9 +1002,9 @@ function shoot(w, h) {
   const b = office.bounds, cx = (b.xMin + b.xMax) / 2, cz = (b.zMin + b.zMax) / 2, span = b.xMax - b.xMin, cam = new THREE.PerspectiveCamera(34, w / h, .2, 700);
   cam.position.set(cx + span * .5, span * .62, cz + span * .95); cam.lookAt(cx, -3, cz - span * .22);
   const size = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio(), out = document.createElement('canvas'); out.width = w; out.height = h;
-  world.dome.position.copy(cam.position); office.board.visible = false; batches.tick(0); // o quadro tem os nomes dos projetos
+  world.dome.position.copy(cam.position); office.board.visible = false; sendScreens(true); batches.tick(0, cam); // o quadro tem os nomes dos projetos
   renderer.setPixelRatio(1); renderer.setSize(w, h, false); renderer.render(scene, cam); out.getContext('2d').drawImage(renderer.domElement, 0, 0);
-  office.board.visible = true; batches.tick(0); renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y); renderer.render(scene, camera);
+  office.board.visible = true; batches.tick(0, camera); renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y); renderer.render(scene, camera);
   return out;
 }
 const postcard = createPostcard({ shoot, toast, info: () => ({ journal: liveState.journal.today, minutes: liveState.stats.days.at(-1).minutes, streak: liveState.stats.streak, streakCapped: liveState.stats.streakCapped, weather: weather.kind }) });
@@ -1229,8 +1229,8 @@ renderer.setAnimationLoop(() => {
   const far = camera.position.distanceTo(controls.target) > 30;
   document.body.classList.toggle('far', camera.position.distanceTo(controls.target) > 20);
   for (const w of workers.values()) w.labelEl.classList.toggle('compact', far && !walk.on && w.id !== selected);
-  batches.tick(dt); if ((odd = !odd)) renderer.shadowMap.needsUpdate = true;
-  renderer.render(scene, camera);
+  batches.tick(dt, camera); if ((odd = !odd)) renderer.shadowMap.needsUpdate = true;
+  sendScreens(); renderer.render(scene, camera);
   labelRenderer.render(scene, camera); declutter();
 });
 
@@ -1244,7 +1244,7 @@ renderer.setAnimationLoop(() => {
     await document.fonts.ready;
     await applyState(st);
     applyDayNight();
-    batches.rebuild(); renderer.shadowMap.needsUpdate = true; warmUp(renderer, scene, camera); fitResolution(renderer, scene, camera);
+    world.settle(); batches.rebuild(); renderer.shadowMap.needsUpdate = true; warmUp(renderer, scene, camera); fitResolution(renderer, scene, camera);
     connect();
   } catch (e) {
     console.error(e);

@@ -155,6 +155,8 @@ export class World {
     });
     this.hits = [...this.towers.values()].map((t) => t.hit); this.applyTint();
   }
+  // ao abrir a página, a cidade já está construída (só os edifícios novos crescem à vista)
+  settle() { for (const T of this.towers.values()) { T.grow = 1; T.body.scale.y = 1; } }
   makeTower(p, { f, pct, color, stale }, at) {
     const g = new THREE.Group(), H = f * FLOOR, W = 2.7, cols = 5, ground = groundY(this, at.x, at.z); g.position.set(at.x, ground, at.z); g.rotation.y = at.ry; this.group.add(g);
     const own = [], M = (c, o) => { const m = this.mat(c, o); own.push(m); return m; };

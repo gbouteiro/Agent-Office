@@ -1,6 +1,7 @@
 // Ecrã de uma secretária com o trabalho real do projeto: editor com o ficheiro em edição,
 // terminal com o comando, pesquisa ou navegador. O "código" é desenhado ao acaso: o conteúdo dos ficheiros nunca é lido.
 import * as THREE from 'three';
+import { pace } from './fluidez.js';
 
 const W = 256, H = 160;
 const COLORS = ['#d9774b', '#7fc4a0', '#8fb4e8', '#e8d08f', '#c7c2ba'];
@@ -26,7 +27,7 @@ export class WorkScreen {
   constructor() {
     this.canvas = document.createElement('canvas'); this.canvas.width = W; this.canvas.height = H;
     this.g = this.canvas.getContext('2d');
-    this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex = pace(new THREE.CanvasTexture(this.canvas)); this.tex.colorSpace = THREE.SRGBColorSpace;
     this.material = new THREE.MeshBasicMaterial({ map: this.tex });
     this.lines = Array.from({ length: 11 }, codeLine);
     this.first = 1; this.typed = 0; this.t = 0; this.work = { view: 'edit', title: '' };
