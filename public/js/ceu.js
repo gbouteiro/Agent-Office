@@ -22,13 +22,55 @@ function moonTex() {
   const c = canvasTex(128, 128), g = c.g; g.clearRect(0, 0, 128, 128); g.fillStyle = '#fdf6df'; g.beginPath(); g.arc(64, 64, 60, 0, 7); g.fill();
   g.fillStyle = 'rgba(190,186,170,.55)'; for (const [x, y, r] of [[44, 46, 14], [78, 38, 9], [70, 78, 17], [36, 82, 8], [92, 66, 7]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } return c.tex;
 }
+function flareTex() { // brilho que se desfaz sem deixar a borda de um disco
+  const c = canvasTex(128, 128), g = c.g.createRadialGradient(64, 64, 0, 64, 64, 64); for (let i = 0; i <= 12; i++) { const u = i / 12; g.addColorStop(u, `rgba(255,255,255,${(1 - u) ** 2 * Math.exp(-u * 3.2)})`); }
+  c.g.clearRect(0, 0, 128, 128); c.g.fillStyle = g; c.g.fillRect(0, 0, 128, 128); return c.tex;
+}
 const light = (o) => ({ transparent: true, depthWrite: false, fog: false, toneMapped: false, ...o });
+
+// Foco da torre: a luz não é uma superfície. A malha (um cilindro folgado) só diz onde calcular; em cada píxel
+// procura-se o ponto do eixo mais perto do olhar, e a luz desfaz-se com essa distância. Assim não há contorno de lado nenhum.
+const REACH = 36, CORE = .2, OPEN = .062; // alcance, meia largura junto à lâmpada e quanto abre por unidade
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const shine = (uniforms, vertexShader, fragmentShader) => new THREE.ShaderMaterial(light({ uniforms, vertexShader, fragmentShader, blending: THREE.AdditiveBlending, side: THREE.BackSide }));
+const beamMat = () => shine({ power: { value: 0 }, time: { value: 0 }, haze: { value: 0 }, color: { value: new THREE.Color('#ffe7b4') } }, `
+  varying vec3 vP, vEye;
+  void main() { vP = position; vEye = (cameraPosition - modelMatrix[3].xyz) * mat3(modelMatrix); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, `
+  uniform mat4 projectionMatrix, modelViewMatrix; uniform float power, time, haze; uniform vec3 color; varying vec3 vP, vEye;
+  float hash(vec3 p) { p = fract(p * .3183 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float noise(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); vec2 e = vec2(0., 1.);
+    return mix(mix(mix(hash(i), hash(i + e.yxx), f.x), mix(hash(i + e.xyx), hash(i + e.yyx), f.x), f.y), mix(mix(hash(i + e.xxy), hash(i + e.yxy), f.x), mix(hash(i + e.xyy), hash(i + e.yyy), f.x), f.y), f.z); }
+  void main() {
+    vec3 d = normalize(vP - vEye); float k = max(dot(d.yz, d.yz), 1e-4);
+    vec3 p = vEye + d * max(.3, -dot(vEye.yz, d.yz) / k); // ponto do olhar mais perto do eixo
+    float x = abs(p.x), u = x / ${REACH.toFixed(1)}; if (u >= 1.) discard;
+    float w = ${CORE} + x * ${OPEN}, r = dot(p.yz, p.yz) / (w * w); if (r > 4.) discard;
+    vec4 c = projectionMatrix * modelViewMatrix * vec4(p, 1.); gl_FragDepth = clamp(c.z / c.w * .5 + .5, 0., 1.); // tapa-a o que estiver à frente da luz, não da malha
+    float soft = max(0., exp(-r * 1.5) - .0025) + .5 * exp(-r * 7.); // halo largo e miolo mais claro
+    float along = pow(1. - u, 2.2) / (1. + x * .09) * smoothstep(-.3, .5, x);
+    float dust = .62 + .5 * noise(vec3(p.x * .42 - time * .35, p.y * .9 + time * .12, p.z * .9)) + .26 * noise(vec3(p.x * 1.3 + time * .2, p.yz * 2.1 - time * .25));
+    float a = power * soft * along * mix(1., dust, .75 + .25 * haze) * smoothstep(0., .22, sqrt(k)); // de frente para o feixe quem brilha é a lâmpada
+    gl_FragColor = vec4(color, a + (hash(gl_FragCoord.xyy) - .5) / 255.);
+    #include <colorspace_fragment>
+  }`);
+// Mancha na água: um só plano do tamanho do rio, por isso nunca sobe às margens.
+const poolMat = () => shine({ power: { value: 0 }, time: { value: 0 }, turn: { value: 0 }, from: { value: new THREE.Vector2() }, bank: { value: 0 }, color: { value: new THREE.Color('#ffdf9e') } }, `
+  varying vec2 vP; void main() { vec4 p = modelMatrix * vec4(position, 1.); vP = p.xz; gl_Position = projectionMatrix * viewMatrix * p; }`, `
+  uniform float power, time, turn, bank; uniform vec2 from; uniform vec3 color; varying vec2 vP;
+  void main() {
+    vec2 q = vP - from, a = vec2(cos(turn), -sin(turn)); float x = abs(dot(q, a)), y = dot(q, vec2(-a.y, a.x)), w = .7 + x * .085;
+    float far = (x - 17.) / 8.5, s = exp(-y * y / (w * w) * 1.6 - far * far);
+    float wave = .5 + .5 * sin(vP.y * 5.2 + sin(vP.x * .9 + time * .8) * 1.4 + time * 1.3); wave = .55 + .45 * wave * (.6 + .4 * sin(vP.x * 2.3 - time + vP.y));
+    gl_FragColor = vec4(color, power * s * wave * smoothstep(0., 2.5, bank - vP.y) * smoothstep(0., 4., vP.y - bank + 45.));
+    #include <colorspace_fragment>
+  }`);
 
 export class Ceu {
   constructor(w) {
     this.w = w; this.clear = 1; this.stars = 0; const add = (o, order) => { o.renderOrder = order; o.frustumCulled = false; w.group.add(o); return o; };
     const sprite = (map, color, s, order, o) => { const m = add(new THREE.Sprite(new THREE.SpriteMaterial(light({ map, color, ...o }))), order); m.scale.setScalar(s); return m; };
     this.halo = sprite(w.glow(), '#ffd9a0', 190, -9); this.sun = sprite(w.glow(), '#fff6dd', 44, -8); this.moonHalo = sprite(w.glow(), '#9fb4e6', 80, -9); this.moon = sprite(moonTex(), '#ffffff', 17, -8);
+    const lens = flareTex(); this.flare = sprite(lens, '#ffe2a6', 1, 4, { blending: THREE.AdditiveBlending }); this.spark = sprite(lens, '#fffaf0', 1, 5, { blending: THREE.AdditiveBlending }); this.turn = 0; // a lâmpada da torre
     // estrelas: mais juntas perto do horizonte do que lá em cima, para se verem da cidade
     const r = rng(41), p = [], size = 1500; for (let i = 0; i < size; i++) { const a = r() * 6.2832, e = .04 + r() ** 1.4 * 1.45; p.push(Math.cos(a) * Math.cos(e) * FAR, Math.sin(e) * FAR, Math.sin(a) * Math.cos(e) * FAR); }
     this.sky = add(new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)), new THREE.PointsMaterial(light({ color: '#ffffff', size: 4, sizeAttenuation: false, map: w.glow() }))), -9);
@@ -47,7 +89,9 @@ export class Ceu {
     spots.forEach(([x, z, s], i) => { this._m.position.set(x, y + .02, z); this._m.rotation.set(0, 0, 0); this._m.scale.set(1, 1, s); this._m.updateMatrix(); this.refl.setMatrixAt(i, this._m.matrix); }); this.refl.frustumCulled = false; land.add(this.refl);
     // foco no alto da torre do rio
     const f = w.farol; this.lamp = new THREE.Group(); this.lamp.position.set(f.x, f.y + 9.9, f.z); land.add(this.lamp);
-    const cone = mat({ color: '#ffe9b0' }); for (const s of [0, Math.PI]) { const o = new THREE.Mesh(new THREE.CylinderGeometry(2.4, .12, 26, 10, 1, true).translate(0, 13, 0).rotateZ(-Math.PI / 2), cone); o.rotation.y = s; this.lamp.add(o); } this.cone = cone;
+    const wide = (CORE + REACH * OPEN) * 2, beam = new THREE.Mesh(new THREE.CylinderGeometry(wide, wide, REACH * 2, 12).rotateZ(-Math.PI / 2), this.beam = beamMat()); beam.renderOrder = 3; this.lamp.add(beam);
+    this.pool = new THREE.Mesh(new THREE.PlaneGeometry(90, 45).rotateX(Math.PI / 2), poolMat()); this.pool.position.set(f.x, y + .03, w.riverZ - 22.6); this.pool.renderOrder = 2; land.add(this.pool); this.own.push(this.beam, this.pool.material);
+    this.pool.material.uniforms.from.value.set(f.x, f.z); this.pool.material.uniforms.bank.value = w.riverZ - .1;
     // balões: dão a volta à cidade muito devagar, sempre para lá do escritório
     this.balloons = [['#3f69b8', '#f7f2e6', '#f6bd36'], ['#d5573f', '#f6bd36', '#3f69b8'], ['#5f9f86', '#f7f2e6', '#d5573f']].map((c, i) => { const o = new THREE.Mesh(GEO.balao(...c), base); o.scale.setScalar(1.25); land.add(o); return { o, a: .3 + i * .27, up: 0 }; });
     // andorinhas: duas asas que batem, em círculos por cima do castelo
@@ -70,12 +114,26 @@ export class Ceu {
     // o brilho na água segue quem está a ver: fica na linha entre a câmara e o astro
     const night = !sunOn || day < .06, d = night ? moon : sun, zc = w.riverZ - 23, seen = (night ? moonOn : sunOn) && d.z < -.12 && at.z > zc + 5;
     this.glit.visible = seen && c > .05; if (this.glit.visible) { const k = clamp(d.x / -d.z, -2.2, 2.2); this.glit.position.x = at.x + k * (at.z - zc); this.glit.rotation.y = -Math.atan(k); this.glit.material.color.set(night ? '#b9ccf5' : '#fff0c8').lerp(this._o, night ? 0 : low * .8); this.glit.material.opacity = c * (night ? .75 * dark : .3 + low * .6); this.glitTex.offset.y = t * .012; }
-    const lampsOn = 1 - Math.min(1, day * 2); this.refl.visible = this.lamp.visible = lampsOn > .02; this.refl.material.opacity = lampsOn * (.55 + .1 * Math.sin(t * 2.1)); this.cone.opacity = lampsOn * .13; this.lamp.rotation.y = t * .35;
+    const lampsOn = 1 - Math.min(1, day * 2); this.refl.visible = this.lamp.visible = lampsOn > .02; this.refl.material.opacity = lampsOn * (.55 + .1 * Math.sin(t * 2.1)); this.shine(dt, t, at, lampsOn);
 
     // balões: só voam de dia e com bom tempo; quando muda, descem para trás das casas
     const fly = day > .35 && w.wet < .1 && w.mist < .2;
     this.balloons.forEach((b, i) => { b.up = clamp(b.up + (fly ? dt : -dt) / 14, 0, 1); b.o.visible = b.up > 0; const p = w.around(Math.PI * (b.a + Math.sin(t * .011 + i * 2) * .1), 33 + i * 7); b.o.position.set(p.x, VALLEY - 7 + THREE.MathUtils.smoothstep(b.up, 0, 1) * (16 + i * 3.4) + Math.sin(t * .3 + i * 2) * .5, p.z); b.o.rotation.y = t * .05 + i; });
     const out = day > .25 && w.wet < .3, m = this._m, cx = w.cx - 63, cz = w.cz - 14;
     for (const { o, s } of this.birds) { o.visible = out; if (!out) continue; for (let i = 0; i < 18; i++) { const a = t * .32 + i * .19 + Math.sin(i * 7) * .3, r = 11 + Math.sin(i * 3.1 + t * .2) * 3.5; m.position.set(cx + Math.cos(a) * r, VALLEY + 17 + Math.sin(a * 2 + i) * 1.6, cz + Math.sin(a) * r); m.rotation.set(0, -a, s * Math.sin(t * 9 + i * 1.3) * .55, 'YXZ'); m.scale.setScalar(1); m.updateMatrix(); o.setMatrixAt(i, m.matrix); } o.instanceMatrix.needsUpdate = true; }
+  }
+
+  // foco da torre: a volta abranda e acelera um pouco, o ar mexe-se dentro da luz e a lâmpada cresce quando aponta a quem vê
+  shine(dt, t, at, on) {
+    const w = this.w, p = this.lamp.position, B = this.beam.uniforms, P = this.pool.material.uniforms, slow = calm.matches ? .1 : 1;
+    const seen = this.pool.visible = this.flare.visible = this.spark.visible = on > .02; if (!seen) return;
+    this.turn = (this.turn + dt * slow * (.34 + .07 * Math.sin(this.turn * 2 + .6))) % (Math.PI * 2); this.lamp.rotation.y = P.turn.value = this.turn;
+    const haze = Math.max(w.mist, w.wet * .7), life = on * (1 + slow * (.04 * Math.sin(t * 1.3) + .03 * Math.sin(t * 2.9 + 1)));
+    B.power.value = life * (.5 + .14 * haze); B.haze.value = haze; P.power.value = life * (.3 - .08 * haze); B.time.value = P.time.value = (t * slow) % 2000;
+    // de frente: ângulo entre o feixe e a câmara, visto de cima; muito do alto o clarão é menor
+    const x = at.x - p.x, y = at.y - p.y, z = at.z - p.z, flat = Math.hypot(x, z) || 1, dist = Math.hypot(flat, y), face = Math.abs(x * Math.cos(this.turn) - z * Math.sin(this.turn)) / flat;
+    const hit = (face ** 40 * .45 + face ** 260 * .55) * (flat / dist) ** 2, far = clamp(dist / 45, .35, 1.5), k = Math.min(1.1, dist * .4) / dist;
+    for (const o of [this.flare, this.spark]) o.position.set(p.x + x * k, p.y + y * k, p.z + z * k); // um pouco à frente, para as ameias não o cortarem
+    this.flare.scale.setScalar((3.4 + hit * 6 + haze * 1.4) * far); this.flare.material.opacity = life * (.4 + hit * .4); this.spark.scale.setScalar((1.5 + hit * 2) * far); this.spark.material.opacity = life * (.9 + hit * .1);
   }
 }
