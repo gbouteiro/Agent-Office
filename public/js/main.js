@@ -24,6 +24,9 @@ import { createPalette } from './palette.js';
 import { createPomodoro } from './pomodoro.js';
 import { createCinema } from './cinema.js';
 import { World } from './mundo.js';
+import { Batches, BATCHED } from './lotes.js';
+import { skipFarLights } from './luzes.js';
+import { fitResolution, warmUp } from './fluidez.js';
 import { weatherOf, WEATHER } from './tempo.js';
 import { createReplay } from './rever.js';
 import { createTalk } from './conversas.js';
@@ -46,7 +49,8 @@ const coarse = matchMedia('(pointer: coarse)').matches; // telemóvel ou tablet:
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+skipFarLights();
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false; // ver o ciclo: imagem sim, imagem não
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 stage.appendChild(renderer.domElement);
 const labelRenderer = new CSS2DRenderer();
@@ -88,6 +92,7 @@ Worker.route = (from, to) => office.route(from, to);
 const cat = new Cat(scene, office);
 const tv = office.tv = createTelejornal(), pizza = new Pizza(scene, office), gull = new Gull(scene, office, pizza), blimp = new Blimp(scene, tv.portrait);
 const world = new World(scene), sky = { stormy: false, clearedAt: 0 };
+const batches = new Batches(scene, [office.root, world.group]);
 let weather = { kind: 'limpo', why: '' };
 
 // ------------------------------------------------------- dia e noite
@@ -994,9 +999,9 @@ function shoot(w, h) {
   const b = office.bounds, cx = (b.xMin + b.xMax) / 2, cz = (b.zMin + b.zMax) / 2, span = b.xMax - b.xMin, cam = new THREE.PerspectiveCamera(34, w / h, .2, 700);
   cam.position.set(cx + span * .5, span * .62, cz + span * .95); cam.lookAt(cx, -3, cz - span * .22);
   const size = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio(), out = document.createElement('canvas'); out.width = w; out.height = h;
-  world.dome.position.copy(cam.position); office.board.visible = false; // o quadro tem os nomes dos projetos
+  world.dome.position.copy(cam.position); office.board.visible = false; batches.tick(0); // o quadro tem os nomes dos projetos
   renderer.setPixelRatio(1); renderer.setSize(w, h, false); renderer.render(scene, cam); out.getContext('2d').drawImage(renderer.domElement, 0, 0);
-  office.board.visible = true; renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y); renderer.render(scene, camera);
+  office.board.visible = true; batches.tick(0); renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y); renderer.render(scene, camera);
   return out;
 }
 const postcard = createPostcard({ shoot, toast, info: () => ({ journal: liveState.journal.today, minutes: liveState.stats.days.at(-1).minutes, streak: liveState.stats.streak, streakCapped: liveState.stats.streakCapped, weather: weather.kind }) });
@@ -1077,7 +1082,7 @@ sf.addEventListener('submit', async (e) => {
 });
 
 // ------------------------------------------------- picking e arrastar
-const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
+const ray = new THREE.Raycaster(); ray.layers.enable(BATCHED); const ndc = new THREE.Vector2();
 const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const HOLD_MS = 350; // com o dedo, só se pega em alguém depois de o segurar
 let downAt = null, dragging = null, dropTarget = null;
@@ -1180,10 +1185,11 @@ addEventListener('resize', () => {
 });
 
 // ---------------------------------------------------------- ciclo
-let lastT = performance.now();
+let lastT = performance.now(), odd = false;
 renderer.setAnimationLoop(() => {
   const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, .1); lastT = nowT;
   cinema.tick(); replay.tick(dt); talk.tick(); walk.tick(dt);
+  if (walk.on) camGoal = camPos = camDist = null; // a pé, a câmara é só de quem anda
   if (camPos) {
     const k = Math.min(1, dt * 2.6); camera.position.lerp(camPos, k); controls.target.lerp(camGoal, k);
     if (camera.position.distanceTo(camPos) < .05) camGoal = camPos = null;
@@ -1210,6 +1216,7 @@ renderer.setAnimationLoop(() => {
   const far = camera.position.distanceTo(controls.target) > 30;
   document.body.classList.toggle('far', camera.position.distanceTo(controls.target) > 20);
   for (const w of workers.values()) w.labelEl.classList.toggle('compact', far && !walk.on && w.id !== selected);
+  batches.tick(dt); if ((odd = !odd)) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera); declutter();
 });
@@ -1224,6 +1231,7 @@ renderer.setAnimationLoop(() => {
     await document.fonts.ready;
     await applyState(st);
     applyDayNight();
+    batches.rebuild(); renderer.shadowMap.needsUpdate = true; warmUp(renderer, scene, camera); fitResolution(renderer, scene, camera);
     connect();
   } catch (e) {
     console.error(e);
@@ -1231,5 +1239,5 @@ renderer.setAnimationLoop(() => {
     return;
   }
   $('#loading').classList.add('gone');
-  window.__office = { scene, camera, controls, workers, office, ambient, cat, tv, pizza, gull, blimp, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
+  window.__office = { renderer, batches, scene, camera, controls, workers, office, ambient, cat, tv, pizza, gull, blimp, cinema, world, sky, replay, walk, talk, radio, postcard, shoot, flyToCity, flyToTower, flyToOverview, select, applyState, toggleFocus, seatOf, get state() { return state; } };
 })();
