@@ -2,6 +2,7 @@
 // Tudo vai para poucas malhas fundidas (uma por conjunto), com o sombreado já nas cores dos vértices e um só atlas de texturas.
 import * as THREE from 'three';
 import { canvasTex } from './kit.js';
+import { castleModel, churchModel, towerModel } from './monumentos-modelo.js';
 
 export const VALLEY = -10;
 const V = (x, y, z) => new THREE.Vector3(x, y, z), smooth = THREE.MathUtils.smoothstep;
@@ -155,37 +156,13 @@ export function buildHouses(w, rand) {
   return { houses: B.build(), monuments: M.build(), lit: N.build(), trees, lamps, lines };
 }
 
+// o desenho destes três está em monumentos-modelo.js; as árvores do castelo deixam a porta livre
 function castle(B, [x, z], y, trees, w) {
-  const c = '#dcc9a0', n = 9, R = 6.3, P = Array.from({ length: n }, (_, i) => [Math.cos(i / n * 6.2832) * R, Math.sin(i / n * 6.2832) * R * .82]);
-  w.castelo = { x, y, z, ry: .3 }; B.place(x, y, z, .3); // a porta e a grade estão em monumentos.js
-  const merlons = (x0, z0, x1, z1, yy, t = .3) => { const l = Math.hypot(x1 - x0, z1 - z0), k = Math.floor(l / .62); for (let i = 0; i < k; i++) { const u = (i + .5) / k; B.box(t, .32, t, c, x0 + (x1 - x0) * u, yy, z0 + (z1 - z0) * u); } };
-  P.forEach(([a, b], i) => {
-    const [e, f] = P[(i + 1) % n]; B.beam(V(a, .8, b), V(e, .8, f), .45, c, 3); merlons(a, b, e, f, 2.3);
-    if (i % 2 === 0) { const h = i % 4 ? 3.6 : 4.5, s = 1.5; B.box(s, h, s, '#e4d3ad', a, 0, b, CELL.liso, .85); for (const [p, q] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) { const k = p === q ? 1 : -1; merlons(a + p * s / 2, b + q * s / 2, a + (k > 0 ? -p : p) * s / 2, b + (k > 0 ? q : -q) * s / 2, h, .26); } }
-  });
-  B.box(2.4, 5.2, 2.4, '#e4d3ad', -.6, 0, -.4, CELL.liso, .85); for (const s of [-1, 1]) { merlons(-1.8, -.4 + s * 1.2, .6, -.4 + s * 1.2, 5.2, .28); merlons(-.6 + s * 1.2, -1.6, -.6 + s * 1.2, .8, 5.2, .28); }
-  B.box(.08, 2, .08, WHITE, -.6, 5.2, -.4); B.box(1, .55, .04, '#2f7a4f', -.08, 6.6, -.4); B.box(.6, .55, .05, '#c9392c', .2, 6.6, -.4);
-  for (let i = 0; i < 22; i++) { const b = i * 2.4 % 6.2832, a = b > .3 && b < 1.35 ? b + 1.1 : b, r = i % 3 ? 7.6 + (i % 4) * .5 : 3.6, X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; trees.push(V(X, groundY(w, X, Z) - .1, Z)); }
+  const ry = .3, c = Math.cos(ry), s = Math.sin(ry); w.castelo = { x, y, z, ry }; B.place(x, y, z, ry); castleModel(B, CELL, (a, b) => groundY(w, x + a * c + b * s, z - a * s + b * c) - y);
+  for (let i = 0; i < 22; i++) { const b = i * 2.4 % 6.2832, a = b > .3 && b < 1.35 ? b + 1.1 : b, r = i % 3 ? 8.3 + (i % 4) * .45 : 3.7, X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; trees.push(V(X, groundY(w, X, Z) - .1, Z)); }
 }
-
-// torre branca à beira do rio, com guaritas nos cantos e um baluarte à frente
-function riverTower(B, w) {
-  const p = w.farol = V(w.cx + 52, VALLEY, w.riverZ - 4.5), c = '#f3ead6', turret = (x, z, y, s) => { B.geo(new THREE.CylinderGeometry(s, s * .8, s * 2.6, 8), c, x, y + s * 1.3, z); B.geo(new THREE.SphereGeometry(s * 1.12, 8, 5, 0, 6.2832, 0, 1.5708), LIME, x, y + s * 2.6, z); };
-  const merlons = (W, D, y, z0) => { for (const s of [-1, 1]) { for (let x = -W / 2 + .2; x < W / 2; x += .55) B.box(.3, .34, .16, c, x, y, z0 + s * D / 2); for (let z = -D / 2 + .3; z < D / 2; z += .55) B.box(.16, .34, .3, c, s * W / 2, y, z0 + z); } };
-  B.place(p.x, p.y, p.z, .12); B.box(5.4, 2.6, 6.4, c, 0, -.9, -1.4, CELL.liso, .8); merlons(5.4, 6.4, 1.7, -1.4); B.box(5.6, .14, 6.6, STONE, 0, 1.35, -1.4);
-  B.box(3, 6.4, 3, c, 0, 1.6, .2, CELL.liso, .9); B.box(3.3, .2, 3.3, STONE, 0, 5.6, .2); merlons(3.1, 3.1, 8, .2); B.box(1.9, 1.4, 1.9, c, 0, 8, .2); merlons(1.9, 1.9, 9.4, .2);
-  for (const x of [-1, 1]) { for (const z of [-1, 1]) turret(x * 1.5, .2 + z * 1.5, 7, .34); turret(x * 2.7, -4.6, 1.3, .42); }
-  B.box(2, .9, .4, LIME, 0, 3.7, -1.45); for (const x of [-.65, 0, .65]) B.box(.36, .7, .05, '#4d5c6e', x, 3.85, -1.67); for (const y of [2.4, 6.2]) for (const s of [-1, 1]) B.box(.4, .8, .05, '#4d5c6e', 0, y, .2 + s * 1.52);
-  B.box(1.4, .14, 6, '#a5713f', 0, .1, 4.2);
-}
-
-function church(B, [x, z], y, w) {
-  w.igreja = { x, y, z, ry: -.35 }; B.place(x, y, z, -.35); // a sineira está em monumentos.js
-  B.box(4, 4, 8, LIME, 0, 0, 0, CELL.liso, .88); B.face([[-2.2, 4, 4.1], [2.2, 4, 4.1], [0, 5.3, 4.1]], LIME); B.face([[2.2, 4, 4.1], [2.2, 4, -4.1], [0, 5.3, -4.1], [0, 5.3, 4.1]], TILE[0], CELL.telha); B.face([[-2.2, 4, -4.1], [-2.2, 4, 4.1], [0, 5.3, 4.1], [0, 5.3, -4.1]], TILE[0], CELL.telha);
-  B.box(1.1, 2, .1, '#4a3a30', 0, 0, 4); B.box(1.2, 1.1, .1, '#55677a', 0, 2.6, 4);
-  for (const s of [-1, 1]) { B.box(1.6, 6.4, 1.6, LIME, s * 2.4, 0, 3.5, CELL.liso, .88); B.box(1.85, .2, 1.85, STONE, s * 2.4, 6.4, 3.5); for (const [w, d] of [[.5, 1.64], [1.64, .5]]) B.box(w, 1, d, '#55606e', s * 2.4, 4.9, 3.5); B.geo(new THREE.ConeGeometry(.85, 1.5, 8), '#8fa3b8', s * 2.4, 7.35, 3.5); }
-  B.geo(new THREE.CylinderGeometry(1.7, 1.7, 1.8, 14), LIME, 0, 6, -1.6); B.geo(new THREE.SphereGeometry(1.8, 14, 8, 0, 6.2832, 0, 1.5708), WHITE, 0, 6.9, -1.6); B.geo(new THREE.CylinderGeometry(.35, .35, .8, 8), LIME, 0, 9, -1.6); B.geo(new THREE.ConeGeometry(.42, .5, 8), '#8fa3b8', 0, 9.65, -1.6);
-}
+function riverTower(B, w) { const p = w.farol = V(w.cx + 52, VALLEY, w.riverZ - 4.5); B.place(p.x, p.y, p.z, .12); towerModel(B, CELL); p.x += .024; p.z += .2; /* o eixo da lanterna: é daí que saem o foco e o cata-vento */ }
+function church(B, [x, z], y, w) { w.igreja = { x, y, z, ry: -.35 }; B.place(x, y, z, -.35); churchModel(B, CELL); }
 
 // praça aberta ao rio: três alas amarelas com arcada, arco triunfal e estátua
 function square(B, N, q, w, lamps) {
