@@ -28,6 +28,7 @@ import { createReplay } from './rever.js';
 import { createTalk } from './conversas.js';
 import { createRadio } from './radio.js';
 import { createWalk } from './passeio.js';
+import { createPlan, createDock } from './planta.js';
 import { createPostcard } from './postal.js';
 import { Worker, defaultWorker, MODEL_LABELS, ACCESSORY_LABELS, DECOR_LABELS, STATUS_COLORS, STATUS_LABELS } from './workers.js';
 
@@ -480,7 +481,7 @@ function renderTop() {
   const wait = vis.filter((p) => p.attention === 'permission').length, bw = $('#btn-waiting');
   bw.hidden = !wait; bw.textContent = wait === 1 ? '1 precisa de ti' : `${wait} precisam de ti`;
   $('#brand-sub').textContent = state.sync.demo ? 'modo demonstração (dados fictícios)' : state.sync.ok ? `${state.projects.filter((p) => p.source === 'claude-code').length} do Claude Code, ${state.projects.filter((p) => p.source === 'chat').length} de chats` : 'Claude Code não encontrado';
-  const wx = $('#mm-wx'), [icon, name] = WEATHER[weather.kind]; wx.hidden = !world.on; wx.innerHTML = `<b>${icon} ${name}</b> ${esc(weather.why)}`;
+  const wx = $('#mm-wx'), [icon, name] = WEATHER[weather.kind]; wx.hidden = !world.on; $('#mm-ico').textContent = world.on ? icon : ''; wx.innerHTML = `<b>${icon} ${name}</b> ${esc(weather.why)}`;
   updateSyncBadge();
 }
 function updateSyncBadge(busy) {
@@ -596,45 +597,12 @@ function flyToOverview() {
   camDist = Math.max(b.xMax - b.xMin, b.zMax - b.zMin) * 1.05 + 5;
 }
 
-// mini-mapa: clicar numa leva a câmara até lá
-const mm = $('#minimap'), mmc = mm.querySelector('canvas');
-let mmView = null;
-// os nomes das salas não cabem aqui: aparecem ao passar o rato
-function drawMinimap() {
-  mm.hidden = !office.rooms.length;
-  if (mm.hidden) return;
-  const b = office.bounds, dpr = devicePixelRatio || 1, W = 236, pad = 4;
-  const s = (W - pad * 2) / (b.xMax - b.xMin), H = Math.round((b.zMax - b.zMin) * s + pad * 2);
-  if (mmc.height !== H * dpr) { mmc.width = W * dpr; mmc.height = H * dpr; mmc.style.height = H + 'px'; }
-  const g = mmc.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const X = (x) => pad + (x - b.xMin) * s, Z = (z) => pad + (z - b.zMin) * s;
-  mmView = { X, Z, s, pad, b };
-  g.clearRect(0, 0, W, H);
-  const m = office.main, h = office.hall;
-  g.fillStyle = '#dbe6f4'; g.fillRect(X(m.xMin), Z(m.zMin), (m.xMax - m.xMin) * s, (m.zMax - m.zMin) * s);
-  g.fillStyle = '#eef3fa'; g.fillRect(X(h.x0), Z(m.zMin), (h.x1 - h.x0) * s, (h.z1 - m.zMin) * s);
-  g.fillRect(X(m.xMin), Z(h.z0), (h.xEnd - m.xMin) * s, (h.z1 - h.z0) * s);
-  for (const r of office.rooms) {
-    g.fillStyle = '#ffffff'; g.fillRect(X(r.x0), Z(r.z0), (r.x1 - r.x0) * s, (r.z1 - r.z0) * s);
-    g.strokeStyle = '#2450a4'; g.lineWidth = 1; g.strokeRect(X(r.x0) + .5, Z(r.z0) + .5, (r.x1 - r.x0) * s - 1, (r.z1 - r.z0) * s - 1);
-  }
-  for (const w of workers.values()) {
-    const p = w.group.position;
-    g.fillStyle = STATUS_COLORS[w.project?.status] || '#8d8a86';
-    g.beginPath(); g.arc(X(p.x), Z(p.z), 4, 0, 7); g.fill();
-    g.strokeStyle = '#ffffff'; g.lineWidth = 1.5; g.stroke();
-  }
-}
-const mmPoint = (e) => { const rect = mmc.getBoundingClientRect(), { s, pad, b } = mmView; return new THREE.Vector3((e.clientX - rect.left - pad) / s + b.xMin, 0, (e.clientY - rect.top - pad) / s + b.zMin); };
-mmc.addEventListener('pointermove', (e) => { if (mmView) mmc.title = office.roomAt(mmPoint(e))?.name || 'Open space'; });
-mmc.addEventListener('click', (e) => {
-  if (!mmView) return;
-  const at = mmPoint(e), r = office.roomAt(at);
-  if (r) return flyToRoom(r);
-  camPos = null; camGoal = at; camDist = 14;
+// planta do canto: clicar numa sala ou numa pessoa leva a câmara até lá
+createPlan({
+  office, camera, controls, walking: () => walk.on, goRoom: flyToRoom, goPerson: (id) => select(id, true),
+  goPoint: (p) => { camPos = null; camGoal = p; camDist = 14; },
+  people: () => [...workers.values()].filter((w) => w.project).map((w) => ({ id: w.id, name: w.look.name, project: w.project.displayName, color: STATUS_COLORS[w.project.status] || '#8d8a86', urgent: w.project.attention === 'permission', pos: w.group.position })),
 });
-$('#mm-overview').addEventListener('click', flyToOverview);
-setInterval(drawMinimap, 400);
 function select(id, focus) {
   if (replay.on) { const w = workers.get(id); if (w) { camPos = null; camGoal = w.group.position.clone(); } return; } // o painel mostra e grava o presente
   selected = id;
@@ -959,7 +927,7 @@ function roomCount(r) { const n = [...workers.values()].filter((w) => office.roo
 const talk = createTalk({ workers: () => [...workers.values()], near: (p) => p.distanceTo(camera.position), weather: () => weather.kind, quiet: () => replay.on || document.hidden || state?.settings.showLabels === false || !!focusId });
 const radio = createRadio({ mood: () => { const v = visibleProjects(); return { working: v.filter((p) => p.status === 'working').length, sad: v.some((p) => p.lastError || p.stuck) }; } });
 function toggleRadio() { const on = radio.toggle(); $('#mm-radio').setAttribute('aria-pressed', String(on)); toast(on ? 'Rádio ligada. Quanto mais gente a trabalhar, mais instrumentos.' : 'Rádio desligada'); }
-const walk = createWalk({ camera, canvas: renderer.domElement, office, talk, workers: () => [...workers.values()], onToggle: (on) => { controls.enabled = !on; if (on) { closeDrawer(); camGoal = camDist = camPos = null; } } });
+const walk = createWalk({ scene, camera, canvas: renderer.domElement, office, talk, workers: () => [...workers.values()], onToggle: (on) => { controls.enabled = !on; if (on) { closeDrawer(); camGoal = camDist = camPos = null; } } });
 const replay = createReplay({
   live: () => liveState, toast,
   apply: (st) => { applyState(st); },
@@ -979,7 +947,7 @@ function shoot(w, h) {
 }
 const postcard = createPostcard({ shoot, toast, info: () => ({ journal: liveState.journal.today, minutes: liveState.stats.days.at(-1).minutes, streak: liveState.stats.streak, streakCapped: liveState.stats.streakCapped, weather: weather.kind }) });
 const openPostcard = needStats(postcard.open);
-for (const [id, run] of [['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio], ['#mm-postal', openPostcard], ['#mm-tv', flyToSquare], ['#mm-roda', openRoda]]) $(id).addEventListener('click', (e) => { e.currentTarget.blur(); run(); });
+createDock([['#mm-overview', flyToOverview], ['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio, true], ['#mm-postal', openPostcard], ['#mm-tv', flyToSquare], ['#mm-roda', openRoda]]);
 const wheelNow = () => wheelItems(visibleProjects().map((p) => ({ ...p, color: look(p).accent || look(p).shirt })));
 const roda = createRoda({ items: wheelNow, onPick: (id) => select(id), onSpin: (s) => office.frontRoom('largo')?.spin(s) });
 function openRoda() { if (replay.on) return toast('Sai de “Rever o dia” para rodar.'); roda.open(); }
@@ -1161,7 +1129,8 @@ renderer.setAnimationLoop(() => {
   else { scene.fog.color.set('#2a2622'); scene.fog.near = 42; scene.fog.far = 85; }
   const speed = replay.on ? 3 : 1;
   for (const w of workers.values()) w.update(dt * speed);
-  cat.update(dt); pizza.update(dt); gull.update(dt); blimp.tick(dt, camera);
+  cat.update(dt); pizza.update(dt); gull.update(dt);
+  if (!walk.on || blimp.now) blimp.tick(dt, camera); // dentro do escritório não se via: espera pelo fim do passeio
   office.tickScreens(dt);
   if (ambient.ready) {
     const copa = office.frontRoom('copa');

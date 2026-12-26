@@ -212,23 +212,23 @@
   </dialog>
 
   <div class="dropping" id="dropping" hidden><div>Larga o .json para adicionar o projeto ao escritório</div></div>
-  <nav class="minimap" id="minimap" aria-label="Mapa do escritório" hidden>
-    <canvas width="236" height="170" title="Clica numa divisão para lá ir"></canvas>
-    <p class="mm-wx" id="mm-wx" title="O tempo lá fora mostra como estão os projetos" hidden></p>
-    <div class="mm-row">
-        <button class="btn small" id="mm-overview" type="button">Vista geral</button>
-        <button class="btn small" id="mm-city" type="button" title="Cada edifício é um projeto">Cidade</button>
-        <button class="btn small" id="mm-walk" type="button" title="Andar pelo escritório em primeira pessoa">Passear</button>
-    </div>
-    <details class="mm-more"><summary>Mais para ver</summary>
-      <div class="mm-row">
-        <button class="btn small" id="mm-replay" type="button" title="Repetir o dia em câmara rápida">Rever o dia</button>
-        <button class="btn small" id="mm-tv" type="button" title="O ecrã gigante do largo, com notícias inventadas">Telejornal</button>
-        <button class="btn small" id="mm-roda" type="button" title="Escolhe por ti a próxima tarefa">Roda da sorte</button>
-        <button class="btn small" id="mm-radio" type="button" aria-pressed="false" title="Música composta na hora, conforme o trabalho">Rádio</button>
-        <button class="btn small" id="mm-postal" type="button" title="Imagem com o resumo de hoje, para guardar">Postal</button>
-      </div>
-    </details>
+  <nav class="minimap" id="minimap" aria-label="Planta do escritório" hidden>
+    <canvas tabindex="0" role="application" aria-label="Planta. Setas para escolher uma sala, Enter para lá ir." aria-describedby="mm-info"></canvas>
+    <b class="mm-ico" id="mm-ico" aria-hidden="true"></b>
+    <div class="mm-foot"><div><p id="mm-info" role="status" hidden></p><p class="mm-wx" id="mm-wx" title="O tempo lá fora mostra como estão os projetos" hidden></p></div></div>
+  </nav>
+  <nav class="dock" id="dock" aria-label="Explorar">
+    <div class="dock-panel" id="dock-panel" inert><div class="dock-clip"><div class="dock-grid">
+      <button type="button" id="mm-overview" title="Ver o escritório inteiro"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 9h6v6H9z"/></svg><span>Vista geral</span></button>
+      <button type="button" id="mm-city" title="Cada edifício é um projeto"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 20h18M5 20V9l5-3v14M10 20V11h4M14 20V4l5 3v13M7 12v0M7 15.500v0M16.500 10v0M16.500 14v0"/></svg><span>Cidade</span></button>
+      <button type="button" id="mm-walk" title="Andar pelo escritório em primeira pessoa"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M13 5.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3ZM9 21l2.500-6 3 2.500V21M7 12l2-3.500 3.500-.5 2 3 3 1M12.500 8l-1 7"/></svg><span>Passear</span></button>
+      <button type="button" id="mm-replay" title="Repetir o dia em câmara rápida"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 5v5h5M4.500 10A8 8 0 1 1 4 14M12 8.500V13l3 2"/></svg><span>Rever o dia</span></button>
+      <button type="button" id="mm-tv" title="O ecrã gigante do largo, com notícias inventadas"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7h16v11H4zM8 21h8M9 3l3 4 3-4"/></svg><span>Telejornal</span></button>
+      <button type="button" id="mm-roda" title="Escolhe por ti a próxima tarefa"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM12 4v16M4 12h16M6.400 6.400l11.200 11.200M17.600 6.400 6.400 17.600"/></svg><span>Roda da sorte</span></button>
+      <button type="button" id="mm-radio" title="Música composta na hora, conforme o trabalho" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0ZM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0Z"/></svg><span>Rádio</span></button>
+      <button type="button" id="mm-postal" title="Imagem com o resumo de hoje, para guardar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 6h18v12H3zM13 6v12M16 9.500h2.500v2.500H16zM5.500 14.500l2-2.500 2 2.500"/></svg><span>Postal</span></button>
+    </div></div></div>
+    <button class="dock-toggle" id="dock-toggle" type="button" aria-expanded="false" aria-controls="dock-panel"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM15.500 8.500l-2 5-5 2 2-5z"/></svg><span>Explorar</span><svg class="chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M6 15l6-6 6 6"/></svg></button>
   </nav>
   <section class="replay" id="replay" aria-label="Rever o dia" hidden>
     <button class="btn icon" id="rp-play" type="button" aria-label="Parar">❚❚</button>

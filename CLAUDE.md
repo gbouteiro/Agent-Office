@@ -58,7 +58,7 @@ public/
   js/mundo.js             cidade dos projetos, céu, o que anda e desenho do tempo   js/tempo.js  regras do tempo
   js/cidade.js            paisagem parada: casario, monumentos, pontes, miradouro   js/comum.js  zona onde a equipa trabalha
   js/gaivota.js           a gaivota que pousa no escritório e rouba piza
-  js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/conversas.js  frases com factos
+  js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/casca.js  paredes e tetos do passeio   js/planta.js  planta do canto e menu “Explorar”   js/conversas.js  frases com factos
   js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
   js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
   js/etiquetas.js         evita que balões e placas se sobreponham   js/retratos.js  fotografias das personagens (Personalizar)
@@ -128,7 +128,7 @@ public/
 - **Roda** (`wheelItems`): projetos que não estão a trabalhar com tarefas por fazer; a fatia desenhada é a probabilidade.
 - **Piza** (`marathon` no servidor, `pizza.js`): conta os pedidos escritos pelo utilizador, não a atividade do Claude; uma entrega por cada 90 min, guardada em `localStorage` para não repetir.
 - **Rever o dia:** os estados repetidos levam `replay: true` e nunca passam por `reactTo` (sem avisos falsos). O estado verdadeiro fica em `liveState`; `select` não abre o painel durante a repetição, porque o painel grava. Projetos sem atividade nesse dia levam `away` e mantêm o lugar.
-- **Passeio:** os obstáculos são as caixas das malhas com sombra à altura da cintura. Nada pode ficar em frente às portas (`doorIn`/`doorOut`).
+- **Passeio:** os obstáculos são as caixas das malhas com sombra à altura da cintura. Nada pode ficar em frente às portas (`doorIn`/`doorOut`). A pé, `office.setWalking` mostra a casca (`buildShell`): continua até ao teto as paredes baixas (tudo o que `buildRooms` faz com `lowMat`), com janelas nas que dão para a rua; de cima fica escondida. `shell.sees` esconde os balões de quem está atrás de uma parede. O dirigível espera pelo fim do passeio.
 - **Som ambiente:** `ambient.tick` só toca quem tem `w.typing`; o browser só deixa começar depois de um clique (`resume`). Objetos clicáveis da cena: `office.hotspots` (`{object, action}`), refeitos em cada `build`.
 - **Aspeto (azulejo):** os tokens estão no `:root` de `app.css`: vidrado branco, cobalto (`--azul`) para ações e seleção, amarelo do elétrico para o passo em curso. O vermelho-telha (`--telha`) só quer dizer “precisa de ti”; não o usar para mais nada. As placas das salas imitam as de rua de Lisboa e são o único elemento vistoso; o resto fica discreto. Frases normais em vez de maiúsculas, sem cadeias de “·”; `--mono` só para código e caminhos; texto nunca abaixo de 11 px.
 - **Etiquetas** (`etiquetas.js`): 4 vezes por segundo, as que se tocam ficam por ordem de importância (`RANK`) e as outras apagam-se (`.dodged`). Um tipo novo de etiqueta 3D tem de entrar em `RANK` e no seletor.
@@ -151,6 +151,7 @@ public/
 - Cidade dos projetos, tempo lá fora, rever o dia, passeio a pé, conversas, rádio e postal (2026-12-23, branch `feat/mundo`).
 - Telejornal da Pombo TV, roda da sorte, piza e dirigível dos commits e PRs (2026-12-23, branch `feat/ideias`).
 - Paisagem lisboeta (casario, duas pontes, praça, castelo, rio com barcos) e zona comum em azulejo e carvalho (2026-12-23, branch `feat/paisagem`).
+- Paredes e teto no passeio, planta interativa e menu “Explorar” (2026-12-26, branch `feat/passeio-e-menus`).
 - Aviso de choque entre sessões, gaivota e golfinhos (2026-12-23, branch `feat/surpresas`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
