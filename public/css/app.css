@@ -432,6 +432,8 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
 #arq-form { padding: 0; margin: 4px 0 10px; } #arq-form input { width: 100%; box-sizing: border-box; } #arq-info { margin: 0 0 8px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #tv-canvas { display: block; width: 100%; height: auto; max-height: 66vh; object-fit: contain; border-radius: 10px; background: #0d1b3e; }
+.tv-react { flex-wrap: wrap; align-items: center; } .tv-react .btn { display: inline-flex; align-items: center; gap: 7px; } #tv-said { flex: 1; min-width: 120px; font-size: 13px; color: var(--ink-2); }
+#tv-singer { position: fixed; left: 50%; bottom: 0; width: min(414px, 92vw, 64vh); translate: -50% 0; pointer-events: none; }
 #dlg-roda { width: min(460px, 94vw); } .roda { position: relative; width: min(340px, 74vw, 48vh); margin: 14px auto 0; } .roda canvas { display: block; width: 100%; }
 .roda i { position: absolute; left: 50%; top: -10px; margin-left: -12px; border: 12px solid transparent; border-top: 24px solid var(--ink); border-bottom: 0; z-index: 1; } #roda-out { text-align: center; min-height: 66px; margin: 16px 0 0; line-height: 1.45; } #roda-out b { font-size: 18px; }
 .pizza-tag { font: 600 12px var(--sans); color: var(--ink); background: var(--paper); border: 2px solid var(--azul); border-radius: 8px; padding: 7px 10px; max-width: 190px; cursor: pointer; pointer-events: auto; box-shadow: 0 6px 14px -6px rgba(0, 0, 0, .4); }
