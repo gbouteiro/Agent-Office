@@ -461,6 +461,11 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
 .d-note small { font-size: 12px; }
 .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
+/* a gaveta desliza inteira, para o separador ter sempre espaço; os separadores e o × ficam presos em cima */
+.drawer { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #b4c6e0 transparent; } .drawer > * { flex: none; } .drawer .tab-body { overflow: visible; }
+.drawer > .close { position: sticky; top: 6px; right: auto; align-self: flex-end; margin: 6px 6px -40px; z-index: 3; background: var(--paper); }
+.drawer .tabs { position: sticky; top: 0; z-index: 2; margin: 0; padding: 6px 48px 0 18px; background: var(--paper); }
+
 /* diálogos compridos: o título e o × ficam sempre à vista */
 .dialog.wide, .journal { padding-top: 0; }
 .dialog.wide > header, .journal > header { position: sticky; top: 0; z-index: 2; background: var(--paper); }
@@ -481,10 +486,8 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
   .waiting, .asked { position: absolute; top: calc(100% + 8px); margin: 0; box-shadow: var(--shadow); } .waiting { left: 0; } .asked { right: 0; }
 }
 
-/* ao baixo: a gaveta desliza inteira, com o × preso ao canto */
+/* ao baixo */
 @media (max-height: 560px) {
-  .drawer { overflow-y: auto; overscroll-behavior: contain; } .drawer > * { flex: none; } .drawer .tab-body { overflow: visible; }
-  .drawer > .close { position: sticky; top: 6px; align-self: flex-end; margin: 6px 6px -50px; height: 44px; z-index: 2; background: var(--paper); }
   .journal h2 { font-size: 28px; } .journal > header { padding: 14px 0 8px; margin-bottom: 12px; } .dialog.wide > header { padding-top: 12px; }
 }
 @media (max-width: 760px), (max-height: 560px) { .replaying .roster { visibility: hidden; } }
@@ -496,6 +499,7 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
   .btn, .waiting, .asked, .sync-state, .dialog select, .dialog input:not([type=checkbox]), .tabs button, .chips button, .linkish, .cal button, .energia button, .card-act.show { min-height: 44px; } .btn.icon { min-width: 44px; } .btn.icon.pomo { min-width: 44px; } .search { height: 44px; min-width: 44px; justify-content: center; }
   .energia button { min-width: 44px; text-align: left; }
   .close { width: 44px; height: 44px; top: 7px; right: 7px; } .dialog.wide > header .close { right: -17px; } .journal > header .close { right: -23px; }
+  .drawer > .close { top: 4px; right: auto; margin-bottom: -50px; }
   .dock-toggle { height: 44px; }
   .dialog .check, .toggle-hidden, .set-body summary { min-height: 44px; } .dialog .check { align-items: center; } .set-body summary { line-height: 44px; } .toggle-hidden input { width: 20px; height: 20px; }
   .card-act.rm { top: 0; right: 0; width: 44px; height: 44px; padding: 0; border: 0; background: none; } .card:not(.is-hidden) .card-top, .card:not(.is-hidden) .doing { padding-right: 34px; }

@@ -628,6 +628,7 @@ createPlan({
 });
 function select(id, focus) {
   if (replay.on) { const w = workers.get(id); if (w) { camPos = null; camGoal = w.group.position.clone(); } return; } // o painel mostra e grava o presente
+  if (selected !== id) $('#drawer').scrollTop = 0;
   selected = id;
   for (const [wid, w] of workers) w.setSelected(wid === id);
   renderRoster(); renderDrawer(); $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
@@ -664,6 +665,7 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
   document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
   for (const t of ['tasks', 'custom', 'info']) $('#tab-' + t).hidden = t !== tab;
   renderDrawer();
+  const body = $('.tab-body:not([hidden])'); $('#drawer').scrollTo({ top: body.offsetTop - b.parentElement.offsetHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); // os separadores sobem e o conteúdo fica com o painel todo
 }));
 
 function vscodeUrl(p) { return 'vscode://file/' + encodeURI(String(p).replace(/\\/g, '/').replace(/^\/?/, '')); }
