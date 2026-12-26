@@ -1,20 +1,19 @@
-// O que mexe nos três monumentos com função: o cata-vento e a luz do farol (por onde começo), a porta do castelo (a guarda) e o sino da igreja.
+// O que mexe nos três monumentos com função: o cata-vento e a luz do farol (por onde começo), a porta do castelo (a guarda) e, na igreja, o sino e as velas (o confessionário).
 // Os edifícios parados estão em cidade.js; o feixe do farol em ceu.js, que lê daqui para onde apontar (`bearing`).
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Builder, VALLEY } from './cidade.js';
-import { RING_S } from './sino.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z), ease = (v, goal, k) => v + (goal - v) * Math.min(1, k);
 const STONE = '#dcc9a0', PALE = '#e4d3ad', LIME = '#f7f2e6', DARK = '#2b2622', GOLD = '#f3b52e', BRONZE = '#b8862f';
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-const GATE = 2.25; // quanto a grade sobe
+const GATE = 2.25, RING_S = 2.7, CANDLES = 8; // quanto a grade sobe; duração de uma badalada; velas à porta da igreja
 
 export class Monumentos {
   constructor(world) {
-    this.w = world; this.goal = null; this.waiting = 0; this.armed = 0; this.swing = 0; this.shut = 0; this.hits = []; this.t = 0;
+    this.w = world; this.goal = null; this.waiting = 0; this.confessed = 0; this.swing = 0; this.shut = 0; this.hits = []; this.t = 0;
     const tag = (color) => { const el = document.createElement('div'); el.className = 'city-tag'; el.style.setProperty('--tc', color); el.innerHTML = '<b></b><span></span>'; const o = new CSS2DObject(el); world.group.add(o); return o; };
-    this.tags = { farol: tag(GOLD), guarda: tag(STONE), sino: tag(BRONZE) };
+    this.tags = { farol: tag(GOLD), guarda: tag(STONE), igreja: tag(BRONZE) };
     const glow = (color) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: world.glow(), color, transparent: true, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending })); s.renderOrder = 4; s.visible = false; world.group.add(s); return s; };
     this.halo = glow('#ffd58a'); this.lampada = glow('#ffc65c'); this.set({});
   }
@@ -37,28 +36,32 @@ export class Monumentos {
     const front = group(land, s.x, s.y, s.z, s.ry);
     B = new Builder(); B.box(2.7, 1, .7, LIME, 0, 4.5, 3.7); for (const k of [-1, 1]) B.box(.34, 2.4, .6, LIME, k * 1.16, 5.5, 3.7); B.box(3, .24, .8, '#e9e1d0', 0, 7.9, 3.7); B.geo(new THREE.ConeGeometry(1.7, .8, 4).rotateY(Math.PI / 4).scale(1, 1, .3), LIME, 0, 8.5, 3.7); B.box(.09, .8, .09, '#59606e', 0, 8.8, 3.7); B.box(.42, .09, .09, '#59606e', 0, 9.25, 3.7); add(B, front);
     B = new Builder(); B.box(1.9, .12, .12, '#6b4a33', 0, -.08); B.geo(new THREE.LatheGeometry([[.02, 0], [.24, -.04], [.31, -.3], [.36, -.8], [.5, -1.12], [.62, -1.24]].map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 14), BRONZE, 0, -.1); B.geo(new THREE.CylinderGeometry(.6, .6, .04, 14), '#5b431c', 0, -1.28); B.geo(new THREE.SphereGeometry(.13, 8, 6), '#4a3a2a', 0, -1.4); this.bell = group(front, 0, 7.75, 3.7); add(B, this.bell);
-    this.bell.getWorldPosition(this.lampada.position); this.lampada.position.y -= .7;
+    // velas à porta, uma por confissão até CANDLES: cera (escurece à noite com o resto) e chama
+    const rows = (geo, m) => { const o = new THREE.InstancedMesh(geo, m, CANDLES), M = new THREE.Matrix4(); for (let i = 0; i < CANDLES; i++) { const k = i >> 1, h = 1 + ((i * 5) % 4) * .16; o.setMatrixAt(i, M.makeScale(1, h, 1).setPosition((i % 2 ? 1 : -1) * (.85 + k * .27), 0, 4.75 + (k % 2) * .22)); } o.count = 0; o.frustumCulled = false; front.add(o); return o; };
+    B = new Builder(); B.geo(new THREE.CylinderGeometry(.075, .085, .42, 7), '#fff3d6', 0, .21); B.geo(new THREE.CylinderGeometry(.12, .12, .04, 8), GOLD, 0, .02); this.wax = rows(B.build(), lit);
+    this.flameM?.dispose(); this.flames = rows(new THREE.SphereGeometry(.075, 7, 6).scale(1, 2, 1).translate(0, .57, 0), this.flameM = new THREE.MeshBasicMaterial({ color: '#ffa632', toneMapped: false }));
+    front.updateWorldMatrix(true, false); this.lampada.position.set(0, 1, 5.1).applyMatrix4(front.matrixWorld);
     // onde se clica e o nome por cima
     const box = (id, p, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(x, y, z).translate(0, y / 2, 0), new THREE.MeshBasicMaterial({ visible: false })); o.position.set(p.x, p.y, p.z); o.userData.monument = id; land.add(o); return o; };
-    for (const h of this.hits) h.material.dispose(); this.hits = [box('farol', f, 6, 13, 8), box('guarda', c, 14, 7.5, 12), box('sino', s, 8, 11, 10)];
-    this.tags.farol.position.set(f.x, f.y + 14.4, f.z); this.tags.guarda.position.set(c.x, c.y + 9.4, c.z); this.tags.sino.position.set(s.x, s.y + 12.4, s.z);
+    for (const h of this.hits) h.material.dispose(); this.hits = [box('farol', f, 6, 13, 8), box('guarda', c, 14, 7.5, 12), box('igreja', s, 8, 11, 10)];
+    this.tags.farol.position.set(f.x, f.y + 14.4, f.z); this.tags.guarda.position.set(c.x, c.y + 9.4, c.z); this.tags.igreja.position.set(s.x, s.y + 12.4, s.z);
   }
 
-  // goal: { id, name } sugerido; waiting: quantos esperam por ti; armed: nomes com alarme posto
-  set({ goal = null, waiting = 0, armed = [] }) {
+  // goal: { id, name } sugerido; waiting: quantos esperam por ti; confessed: confissões por absolver
+  set({ goal = null, waiting = 0, confessed = 0 }) {
     const t = (o, name, sub) => { const [b, s] = o.element.children; if (b.textContent !== name) b.textContent = name; if (s.textContent !== sub) s.textContent = sub; };
-    this.goal = goal; this.waiting = waiting; this.armed = armed.length;
+    this.goal = goal; this.waiting = waiting; this.confessed = confessed;
     t(this.tags.farol, 'Farol', goal ? `começa por ${goal.name}` : 'por onde começo?');
     t(this.tags.guarda, 'Castelo', waiting ? `${waiting} à tua espera` : 'a guarda');
-    t(this.tags.sino, 'Igreja', armed.length === 1 ? `toca por ${armed[0]}` : armed.length ? `toca por ${armed.length} projetos` : 'o sino');
+    t(this.tags.igreja, 'Igreja', confessed ? `${confessed} por verificar` : 'o confessionário');
   }
   ring() { this.swing = RING_S; }
 
   // direção (à volta de y) do farol para o edifício sugerido; null se não houver
   get bearing() { const t = this.goal && this.w.towers.get(this.goal.id), f = this.w.farol; return t && f ? Math.atan2(f.z - t.pos.z, t.pos.x - f.x) : null; }
   viewOf(id) {
-    const w = this.w, p = { farol: w.farol, guarda: w.castelo, sino: w.igreja }[id]; if (!p) return null;
-    const [up, x, y, z] = { farol: [8.5, 21, 9, -20], guarda: [3, 14, 4.5, 15], sino: [6, -9, 6, 24] }[id], target = V(p.x, p.y + up, p.z); return { target, pos: target.clone().add(V(x, y, z)) };
+    const w = this.w, p = { farol: w.farol, guarda: w.castelo, igreja: w.igreja }[id]; if (!p) return null;
+    const [up, x, y, z] = { farol: [8.5, 21, 9, -20], guarda: [3, 14, 4.5, 15], igreja: [6, -9, 6, 24] }[id], target = V(p.x, p.y + up, p.z); return { target, pos: target.clone().add(V(x, y, z)) };
   }
 
   tick(dt) {
@@ -70,6 +73,6 @@ export class Monumentos {
     if (this.halo.visible) { this.halo.position.set(T.pos.x, T.pos.y + T.H * .8, T.pos.z); this.halo.scale.setScalar(8 + T.H * .7); this.halo.material.opacity = on * .75; }
     this.shut = ease(this.shut, this.waiting ? 1 : 0, dt * 2.2); this.grade.position.y = -.55 + (1 - this.shut) * GATE; this.flag.visible = this.waiting > 0; this.flag.rotation.y = calm ? 0 : Math.sin(t * 1.6) * .28;
     this.swing = Math.max(0, this.swing - dt); const k = Math.min(1, this.swing / 2.5); this.bell.rotation.z = calm ? 0 : Math.sin((RING_S - this.swing) * Math.PI / 1.35) * .42 * k;
-    this.lampada.visible = this.armed > 0 || this.swing > 0; this.lampada.scale.setScalar(this.swing > 0 ? 5.5 : 3.6); this.lampada.material.opacity = this.swing > 0 ? .8 : .45;
+    const n = Math.min(CANDLES, this.confessed); this.wax.count = this.flames.count = n; this.lampada.visible = n > 0; this.lampada.scale.setScalar(3 + n * .45); this.lampada.material.opacity = (.16 + n * .05) * (1.25 - Math.min(1, this.w.day)) * (calm ? 1 : 1 + Math.sin(t * 7) * .05 + Math.sin(t * 11.3) * .04);
   }
 }

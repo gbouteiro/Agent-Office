@@ -166,6 +166,47 @@ function closingQuestion(text) {
   const plain = last.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s>#*-]+/, '').replace(/[*`]+/g, '').replace(/\s+/g, ' ').trim();
   return /\?[\s_)"”»]*$/.test(plain) ? clip(plain, 300) : '';
 }
+// O que o Claude admite, na resposta final, que não testou ou não conseguiu confirmar: uma frase por confissão, sem formatação.
+// Só frases na primeira pessoa ou “falta testar”; o que está entre aspas ou em código é citação e não conta.
+const UNPROVEN = new RegExp([
+  /(?:^\W*|(?:fic(?:a|am|ou|aram)|está|estão|ainda) )por (?:testar|verificar|confirmar)(?![\p{L}])/, /(?<![\p{L}])não (?:o |a |os |as |lhe )?(?:testei|verifiquei|confirmei|experimentei)/, /(?<![\p{L}])não (?:consegui|pude|deu para|foi possível) (?:testar|verificar|confirmar|experimentar|ver|medir|correr)(?![\p{L}])/,
+  /(?<![\p{L}])não (?:foi|foram|ficou|ficaram|está|estão) (?:testad|verificad|confirmad)[oa]s?/, /(?<!o que (?:ainda )?|\p{L})falta(?:m|-te)? (?:só |ainda |apenas )?(?:testar|experimentar|verificar|confirmar)\p{L}*/, /(?<![\p{L}])só testei/, /(?<![\p{L}])sem (?:o |a |os |as )?testar/,
+  /\bnot (?:yet )?(?:been )?(?:tested|verified)\b/, /\buntested\b/, /(?:^|\b(?:I|we)(?:['’]ve)?\s+(?:\w+\s+)?)(?:couldn['’]t|could not|didn['’]t|did not|haven['’]t|have not|wasn['’]t able to|was not able to)(?: yet| actually| fully)? (?:test|verify|verified|tested|check|checked|confirm|confirmed|run)\b/,
+].map((x) => x.source).join('|'), 'iu');
+const plainText = (t) => t.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?/, '').replace(/^\[[ x]\]\s*/i, '').replace(/\*\*|__|`/g, '').replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|[.,;:!?]|$)/g, '$1').replace(/^\||\|$/g, '').replace(/\s*\|\s*/g, ', ').replace(/\s+/g, ' ').trim();
+function confessions(text) {
+  const lines = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), out = [], item = (l) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(l);
+  const head = (l) => /^\s*(?:#{1,6}\s|\*\*[^*]+\*\*\s*$)/.test(l), admits = (raw) => !/\?\W*$/.test(raw) && UNPROVEN.test(raw.replace(/`[^`]*`|"[^"]*"|“[^”]*”|«[^»]*»/g, ' '));
+  for (let i = 0; i < lines.length; i++) {
+    // um título que o diga vale como cabeçalho de lista, mesmo sem dois pontos
+    const title = head(lines[i]) ? lines[i].replace(/o que (?:ainda )?(?=falta)/i, '').replace(/:?(\**\s*)$/, ':$1') : lines[i];
+    for (const raw of title.split(/(?<=[.!?](?:\*\*)?)\s+(?=\*{0,2}[A-ZÁÉÍÓÚÂÊÔÃÕÇ])/)) {
+      if (!admits(raw)) continue; const s = plainText(raw);
+      if (!s.endsWith(':')) { out.push(s); continue; }
+      // cabeçalho de lista: o que interessa são os pontos
+      let j = i + 1; while (j < lines.length && !lines[j].trim()) j++;
+      const l = []; for (; j < lines.length && (item(lines[j]) || /^\s*$|^\s{2,}\S/.test(lines[j])); j++) if (/^ {0,1}\S/.test(lines[j]) && l.length < 4) l.push(`Por verificar: ${plainText(lines[j]).replace(/[;,]$/, '')}`);
+      if (l.length) { out.push(...l); i = j - 1; break; }
+      if (!head(lines[i]) && s.split(' ').length > 5) out.push(s);
+    }
+  }
+  return [...new Set(out)].filter((s) => s.length > 11).map((s) => clip(s, 200));
+}
+// a mesma confissão dita por outras palavras, mais tarde: fica só a mais recente
+const wordsOf = (t) => new Set(t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]{4,}/g) || []);
+function openConfessions(list, from) {
+  const seen = new Set(), out = [];
+  for (const s of list) {
+    const kept = [];
+    for (const c of [...s.confessions].reverse()) {
+      if (c.ts < from || seen.has(c.text)) continue; const w = wordsOf(c.text);
+      if (kept.some((k) => { const n = [...w].filter((x) => k.has(x)).length; return n && n / (w.size + k.size - n) >= .6; })) continue;
+      kept.push(w); seen.add(c.text); out.push({ id: shortHash(`${c.ts}:${c.text}`), ts: c.ts, text: c.text });
+    }
+  }
+  return out.sort((a, b) => b.ts - a.ts).slice(0, CONFESSIONS_MAX);
+}
+const CONFESSIONS_MAX = 30;
 // o que uma ferramenta à espera do utilizador quer saber
 const askOf = (name, input) => (name === 'AskUserQuestion' ? clip(input.questions?.[0]?.question, 300) : name === 'ExitPlanMode' ? 'Aprovas este plano?' : '');
 
@@ -183,6 +224,7 @@ async function parseSession(file) {
     branches: [],            // ramos por onde a sessão passou: { name, ts, last }
     mentions: new Set(),     // ficheiros que aparecem em comandos: serve só para os encontrar no arquivo, nunca sai do servidor
     background: [],          // comandos em segundo plano que ainda não acabaram: { label, ts }
+    confessions: [],         // o que o Claude disse que ficou por testar: { ts, text } (o confessionário da igreja)
     gate: [],                // ações que pararam à porta: { id, kind, what, cmd, ms, ts } (a guarda do castelo)
     checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
     sinceError: 0,           // ações bem-sucedidas desde o último erro
@@ -357,7 +399,7 @@ async function parseSession(file) {
       if (msg.stop_reason === 'end_turn') forgetErrors();
       if (!Array.isArray(msg.content)) continue;
       for (const c of msg.content) {
-        if (c.type === 'text' && c.text) { info.lastKind = 'text'; info.lastText = c.text; }
+        if (c.type === 'text' && c.text) { info.lastKind = 'text'; info.lastText = c.text; if (msg.stop_reason === 'end_turn' && !o.isSidechain && ts) info.confessions.push(...confessions(c.text).map((text) => ({ ts, text }))); }
         if (c.type !== 'tool_use' || !c.input) continue;
         info.diag.tools[c.name] = (info.diag.tools[c.name] || 0) + 1;
         // a lista de tarefas acompanha sempre outra chamada: não conta como ação nem como pendente
@@ -742,7 +784,6 @@ async function scanClaudeCode() {
         }
       }
     }
-    const turnEnded = !busy && !agents.length && latest.lastKind === 'text' && latest.lastStop === 'end_turn' && !latest.pending.length ? latest.lastTs : 0; // o sino da igreja
     if (agents.length) busy = true; // com subagentes a trabalhar o projeto não está à espera de ninguém
     if (!attention && !agents.length && latest.lastKind === 'text' && !latest.pending.length && now - latest.lastTs < 10 * 60_000) attention = 'reply';
     const actions = list.flatMap((s) => s.actions).sort((a, b) => b.ts - a.ts).slice(0, 8);
@@ -754,7 +795,7 @@ async function scanClaudeCode() {
     projects.push({
       agents: agents.slice(0, 6),
       resumed: resumedAt(latest),
-      asking, questions: openQuestions(list, now), memory: memoryOf(latest, compacts),
+      asking, questions: openQuestions(list, now), confessions: openConfessions(list, cutoff), memory: memoryOf(latest, compacts),
       background: background.sort((a, b) => a.ts - b.ts).slice(0, 6), branchMoved: await branchMoved(cwd, list, open, now),
       checks: { changed: changedSince(checks[0], list.flatMap((s) => s.touches)), running: running ? { kind: running.check.kind, ts: running.ts } : null, last: checks[0] || null, passed: ofToday.filter((c) => c.ok).length, failed: ofToday.filter((c) => c.ok === false).length, unknown: ofToday.filter((c) => c.ok === null).length },
       id: 'cc-' + shortHash(cwd), source: 'claude-code', name: baseName(cwd) || cwd, path: cwd,
@@ -766,7 +807,7 @@ async function scanClaudeCode() {
       tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
       lastAction: actions[0] || null, actions,
       topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
-      tokens, attention, attentionSince, subagents: agents.length, busy, turnEnded,
+      tokens, attention, attentionSince, subagents: agents.length, busy,
       // turno a meio sem nada pendente: o Claude devia estar a escrever (se parar aqui, encalhou)
       turnOpen: ['prompt', 'result'].includes(latest.lastKind) && !latest.pending.length && !agents.length,
       repeat: repeatedError(latest, now), completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
@@ -787,7 +828,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, turnEnded: extra.turnEnded || 0, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', background: extra.background || [], branchMoved: extra.branchMoved || null, asking: extra.asking || '', questions: extra.questions || [], memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
+    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', background: extra.background || [], branchMoved: extra.branchMoved || null, asking: extra.asking || '', questions: extra.questions || [], confessions: (extra.confessions || []).map(([h, text], i) => ({ id: `demo-${id}-${i}`, ts: now - h * 3600_000, text })), memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
     activeMinutes: 40 + parseInt(shortHash(id).slice(0, 4), 16) % 2600, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -796,7 +837,7 @@ function demoProjects() {
   const stage = c < .33 ? 0 : c < .66 ? 1 : 2;
   return [
     mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
-      { description: 'Loja online de exemplo em React', turnEnded: c > .92 ? now - (c - .92) * 90_000 : 0, branchMoved: stage === 2 ? { from: 'feat/carrinho', to: 'main', ts: now - 40_000, title: 'Carrinho de compras' } : null,
+      { confessions: [[3, 'Só testei o carrinho com o cartão de teste; falta experimentares com um pagamento a sério.'], [27, 'Não consegui ver a página de produto no Safari.']], description: 'Loja online de exemplo em React', branchMoved: stage === 2 ? { from: 'feat/carrinho', to: 'main', ts: now - 40_000, title: 'Carrinho de compras' } : null,
         checks: { changed: { n: 2, files: ['Cart.tsx', 'api.ts'] }, running: null, last: { kind: 'testes', ts: now - 35 * min, ok: true }, passed: 3, failed: 1, unknown: 0 },
         ...(stage === 0
           ? { actions: [{ kind: 'read', label: 'A ler Cart.tsx', file: 'Cart.tsx', ts: now - 5_000 }, { kind: 'search', label: 'A procurar no código', ts: now - 25_000 }, { kind: 'web', label: 'A pesquisar na web', ts: now - 50_000 }] }
@@ -804,7 +845,7 @@ function demoProjects() {
     mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
       { asking: 'O menu principal deve abrir com música ou em silêncio?', description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', attentionSince: now - 12 * min, background: [{ label: 'A correr npm run', ts: now - 190 * min }], commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
     mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
-      { description: 'API de reservas de salas', ago: 5 * day }),
+      { confessions: [[120, 'Não testei o que acontece quando duas pessoas reservam a mesma sala ao mesmo tempo.']], description: 'API de reservas de salas', ago: 5 * day }),
     mk('receitas', 'app-receitas', [T('Ecrã de receitas', 'completed'), T('Lista de compras', 'in_progress', 'A fazer a lista de compras'), T('Modo offline', 'pending')],
       { description: 'App de receitas em Flutter', ago: 12 * day }),
     mk('blog', 'blog-pessoal', [T('Tema', 'completed'), T('Primeiro artigo', 'in_progress', 'A escrever o primeiro artigo'), T('Domínio', 'pending')],
@@ -812,7 +853,7 @@ function demoProjects() {
     mk('ml', 'treino-modelo', [T('Recolher dados', 'completed'), T('Treinar', 'in_progress', 'A treinar o modelo'), T('Avaliar', 'pending')],
       { questions: [{ id: 'demo-ml', text: 'O treino acabou com 91% de acerto. Queres que experimente com mais imagens ou passo já à avaliação?', ts: now - 6 * 3600_000, title: 'Treinar o classificador' }], description: 'Classificador de imagens em PyTorch', ago: 6 * 3600_000 }),
     mk('portfolio', 'site-portfolio', [T('Página inicial', 'completed'), T('Projetos', 'completed'), T('Publicar', 'completed')],
-      { description: 'Site pessoal com os projetos', ago: 9 * day }),
+      { confessions: [[216, 'Falta confirmares o formulário de contacto no telemóvel.']], description: 'Site pessoal com os projetos', ago: 9 * day }),
     mk('tese', 'relatorio-final', [T('Introdução', 'completed'), T('Estado da arte', 'in_progress', 'A rever o estado da arte'), T('Metodologia', 'pending'), T('Resultados', 'pending')],
       { questions: [{ id: 'demo-tese', text: 'Posso juntar as secções 2.1 e 2.2 numa só?', ts: now - 5 * 3600_000, title: 'Estado da arte' }], description: 'Relatório académico em LaTeX', ago: 5 * 3600_000 }),
     mk('bot', 'bot-discord', [], { description: 'Bot de Discord para um servidor de amigos', ago: 3 * day, prompt: 'Explica-me como funcionam os slash commands' }),
@@ -1291,7 +1332,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.turnEnded, p.note]), q: st.guard, r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.confessions, p.note]), q: st.guard, r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
