@@ -128,7 +128,7 @@ function house(B, N, s, rand) {
 }
 
 export function buildHouses(w, rand) {
-  const B = new Builder(), N = new Builder(), trees = [], lamps = [], sq = w.praca = { x: w.cx + 16, w: 30, z1: w.riverZ + 19 }, hills = hillsOf(w);
+  const B = new Builder(), N = new Builder(), M = new Builder(), trees = [], lamps = [], sq = w.praca = { x: w.cx + 16, w: 30, z1: w.riverZ + 19 }, hills = hillsOf(w);
   const pick = (a) => a[Math.floor(rand() * a.length)];
   const free = (x, z) => z > w.riverZ + 5 && !(Math.abs(x - sq.x) < sq.w / 2 + 1.5 && z < sq.z1 + 2) && !(Math.abs(x - (w.cx - 34)) < 3 && z < w.riverZ + 15) && Math.hypot(x - hills[0][0], z - hills[0][1]) > 9.5 && Math.hypot(x - hills[1][0], z - hills[1][1]) > 7;
   for (let j = 0; j < 12; j++) {
@@ -146,10 +146,10 @@ export function buildHouses(w, rand) {
   }
   // povoação do outro lado do rio
   for (let i = 0; i < 80; i++) { const x = w.cx - 110 + i * 2.7 + rand(), z = w.riverZ - 49 - rand() * 9; if (Math.abs(x - (w.cx - 34)) > 3 && Math.abs(x - (w.cx + 84)) > 4) house(B, N, { x, z, y: VALLEY, ry: rand() * .4 - .2, w: 2 + rand(), d: 2.4, n: 1 + Math.floor(rand() * 3), wall: pick(WALLS), up: CELL.simples, roof: pick(TILE), hip: rand() < .5 }, rand); }
-  castle(B, hills[0], groundY(w, hills[0][0], hills[0][1]) - .5, trees, w);
-  church(B, hills[1], groundY(w, hills[1][0], hills[1][1]) - .4);
-  square(B, N, sq, w, lamps);
-  return { houses: B.build(), lit: N.build(), trees, lamps };
+  castle(M, hills[0], groundY(w, hills[0][0], hills[0][1]) - .5, trees, w);
+  church(M, hills[1], groundY(w, hills[1][0], hills[1][1]) - .4);
+  square(M, N, sq, w, lamps); riverTower(M, w);
+  return { houses: B.build(), monuments: M.build(), lit: N.build(), trees, lamps };
 }
 
 function castle(B, [x, z], y, trees, w) {
@@ -163,6 +163,17 @@ function castle(B, [x, z], y, trees, w) {
   B.box(2.4, 5.2, 2.4, '#e4d3ad', -.6, 0, -.4, CELL.liso, .85); for (const s of [-1, 1]) { merlons(-1.8, -.4 + s * 1.2, .6, -.4 + s * 1.2, 5.2, .28); merlons(-.6 + s * 1.2, -1.6, -.6 + s * 1.2, .8, 5.2, .28); }
   B.box(.08, 2, .08, WHITE, -.6, 5.2, -.4); B.box(1, .55, .04, '#2f7a4f', -.08, 6.6, -.4); B.box(.6, .55, .05, '#c9392c', .2, 6.6, -.4);
   for (let i = 0; i < 22; i++) { const a = i * 2.4, r = i % 3 ? 7.6 + (i % 4) * .5 : 3.6, X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; trees.push(V(X, groundY(w, X, Z) - .1, Z)); }
+}
+
+// torre branca à beira do rio, com guaritas nos cantos e um baluarte à frente
+function riverTower(B, w) {
+  const p = w.farol = V(w.cx + 52, VALLEY, w.riverZ - 4.5), c = '#f3ead6', turret = (x, z, y, s) => { B.geo(new THREE.CylinderGeometry(s, s * .8, s * 2.6, 8), c, x, y + s * 1.3, z); B.geo(new THREE.SphereGeometry(s * 1.12, 8, 5, 0, 6.2832, 0, 1.5708), LIME, x, y + s * 2.6, z); };
+  const merlons = (W, D, y, z0) => { for (const s of [-1, 1]) { for (let x = -W / 2 + .2; x < W / 2; x += .55) B.box(.3, .34, .16, c, x, y, z0 + s * D / 2); for (let z = -D / 2 + .3; z < D / 2; z += .55) B.box(.16, .34, .3, c, s * W / 2, y, z0 + z); } };
+  B.place(p.x, p.y, p.z, .12); B.box(5.4, 2.6, 6.4, c, 0, -.9, -1.4, CELL.liso, .8); merlons(5.4, 6.4, 1.7, -1.4); B.box(5.6, .14, 6.6, STONE, 0, 1.35, -1.4);
+  B.box(3, 6.4, 3, c, 0, 1.6, .2, CELL.liso, .9); B.box(3.3, .2, 3.3, STONE, 0, 5.6, .2); merlons(3.1, 3.1, 8, .2); B.box(1.9, 1.4, 1.9, c, 0, 8, .2); merlons(1.9, 1.9, 9.4, .2);
+  for (const x of [-1, 1]) { for (const z of [-1, 1]) turret(x * 1.5, .2 + z * 1.5, 7, .34); turret(x * 2.7, -4.6, 1.3, .42); }
+  B.box(2, .9, .4, LIME, 0, 3.7, -1.45); for (const x of [-.65, 0, .65]) B.box(.36, .7, .05, '#4d5c6e', x, 3.85, -1.67); for (const y of [2.4, 6.2]) for (const s of [-1, 1]) B.box(.4, .8, .05, '#4d5c6e', 0, y, .2 + s * 1.52);
+  B.box(1.4, .14, 6, '#a5713f', 0, .1, 4.2);
 }
 
 function church(B, [x, z], y) {
@@ -285,7 +296,16 @@ export const GEO = {
     for (const s of [-1, 1]) B.box(.05, .12, .2, '#fff3c4', s * (L / 2 + .02), .34, 0); if (L > 2) B.beam(V(-.2, 1.29, 0), V(.55, 1.85, 0), .04, '#3d4250'); return B.build();
   },
   veleiro() { const B = new Builder(); B.box(.5, .24, 1.7, WHITE, 0, 0, 0); B.face([[-.25, .24, .85], [0, .24, 1.3], [0, 0, 1.2], [-.25, 0, .85]].reverse(), WHITE); B.face([[.25, .24, .85], [0, .24, 1.3], [0, 0, 1.2], [.25, 0, .85]], WHITE); B.box(.05, 2.7, .05, '#8a6a4e', 0, .2, .15); for (const s of [1, -1]) { const a = [[.01 * s, .5, .1], [.01 * s, .5, -.95], [.01 * s, 2.75, .1]], b = [[.01 * s, .45, 1.1], [.01 * s, .45, .22], [.01 * s, 2.3, .2]]; B.face(s > 0 ? a : a.reverse(), '#ffffff'); B.face(s > 0 ? b : b.reverse(), '#f6bd36'); } return B.build(); },
+  palmeira() { const B = new Builder(); for (let i = 0; i < 4; i++) B.geo(new THREE.CylinderGeometry(.075, .1, .62, 6), '#b08a62', Math.sin(i * .5) * .07, .3 + i * .58, 0); for (let i = 0; i < 9; i++) { const a = i / 9 * 6.2832, c = Math.cos(a), s = Math.sin(a), at = (r, y, k = 0) => [c * r - s * k, y, s * r + c * k]; for (const f of [[at(0, 2.45), at(.62, 2.62, -.15), at(.62, 2.62, .15)], [at(.62, 2.62, -.15), at(1.2, 2.2), at(.62, 2.62, .15)]]) { B.face(f, '#ffffff'); B.face([...f].reverse(), '#e4e4e4'); } } return B.build(); },
+  // balão de ar quente: gomos em duas cores com uma faixa, e o cesto
+  balao(c1, c2, band) {
+    const B = new Builder(), P = [[.42, 1.3], [1.02, 2.15], [1.5, 3.1], [1.62, 3.95], [1.4, 4.8], [.82, 5.42], [0, 5.65]], n = 16, at = (k, i) => { const a = i / n * 6.2832; return [Math.sin(a) * P[k][0], P[k][1], Math.cos(a) * P[k][0]]; };
+    for (let i = 0; i < n; i++) for (let k = 0; k < P.length - 1; k++) { const c = k === 2 ? ((i % 2) ? band : LIME) : i % 2 ? c1 : c2; B.face(k === P.length - 2 ? [at(k, i), at(k, i + 1), at(k + 1, i)] : [at(k, i), at(k, i + 1), at(k + 1, i + 1), at(k + 1, i)], c); }
+    B.box(.56, .42, .56, '#a5713f', 0, 0, 0); B.box(.62, .07, .62, '#7a5230', 0, .4, 0); for (const x of [-1, 1]) for (const z of [-1, 1]) B.beam(V(x * .26, .44, z * .26), V(x * .3, 1.32, z * .3), .03, '#6b5a48'); return B.build();
+  },
+  velas() { const B = new Builder(); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2, c = Math.cos(a), s = Math.sin(a), at = (r, k) => [c * r - s * k, s * r + c * k, 0], f = [at(.3, 0), at(2.1, 0), at(2.1, .62)]; B.face(f, WHITE); B.face([...f].reverse(), WHITE); B.beam(V(0, 0, 0), V(c * 2.3, s * 2.3, 0), .06, '#7a5230'); } return B.build(); },
+  moinho() { const B = new Builder(); B.geo(new THREE.CylinderGeometry(.85, 1.1, 2.6, 12), LIME, 0, 1.3, 0); B.geo(new THREE.CylinderGeometry(1.12, 1.14, .34, 12), '#3f69b8', 0, .17, 0); B.geo(new THREE.ConeGeometry(1.02, .95, 12), '#8f4a34', 0, 3.05, 0); B.box(.42, .8, .08, '#3f69b8', 0, .3, 1.06); return B.build(); },
   golfinho() { const B = new Builder(), c = '#6f8aa3'; B.geo(new THREE.SphereGeometry(.34, 10, 8).scale(.75, .8, 2.5), c); B.geo(new THREE.SphereGeometry(.28, 10, 8).scale(.7, .6, 2.3), '#dfe9ef', 0, -.1, .06); B.geo(new THREE.ConeGeometry(.1, .4, 6).rotateX(Math.PI / 2), c, 0, -.04, 1); B.geo(new THREE.ConeGeometry(.13, .4, 4).rotateX(-.6), c, 0, .36, -.1); for (const s of [-1, 1]) B.geo(new THREE.ConeGeometry(.13, .5, 4).scale(1, 1, .3).rotateZ(-s * 1.3).rotateY(s * .5), c, s * .22, 0, -.95); return B.build(); },
   cacilheiro() { const B = new Builder(); B.box(1.5, .5, 4.6, '#e4682f', 0, 0, 0); B.box(1.55, .12, 4.7, WHITE, 0, .5, 0); B.box(1.3, .6, 3.7, WHITE, 0, .62, 0); for (const s of [-1, 1]) B.box(.02, .26, 3.3, '#4d6378', s * .66, .82, 0); B.box(1, .5, 1.5, WHITE, 0, 1.22, .5); B.box(1.02, .22, 1.3, '#4d6378', 0, 1.4, .55); B.geo(new THREE.CylinderGeometry(.16, .18, .7, 8), '#e4682f', 0, 1.55, -.75); return B.build(); },
 };
-export const materials = (w) => ({ base: w.mat('#ffffff', { map: atlasTex() }), night: new THREE.MeshBasicMaterial({ map: (night ||= drawNight()), transparent: true, depthWrite: false }), water: w.mat('#7fbcd6', { map: (water ||= drawWater()) }) });
+export const materials = (w) => ({ base: w.mat('#ffffff', { map: atlasTex() }), lit: w.mat('#ffffff', { map: atlasTex() }, .62), night: new THREE.MeshBasicMaterial({ map: (night ||= drawNight()), transparent: true, depthWrite: false }), water: w.mat('#7fbcd6', { map: (water ||= drawWater()) }) });

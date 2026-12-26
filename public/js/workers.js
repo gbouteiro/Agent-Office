@@ -342,6 +342,7 @@ export class Worker {
     else if (this.spot?.kind === 'ginasio' && p.checks?.last) { const c = p.checks.last; b = c.ok === null ? ['check', `🏋 ${c.kind}: acabou`] : c.ok ? ['pass', `✓ ${c.kind}: passou`] : ['err', `✗ ${c.kind}: falhou`]; }
     else if (this.spot?.kind === 'arquivo' && p.resumed) b = ['check', `📁 Retomou a conversa de ${new Date(p.resumed.from).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' })}`];
     else if (p.lastError) b = ['err', `! Erro em ${p.lastError.tool}`];
+    else if (p.questions?.length) { const q = p.questions[0].text; b = ['reply', `💬 ${q.length > 46 ? q.slice(0, 44).trim() + '…?' : q}`]; }
     else if (p.attention === 'reply') b = ['reply', '💬 À tua espera'];
     else if (p.stale) { const d = Math.floor((Date.now() - p.lastActivity) / 86400_000); b = ['stale', `💤 Parado há ${d} dias`]; }
     else if (days !== null && days <= 3 && p.status !== 'done') b = ['due', days < 0 ? '⏰ Prazo passou' : days === 0 ? '⏰ Prazo é hoje' : `⏰ Faltam ${days} dia${days > 1 ? 's' : ''}`];
