@@ -2,7 +2,7 @@
 <html lang="pt-PT">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Escritório Claude</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><rect width='40' height='40' fill='%23f7fafd'/><g fill='%232450a4'><path d='M0 0h14A14 14 0 0 1 0 14Z'/><path d='M40 0v14A14 14 0 0 1 26 0Z'/><path d='M40 40H26a14 14 0 0 1 14-14Z'/><path d='M0 40V26a14 14 0 0 1 14 14Z'/><path d='M20 7l4 9 9 4-9 4-4 9-4-9-9-4 9-4Z'/></g><circle cx='20' cy='20' r='4' fill='%23f3b52e'/></svg>" />
   <link rel="stylesheet" href="/css/app.css" />
@@ -250,7 +250,7 @@
     <div class="rp-days"><button class="btn small" type="button" data-day="yesterday" aria-pressed="false">Ontem</button><button class="btn small" type="button" data-day="today" aria-pressed="false">Hoje</button></div>
     <button class="btn primary" id="rp-close" type="button">Voltar ao presente</button>
   </section>
-  <div class="walk-hud" id="walk-hud" hidden><i aria-hidden="true"></i><p id="walk-hint" role="status"></p><button class="btn" id="walk-exit" type="button">Sair do passeio</button></div>
+  <div class="walk-hud" id="walk-hud" hidden><i aria-hidden="true"></i><p id="walk-hint" role="status"></p><div class="walk-stick" id="walk-stick" aria-hidden="true"><b></b></div><button class="btn primary" id="walk-talk" type="button" disabled>Falar</button><button class="btn" id="walk-exit" type="button">Sair do passeio</button></div>
   <div class="cinema-cap" id="cinema-cap" hidden><b></b><span></span></div>
   <div class="toast" id="toast" role="status"></div>
   <div class="loading" id="loading"><div class="loader"></div><p>A montar as secretárias…</p></div>

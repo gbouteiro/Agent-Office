@@ -48,8 +48,8 @@ export function createPlan({ office, people, camera, controls, walking, goRoom, 
   const setOver = (o) => { if (o?.room === over?.room && o?.person?.id === over?.person?.id) return; over = o; describe(); draw(); };
   const setOpen = (v) => { if (open === v) return; open = v; el.classList.toggle('open', v); if (!v) { over = null; describe(); } draw(); };
   const point = (e) => { const r = cv.getBoundingClientRect(), k = W / r.width; return new THREE.Vector3(((e.clientX - r.left) * k - PAD) / view.s + view.b.xMin, 0, ((e.clientY - r.top) * k - PAD) / view.s + view.b.zMin); };
-  const find = (p) => {
-    const near = people().map((q) => ({ q, d: Math.hypot(q.pos.x - p.x, q.pos.z - p.z) * view.s })).sort((a, b) => a.d - b.d)[0]; if (near && near.d < 10) return { person: near.q };
+  const find = (p, reach = 10) => {
+    const near = people().map((q) => ({ q, d: Math.hypot(q.pos.x - p.x, q.pos.z - p.z) * view.s })).sort((a, b) => a.d - b.d)[0]; if (near && near.d < reach) return { person: near.q };
     const room = office.roomAt(p); return room ? { room } : null;
   };
   const go = (o, p) => { if (o?.person) goPerson(o.person.id); else if (o?.room) goRoom(o.room); else if (p) goPoint(p); };
@@ -65,8 +65,12 @@ export function createPlan({ office, people, camera, controls, walking, goRoom, 
     if (drag) { if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 5) { drag.moved = true; setOver(null); } if (drag.moved) goPoint(p); return; }
     setOver(find(p));
   });
-  cv.addEventListener('pointerup', () => { if (drag && !drag.moved) go(find(at), at); drag = null; if (!el.matches(':hover')) setOpen(false); });
-  cv.addEventListener('pointercancel', () => { drag = null; });
+  cv.addEventListener('pointerup', (e) => {
+    if (touch) { touch = false; return; } // foi o toque que a abriu: fica aberta
+    const finger = e.pointerType !== 'mouse', picked = drag && !drag.moved; if (picked) go(find(at, finger ? 16 : 10), at); drag = null;
+    if (finger ? picked : !el.matches(':hover')) setOpen(false);
+  });
+  cv.addEventListener('pointercancel', () => { drag = null; touch = false; });
   addEventListener('pointerdown', (e) => { if (open && !el.contains(e.target)) setOpen(false); });
   // teclado: as setas percorrem as salas, Enter vai até lá
   cv.addEventListener('focus', () => { if (cv.matches(':focus-visible')) setOpen(true); }); cv.addEventListener('blur', () => { if (!el.matches(':hover')) setOpen(false); });

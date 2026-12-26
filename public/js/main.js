@@ -42,8 +42,9 @@ function ago(ts) {
 
 // ------------------------------------------------------------------ cena
 const stage = $('#stage');
+const coarse = matchMedia('(pointer: coarse)').matches; // telemóvel ou tablet: menos píxeis e sombras mais leves
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
@@ -58,6 +59,14 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#2a2622');
 scene.fog = new THREE.Fog('#2a2622', 42, 85);
 const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, .2, 700);
+// ao alto, um ângulo mais aberto e o centro fora da lista da equipa (em baixo no telemóvel, à esquerda no tablet)
+const LIST_W = 254, phone = () => innerWidth <= 760;
+const setLens = () => {
+  camera.aspect = innerWidth / innerHeight; camera.fov = camera.aspect < 1 ? 50 : 36;
+  if (camera.aspect < 1) camera.setViewOffset(innerWidth, innerHeight, phone() ? 0 : -LIST_W / 2, phone() ? innerHeight * .13 : 0, innerWidth, innerHeight); else camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+};
+setLens();
 camera.position.set(9, 11.5, 15);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = .08;
@@ -69,7 +78,7 @@ const hemi = new THREE.HemisphereLight('#fff1dc', '#5a4636', 1.2);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight('#ffe2bd', 2.3);
 sun.position.set(-8, 14, 9); sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0004; sun.shadow.normalBias = .02;
+sun.shadow.mapSize.setScalar(coarse ? 1024 : 2048); sun.shadow.bias = -.0004; sun.shadow.normalBias = .02;
 scene.add(sun, sun.target);
 const fill = new THREE.DirectionalLight('#b8c8ff', .5); fill.position.set(10, 6, -6); scene.add(fill);
 
@@ -121,6 +130,13 @@ function look(p) {
 const visibleProjects = () => state ? state.projects.filter((p) => !p.hidden && !p.short) : [];
 const evenUp = (n) => Math.ceil(n / 2) * 2;
 
+// distância a que o escritório cabe à largura; deitado, chega a de sempre
+function overviewDist(target, dir) {
+  const b = office.bounds, base = Math.max(b.xMax - b.xMin, b.zMax - b.zMin) * 1.05 + 5; if (camera.aspect >= 1) { controls.maxDistance = 80; return base; }
+  const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect * (phone() ? 1 : 1 - LIST_W / innerWidth), c = new THREE.Vector3();
+  const d = Math.max(base, ...[b.xMin, b.xMax].flatMap((x) => [b.zMin, b.zMax].map((z) => { c.set(x, 0, z).sub(target); return Math.abs(c.dot(right)) / t + c.dot(dir); }))) * 1.03;
+  controls.maxDistance = Math.max(80, d); return d;
+}
 function fitShadowAndCamera(first) {
   const b = office.bounds;
   const cx = (b.xMin + b.xMax) / 2, cz = (b.zMin + b.zMax) / 2;
@@ -132,6 +148,7 @@ function fitShadowAndCamera(first) {
     controls.target.set(cx - 1.4, 0, cz + .4);
     const dist = span * 1.05 + 5;
     camera.position.set(cx + dist * .42, dist * .72, cz + dist * .78);
+    if (camera.aspect < 1) { const dir = camera.position.clone().sub(controls.target).normalize(); camera.position.copy(controls.target).addScaledVector(dir, overviewDist(controls.target, dir)); }
   }
 }
 
@@ -600,7 +617,7 @@ function flyToCity() {
 function flyToOverview() {
   const b = office.bounds; camPos = null;
   camGoal = new THREE.Vector3((b.xMin + b.xMax) / 2 - 1.4, 0, (b.zMin + b.zMax) / 2 + .4);
-  camDist = Math.max(b.xMax - b.xMin, b.zMax - b.zMin) * 1.05 + 5;
+  camDist = overviewDist(camGoal, camera.position.clone().sub(controls.target).normalize());
 }
 
 // planta do canto: clicar numa sala ou numa pessoa leva a câmara até lá
@@ -937,7 +954,7 @@ function roomCount(r) { const n = [...workers.values()].filter((w) => office.roo
 const talk = createTalk({ workers: () => [...workers.values()], near: (p) => p.distanceTo(camera.position), weather: () => weather.kind, quiet: () => replay.on || document.hidden || state?.settings.showLabels === false || !!focusId });
 const radio = createRadio({ mood: () => { const v = visibleProjects(); return { working: v.filter((p) => p.status === 'working').length, sad: v.some((p) => p.lastError || p.stuck) }; } });
 function toggleRadio() { const on = radio.toggle(); $('#mm-radio').setAttribute('aria-pressed', String(on)); toast(on ? 'Rádio ligada. Quanto mais gente a trabalhar, mais instrumentos.' : 'Rádio desligada'); }
-const walk = createWalk({ scene, camera, canvas: renderer.domElement, office, talk, workers: () => [...workers.values()], onToggle: (on) => { controls.enabled = !on; if (on) { closeDrawer(); camGoal = camDist = camPos = null; } } });
+const walk = createWalk({ scene, camera, canvas: renderer.domElement, office, talk, workers: () => [...workers.values()], onToggle: (on) => { controls.enabled = !on; if (on) { camera.clearViewOffset(); closeDrawer(); camGoal = camDist = camPos = null; } else setLens(); } });
 const replay = createReplay({
   live: () => liveState, toast,
   apply: (st) => { applyState(st); },
@@ -1035,7 +1052,18 @@ sf.addEventListener('submit', async (e) => {
 // ------------------------------------------------- picking e arrastar
 const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
 const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const HOLD_MS = 350; // com o dedo, só se pega em alguém depois de o segurar
 let downAt = null, dragging = null, dropTarget = null;
+const endHold = () => { clearTimeout(dragging?.timer); dragging = null; };
+const startDrag = () => {
+  if (!dragging) return; if (walk.on || replay.on) return endHold();
+  dragging.started = true; controls.enabled = false; document.body.classList.add('dragging');
+  const w = workers.get(dragging.id); if (w) { w.path = []; w.mode = 'stand'; w.applyPose(); if (dragging.touch) { w.group.position.y = .25; navigator.vibrate?.(15); } }
+};
+const dropWorker = (d) => {
+  controls.enabled = true; document.body.classList.remove('dragging'); dropTarget?.ring.scale.setScalar(1); dropTarget = null;
+  const w = workers.get(d.id); if (w) w.group.position.y = 0; return w;
+};
 const setNdc = (e) => { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); };
 const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) => w.opacity >= 1).map((w) => w.hit), false)[0];
 
@@ -1048,20 +1076,21 @@ const hitCat = () => cat.group.visible && ray.intersectObject(cat.hit, false).le
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (walk.on) return;
+  if (!e.isPrimary) { if (!dragging?.started) { endHold(); downAt = null; } return; } // segundo dedo: é a câmara
   downAt = [e.clientX, e.clientY];
   setNdc(e);
   const h = hitWorker();
-  if (h && e.button === 0 && !replay.on) { dragging = { id: h.object.userData.workerId, started: false }; }
+  if (h && e.button === 0 && !replay.on) { dragging = { id: h.object.userData.workerId, started: false }; if (e.pointerType === 'touch') { dragging.touch = true; dragging.timer = setTimeout(startDrag, HOLD_MS); } }
 });
 addEventListener('pointermove', (e) => {
-  if (walk.on) return;
+  if (walk.on || !e.isPrimary) return;
   setNdc(e);
   if (dragging && downAt) {
-    if (!dragging.started && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 7) {
-      dragging.started = true; controls.enabled = false; document.body.classList.add('dragging');
-      const w = workers.get(dragging.id); if (w) { w.path = []; w.mode = 'stand'; w.applyPose(); }
+    if (!dragging.moved && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 7) {
+      if (dragging.touch && !dragging.started) { endHold(); return; } // mexeu logo: é a câmara que anda
+      dragging.moved = true; if (!dragging.started) startDrag();
     }
-    if (dragging.started) {
+    if (dragging.moved) {
       const pt = new THREE.Vector3(); if (!ray.ray.intersectPlane(floorPlane, pt)) return;
       const w = workers.get(dragging.id); if (w) { w.group.position.set(pt.x, .25, pt.z); }
       const st = office.stationNear(pt);
@@ -1072,12 +1101,15 @@ addEventListener('pointermove', (e) => {
   }
   if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitBlimp() || hitGull() || hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
 });
+// o browser ficou com o gesto: volta tudo ao sítio, sem gravar
+addEventListener('pointercancel', (e) => { if (!e.isPrimary) return; const d = dragging; endHold(); downAt = null; if (d?.started) dropWorker(d)?.teleport(); });
+renderer.domElement.addEventListener('contextmenu', (e) => { if (dragging) e.preventDefault(); });
 addEventListener('pointerup', async (e) => {
-  const d = dragging; dragging = null;
+  if (!e.isPrimary) return;
+  const d = dragging; endHold();
   if (d?.started) {
-    controls.enabled = true; document.body.classList.remove('dragging');
-    const w = workers.get(d.id); if (w) w.group.position.y = 0;
-    const target = dropTarget; dropTarget?.ring.scale.setScalar(1); dropTarget = null;
+    const target = dropTarget, w = dropWorker(d);
+    if (!d.moved) { downAt = null; w?.teleport(); select(d.id, false); return; } // toque demorado sem arrastar
     if (target && w && seatOf.has(d.id)) {
       const mine = seatOf.get(d.id);
       const other = [...seatOf].find(([id, v]) => id !== d.id && v.zone === target.zone && v.seat === target.seat)?.[0];
@@ -1085,10 +1117,10 @@ addEventListener('pointerup', async (e) => {
       if (other) changes.push({ id: other, zone: mine.zone, seat: mine.seat });
       for (const c of changes) { seatOf.set(c.id, { zone: c.zone, seat: c.seat }); const p = state.projects.find((x) => x.id === c.id); if (p) { p.zone = c.zone; p.seat = c.seat; } }
       w.placed = false;
-      await applyState(state);
+      await applyState(state); if (!w.placed) w.teleport(); // o destino não mudou (está noutra sala): volta para lá
       api('PUT', '/api/seats', { seats: changes }).catch((err) => toast(err.message));
       toast(other ? 'Trocaram de secretária' : target.zone ? `Mudou para a zona “${target.zone}”` : 'Mudou de secretária');
-    } else if (w) { w.placed = false; applyState(state); }
+    } else w?.teleport();
     downAt = null; return;
   }
   if (!downAt || e.target !== renderer.domElement || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) { downAt = null; return; }
@@ -1114,7 +1146,7 @@ addEventListener('pointerup', async (e) => {
 });
 
 addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  if (walk.on) { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); } else setLens();
   renderer.setSize(innerWidth, innerHeight); labelRenderer.setSize(innerWidth, innerHeight);
 });
 

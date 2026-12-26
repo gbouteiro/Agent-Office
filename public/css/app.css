@@ -451,3 +451,60 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
 .perguntas { width: min(680px, 95vw); } .perguntas ul { list-style: none; margin: 0 0 14px; padding: 0; }
 .perguntas li { padding: 14px 0; border-top: 1px solid var(--line, #dde3ea); } .perguntas li:first-child { border-top: 0; padding-top: 0; }
 .perguntas .q { margin: 0 0 6px; font-size: 16px; line-height: 1.45; font-weight: 600; overflow-wrap: anywhere; } .perguntas .from { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); } .perguntas li div { display: flex; gap: 8px; }
+
+/* telemóvel e tablet */
+:root { --st: env(safe-area-inset-top, 0px); --sr: env(safe-area-inset-right, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); }
+/* recortes do ecrã: as margens empurram o que está fixo às bordas */
+.topbar, .roster, .drawer, .minimap, .dock, .replay, .toast, .walk-hud, .cinema-cap { margin: var(--st) var(--sr) var(--sb) var(--sl); }
+.drawer:not(.open) { transform: translateX(calc(100% + 30px + var(--sr))); }
+#stage { touch-action: none; } /* dois dedos aproximam a cena, não a página */
+.d-note small { font-size: 12px; }
+.chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* diálogos compridos: o título e o × ficam sempre à vista */
+.dialog.wide, .journal { padding-top: 0; }
+.dialog.wide > header, .journal > header { position: sticky; top: 0; z-index: 2; background: var(--paper); }
+.dialog.wide > header { padding: 20px 34px 10px 0; margin-bottom: 2px; } .dialog.wide > header .close { right: -12px; }
+.journal > header { padding-top: 26px; background: #fff; } .journal > header .close { right: -18px; }
+.dialog.wide { max-height: 90dvh; } .journal { max-height: 88dvh; }
+.set-body { max-height: min(66vh, 640px, 100vh - 190px); max-height: min(66dvh, 640px, 100dvh - 190px); }
+
+/* barra: os resumos também estão na pesquisa; assim as Definições nunca saem do ecrã */
+@media (max-width: 1100px) { .topbar { gap: 8px; } .views, .brand h1 { display: none; } }
+@media (max-width: 760px) {
+  .topbar { gap: 4px; overflow: visible; } #btn-sound, #btn-ambient { order: 0; }
+  .roster { height: 38dvh; } .drawer { top: 26dvh; } .minimap, .dock { bottom: calc(38dvh + 26px); }
+}
+/* sem largura para tudo, os avisos descem para uma linha própria */
+@media (max-width: 560px) {
+  .brand { display: none; } .actions { flex: 1; justify-content: flex-end; }
+  .waiting, .asked { position: absolute; top: calc(100% + 8px); margin: 0; box-shadow: var(--shadow); } .waiting { left: 0; } .asked { right: 0; }
+}
+
+/* ao baixo: a gaveta desliza inteira, com o × preso ao canto */
+@media (max-height: 560px) {
+  .drawer { overflow-y: auto; overscroll-behavior: contain; } .drawer > * { flex: none; } .drawer .tab-body { overflow: visible; }
+  .drawer > .close { position: sticky; top: 6px; align-self: flex-end; margin: 6px 6px -50px; height: 44px; z-index: 2; background: var(--paper); }
+  .journal h2 { font-size: 28px; } .journal > header { padding: 14px 0 8px; margin-bottom: 12px; } .dialog.wide > header { padding-top: 12px; }
+}
+@media (max-width: 760px), (max-height: 560px) { .replaying .roster { visibility: hidden; } }
+
+/* dedo em vez de rato: alvos de 44 px e letra de 16 px nos campos (com menos, o iOS aproxima a página) */
+.walk-stick, #walk-talk { display: none; }
+@media (pointer: coarse) {
+  input:not([type=checkbox], [type=range], [type=color], [type=file]), select, textarea, .d-note textarea { font-size: 16px !important; }
+  .btn, .waiting, .asked, .sync-state, .dialog select, .dialog input:not([type=checkbox]), .tabs button, .chips button, .linkish, .cal button, .energia button, .card-act.show { min-height: 44px; } .btn.icon { min-width: 44px; } .btn.icon.pomo { min-width: 44px; } .search { height: 44px; min-width: 44px; justify-content: center; }
+  .energia button { min-width: 44px; text-align: left; }
+  .close { width: 44px; height: 44px; top: 7px; right: 7px; } .dialog.wide > header .close { right: -17px; } .journal > header .close { right: -23px; }
+  .dock-toggle { height: 44px; }
+  .dialog .check, .toggle-hidden, .set-body summary { min-height: 44px; } .dialog .check { align-items: center; } .set-body summary { line-height: 44px; } .toggle-hidden input { width: 20px; height: 20px; }
+  .card-act.rm { top: 0; right: 0; width: 44px; height: 44px; padding: 0; border: 0; background: none; } .card:not(.is-hidden) .card-top, .card:not(.is-hidden) .doing { padding-right: 34px; }
+  .due-list li { grid-template-columns: minmax(0, 1fr) 156px; }
+
+  .walk-stick { display: block; position: absolute; left: 20px; bottom: 24px; width: 128px; height: 128px; border-radius: 50%; background: rgba(20, 38, 79, .38); border: 2px solid rgba(255, 255, 255, .55); pointer-events: auto; touch-action: none; }
+  .walk-stick b { position: absolute; inset: 36px; border-radius: 50%; background: var(--paper); box-shadow: var(--shadow); pointer-events: none; }
+  #walk-talk { display: block; top: auto; right: 20px; bottom: 60px; min-width: 96px; min-height: 56px; font-size: 16px; } #walk-talk:disabled { opacity: .45; }
+  .walk-hud p { width: max-content; max-width: calc(100% - 28px); white-space: normal; text-align: center; }
+  .walking .label { pointer-events: none; } .walking .minimap { top: 20px; bottom: auto; left: 14px; right: auto; }
+}
+@media (pointer: coarse) and (max-width: 760px) { .walk-hud p { bottom: 172px; } }
