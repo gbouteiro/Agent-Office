@@ -1,5 +1,6 @@
 // Ajudas para construir salas em coordenadas locais (usadas por rooms.js, planeamento.js e terraco.js)
 import * as THREE from 'three';
+import { pace } from './fluidez.js';
 import { piece } from './assets.js';
 
 // aleatório previsível (as estantes ficam sempre iguais)
@@ -7,7 +8,7 @@ export function rng(seed) { return () => { seed = (seed * 16807) % 2147483647; r
 
 export function canvasTex(w, h) {
   const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
-  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const tex = pace(new THREE.CanvasTexture(canvas)); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   return { canvas, g: canvas.getContext('2d'), tex };
 }
 
