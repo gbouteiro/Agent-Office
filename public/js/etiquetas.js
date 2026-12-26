@@ -12,7 +12,8 @@ export function createDeclutter(root) {
       return [{ el, r, rank: RANK.find(([s]) => el.matches(s))[1] + (el.classList.contains('dodged') ? 0 : .5) }];
     }).sort((a, b) => b.rank - a.rank);
     const kept = [];
-    for (const { el, r } of items) {
+    for (const { el, r, rank } of items) {
+      el.style.zIndex = Math.ceil(rank);
       const hit = kept.some((k) => r.left < k.right + GAP && r.right > k.left - GAP && r.top < k.bottom + GAP && r.bottom > k.top - GAP);
       el.classList.toggle('dodged', hit); if (!hit) kept.push(r);
     }
