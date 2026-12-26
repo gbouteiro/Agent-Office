@@ -31,6 +31,9 @@ import { createRadio } from './radio.js';
 import { createWalk } from './passeio.js';
 import { createPlan, createDock } from './planta.js';
 import { createPostcard } from './postal.js';
+import { createFarol } from './farol.js';
+import { createGuarda } from './guarda.js';
+import { createSino } from './sino.js';
 import { Worker, defaultWorker, MODEL_LABELS, ACCESSORY_LABELS, DECOR_LABELS, STATUS_COLORS, STATUS_LABELS } from './workers.js';
 
 function ago(ts) {
@@ -296,11 +299,11 @@ function applyState(st) {
   if (!st.replay) {
     liveState = st;
     if (replay.on) { // a rever o dia: o presente espera, a não ser que alguém precise de ti
-      if (st.projects.some((p) => !p.hidden && p.attention === 'permission' && prevAttention.get(p.id) !== 'permission')) replay.stop();
+      sino.check(st.projects); if (st.projects.some((p) => !p.hidden && p.attention === 'permission' && prevAttention.get(p.id) !== 'permission')) replay.stop();
       return applyQueue;
     }
   }
-  applyQueue = applyQueue.then(() => doApply(st)).catch((e) => console.error(e)); return applyQueue; }
+  applyQueue = applyQueue.then(async () => { await doApply(st); if (!st.replay) sino.check(st.projects); }).catch((e) => console.error(e)); return applyQueue; }
 async function doApply(st) {
   const first = !state;
   state = st; perguntas.filter(st.projects);
@@ -389,7 +392,7 @@ async function doApply(st) {
   if (dlgJournal.open) renderJournal();
   if (st.stats) { agenda.refresh(); ritmo.refresh(); }
   if (st.energy) energia.refresh();
-  perguntas.refresh();
+  perguntas.refresh(); showMonuments(); farol.refresh(); guarda.refresh(); sino.refresh();
   if (selected) { if (st.projects.find((p) => p.id === selected)) renderDrawer(); else closeDrawer(); }
   document.body.classList.toggle('labels-off', !st.settings.showLabels);
   applyFocus();
@@ -417,8 +420,11 @@ function chime(kind) {
 }
 function notify(title, body, kind, id) {
   if (pomodoro.hold(kind, title)) return;
+  chime(kind); popup(title, body, kind, id);
+}
+// aviso na página e, se estiver escondida e tiveres ligado as notificações, também no browser
+function popup(title, body, kind, id) {
   toast(`${title}: ${body}`);
-  chime(kind);
   if (notifyOn && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
     try { const n = new Notification(title, { body, tag: id + kind }); n.onclick = () => { window.focus(); if (id) select(id); }; } catch { /* ignorado */ }
   }
@@ -1001,15 +1007,24 @@ function shoot(w, h) {
 }
 const postcard = createPostcard({ shoot, toast, info: () => ({ journal: liveState.journal.today, minutes: liveState.stats.days.at(-1).minutes, streak: liveState.stats.streak, streakCapped: liveState.stats.streakCapped, weather: weather.kind }) });
 const openPostcard = needStats(postcard.open);
-createDock([['#mm-overview', flyToOverview], ['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio, true], ['#mm-postal', openPostcard], ['#mm-tv', flyToSquare], ['#mm-roda', openRoda]]);
+createDock([['#mm-overview', flyToOverview], ['#mm-city', flyToCity], ['#mm-walk', () => walk.start()], ['#mm-replay', startReplay], ['#mm-radio', toggleRadio, true], ['#mm-postal', openPostcard], ['#mm-tv', flyToSquare], ['#mm-roda', openRoda], ['#mm-farol', () => MONUMENTS.farol()], ['#mm-guarda', () => MONUMENTS.guarda()], ['#mm-sino', () => MONUMENTS.sino()]]);
 const wheelNow = () => wheelItems(visibleProjects().map((p) => ({ ...p, color: look(p).accent || look(p).shirt })));
 const roda = createRoda({ items: wheelNow, onPick: (id) => select(id), onSpin: (s) => office.frontRoom('largo')?.spin(s) });
 function openRoda() { if (replay.on) return toast('Sai de “Rever o dia” para rodar.'); roda.open(); }
+// farol, castelo e igreja: três edifícios da cidade com função (monumentos.js mostra-a na paisagem)
+const waitingNow = () => visibleProjects().filter((p) => p.attention === 'permission').map((p) => ({ id: p.id, name: p.displayName, since: p.attentionSince })).sort((a, b) => (a.since || 0) - (b.since || 0));
+const flyToMonument = (id) => () => { const v = world.on && world.monu.viewOf(id); if (v) flyTo(v); else toast('A cidade está desligada nas Definições.'); };
+const farol = createFarol({ get: visibleProjects, onSelect: (id) => select(id), onView: flyToMonument('farol') });
+const guarda = createGuarda({ get: () => ({ guard: state.guard, waiting: waitingNow() }), onSelect: (id) => select(id), onView: flyToMonument('guarda') });
+const sino = createSino({ get: visibleProjects, toast, onChange: () => showMonuments(), onRing: () => world.monu.ring(), onView: flyToMonument('sino'), announce: (title, body, id) => popup(title, body, 'sino', id) });
+function showMonuments() { if (state) world.monu.set({ goal: state.replay ? null : farol.top(), waiting: waitingNow().length, armed: sino.armed.map((a) => a.name) }); }
+const monument = (m) => () => (replay.on ? toast('Sai de “Rever o dia” para usar isto.') : state?.guard ? m.open() : toast('Reinicia o servidor para usares o farol, a guarda e o sino.'));
+const MONUMENTS = { farol: monument(farol), guarda: monument(guarda), sino: monument(sino) };
 const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name}, ${STATUS_LABELS[p.status].toLowerCase()}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Ir à beira-rio', flyToRiver], ['Passear a pé', () => walk.start()], ['Perguntas por responder', perguntas.open], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Chamar a gaivota', () => { if (!gull.come()) toast('A gaivota já anda por aí.'); }], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Ir à beira-rio', flyToRiver], ['Passear a pé', () => walk.start()], ['Perguntas por responder', perguntas.open], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Farol: por onde começo?', MONUMENTS.farol], ['Castelo: a guarda (pedidos e recusas)', MONUMENTS.guarda], ['Igreja: sino quando um projeto acabar', MONUMENTS.sino], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Chamar a gaivota', () => { if (!gull.come()) toast('A gaivota já anda por aí.'); }], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });
@@ -1095,7 +1110,7 @@ const setNdc = (e) => { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / 
 const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) => w.opacity >= 1).map((w) => w.hit), false)[0];
 
 const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectObject(x.object, true).length && (x.action !== 'projeto' || x.id)); return h; };
-const hitTower = () => (world.on ? ray.intersectObjects(world.hits, false)[0] : null); // só conta se nada do escritório estiver à frente
+const hitTower = () => (world.on ? ray.intersectObjects([...world.hits, ...world.monu.hits], false)[0] : null); // só conta se nada do escritório estiver à frente
 const officeInFront = (hit) => ray.intersectObject(office.root, true).some((x) => x.distance < hit.distance);
 const hitBlimp = () => blimp.group.visible && ray.intersectObject(blimp.group, true).length > 0;
 const hitFisher = () => world.on && !walk.on && world.rua.hit && ray.intersectObject(world.rua.hit, false).length > 0;
@@ -1164,6 +1179,7 @@ addEventListener('pointerup', async (e) => {
   if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, arquivo: openArquivo, telejornal: tv.open, roda: openRoda, cidade: flyToCity })[hs.action]();
   if (hitFisher()) { if (!world.rua.pull()) toast('Calma, que ainda agora puxou.'); return; }
   const tw = hitTower();
+  if (tw?.object.userData.monument && !officeInFront(tw)) return MONUMENTS[tw.object.userData.monument]();
   if (tw && !officeInFront(tw)) { const id = tw.object.userData.project; select(id, false); flyToTower(id); return; }
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];
   if (st) {

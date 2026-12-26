@@ -60,6 +60,8 @@ public/
   js/mundo.js             cidade dos projetos, céu, o que anda e desenho do tempo   js/tempo.js  regras do tempo
   js/cidade.js            paisagem parada: casario, monumentos, pontes, miradouro   js/comum.js  zona onde a equipa trabalha
   js/rua.js               estátua que muda de pose, Correia no elétrico, candeeiros, estendais e pescador
+  js/monumentos.js        o que mexe no farol, no castelo e na igreja (cata-vento, grade, sino), cliques e nomes
+  js/prioridade.js        regras de “por onde começo?” (puro, testa-se em Node)   js/farol.js, guarda.js, sino.js  diálogos dos três
   js/estatua.js           modelo da estátua: cavalo, cavaleiro, seis poses, pedestal e leões
   js/gaivota.js           a gaivota que pousa no escritório e rouba piza
   js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/casca.js  paredes e tetos do passeio   js/planta.js  planta do canto e menu “Explorar”   js/conversas.js  frases com factos
@@ -138,6 +140,10 @@ public/
 - **Ramo trocado** (`branchMoved` → `p.branchMoved`): `checkout: moving` em `.git/logs/HEAD` feito por um comando de outra sessão (`info.switches`), enquanto a primeira estava nesse ramo (`info.branches`). Se foi o utilizador no terminal, não avisa. Sai quando o ramo volta, com um pedido novo nessa conversa ou ao fim de 30 min.
 - **Arquivo por ficheiro:** procura nos ficheiros editados (`info.files`) e nos nomes que aparecem em comandos (`info.mentions`, que nunca sai do servidor: só se diz que “aparece num comando”).
 - **Rua** (`rua.js`): a estátua só muda depois de ter sido vista e de estar 2 s fora do enquadramento. A sardinha hiper-realista (1 em 25) é de propósito. As cuecas ficam no estendal mesmo a chover. Os estendais usam uma contagem própria e não `rand()`, para não mudar o desenho da cidade. O modelo está em `estatua.js`: `Sculpt.loft` faz formas redondas a partir de secções ovais, com a luz e a pátina já nas cores dos vértices; uma pose nova é mais uma função em `POSES`.
+- **Monumentos com função** (`monumentos.js`, `world.monu`): o edifício parado está em `cidade.js`; aqui só o que mexe ou se clica (`hits`, com `userData.monument`; em main.js, `MONUMENTS`). Não funcionam durante “Rever o dia”.
+  - **Farol** (`rank` em `prioridade.js`): pedido de autorização (o mais antigo) > pergunta por responder > encalhado ou erro com a sessão parada > prazo a ≤ 3 dias com tarefas > pausa mais recente com tarefas. É diferente da roda, que sorteia. `Ceu.sweep` para o feixe uns 11 s em `monu.bearing`, dá uma volta e regressa; de dia aponta o cata-vento.
+  - **Castelo** (`gateOf` → `info.gate`, `buildGuard` → `state.guard`): só o que as sessões têm escrito: `permissionDecision` (`source` a começar por `user` ou `reasonType: permissionPromptTool` = perguntou-te), `toolDenialKind` e as ferramentas `ASKS_USER`. O tempo só conta quando se sabe: até à resposta, ou até ao `call-started` se o comando depois correu. Uma recusa sem `permissionDecision` pode ter sido uma paragem a meio, por isso o título diz “Recusaste ou mandaste parar”. Repetidos de conversas retomadas saem pelo id da chamada. A bandeira telha e a grade em baixo só com alguém à espera.
+  - **Igreja** (`checkAlarms` em `sino.js`): alarme de uma só vez em `localStorage` (`sino`). Toca com `p.turnEnded` (fim de turno escrito, `end_turn`, sem nada a correr) posterior ao alarme, com `permission`, ou ao fim de 10 min parado; não usa `reply`, que pode piscar a meio de um turno. Só vê estados verdadeiros do servidor. É um pedido expresso: toca mesmo com o som dos avisos desligado e durante o pomodoro.
 - **Roda** (`wheelItems`): projetos que não estão a trabalhar com tarefas por fazer; a fatia desenhada é a probabilidade.
 - **Piza** (`marathon` no servidor, `pizza.js`): conta os pedidos escritos pelo utilizador, não a atividade do Claude; uma entrega por cada 90 min, guardada em `localStorage` para não repetir.
 - **Rever o dia:** os estados repetidos levam `replay: true` e nunca passam por `reactTo` (sem avisos falsos). O estado verdadeiro fica em `liveState`; `select` não abre o painel durante a repetição, porque o painel grava. Projetos sem atividade nesse dia levam `away` e mantêm o lugar.
@@ -170,6 +176,7 @@ public/
 - Perguntas por responder, memória da conversa, céu, reflexos no rio, torre, moinhos e balões (2026-12-26, branch `feat/cidade-viva`).
 - Fotografias e reações no telejornal, pombo cantor, foco da torre como luz, versão para telemóvel e subagentes em segundo plano (2026-12-26, branch `feat/pombo-e-telemovel`).
 - Procura por ficheiro, mudou desde os testes, comandos em segundo plano, PRs por fechar, ramo trocado e vida de rua na cidade (2026-12-26, branch `feat/uteis-e-cidade`).
+- Farol (por onde começo), guarda do castelo e sino da igreja (2026-12-26, branch `feat/monumentos`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)
