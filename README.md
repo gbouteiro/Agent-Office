@@ -28,7 +28,7 @@ As tarefas vêm das listas que o Claude Code cria durante uma sessão (a lista d
 
 ## Divisões
 
-À direita do open space há um corredor com o arquivo, as reuniões, os servidores e o planeamento e, à frente, outro corredor com mais cinco salas e o terraço. Estão sempre visíveis (vazias quando não há nada a acontecer; crescem quando há mais gente). Carrega no nome por cima da porta, ou na sala no mini-mapa (canto inferior), e a câmara vai até lá. *Vista geral* volta ao escritório inteiro.
+À direita do open space há um corredor com o arquivo, as reuniões, os servidores e o planeamento e, à frente, outro corredor com mais cinco salas e o terraço. Estão sempre visíveis (vazias quando não há nada a acontecer; crescem quando há mais gente). Carrega no nome por cima da porta, ou na sala na planta do canto inferior direito, e a câmara vai até lá. A planta cresce ao passar o rato: mostra quem está em cada sala, clicar numa pessoa abre o projeto dela e arrastar move a câmara. *Vista geral*, no menu *Explorar*, volta ao escritório inteiro.
 
 Os projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desliga) deixam a secretária livre: ficam só na cidade, no edifício com a bandeira.
 
@@ -79,9 +79,9 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 ## O mundo à volta
 
 - **Cidade dos projetos:** o escritório fica num miradouro e cada edifício alto lá em baixo é um projeto. A altura são as horas de trabalho dos últimos dias, as janelas acesas são as tarefas feitas, a grua aparece enquanto se trabalha, a bandeira quando está concluído, a luz laranja quando precisa de ti e o fumo quando há um erro por resolver. Clicar num edifício abre o projeto. Quando acaba uma tarefa há foguetes por cima do edifício.
-- **Tempo lá fora:** céu limpo quando está tudo bem, nublado quando alguém espera por ti, nevoeiro quando um projeto parou a meio, chuva com um erro por resolver, trovoada quando o mesmo erro se repete e arco-íris quando deixa de haver erros. O motivo aparece por baixo do mini-mapa. Não usa meteorologia da internet.
+- **Tempo lá fora:** céu limpo quando está tudo bem, nublado quando alguém espera por ti, nevoeiro quando um projeto parou a meio, chuva com um erro por resolver, trovoada quando o mesmo erro se repete e arco-íris quando deixa de haver erros. O motivo aparece na planta, ao passar o rato. Não usa meteorologia da internet.
 - **Rever o dia:** repete hoje ou ontem em câmara rápida, com quem trabalhou a cada hora e as tarefas que acabaram. Se alguém precisar de ti a meio, volta sozinho ao presente.
-- **Passear:** andar pelo escritório em primeira pessoa (WASD, rato para olhar, E para falar com alguém, Esc para sair).
+- **Passear:** andar pelo escritório em primeira pessoa, com paredes, janelas para a cidade e teto (WASD, rato para olhar, E para falar com alguém, Esc para sair).
 - **Conversas:** de vez em quando alguém diz uma frase com factos verdadeiros do seu projeto.
 - **Rádio:** música calma composta na hora. Quanto mais gente a trabalhar, mais instrumentos. Também se liga clicando no rádio da sala de estar.
 - **Gaivota e golfinhos:** só por graça. A gaivota pousa de vez em quando no escritório (clica nela para a assustar) e, se houver piza, leva uma fatia. Um grupo de golfinhos atravessa o rio aos saltos.
@@ -91,7 +91,7 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Roda da sorte:** para quando não sabes por onde pegar. Sorteia um projeto parado e mostra a próxima tarefa dele; quanto mais perto o prazo, maior a fatia.
 - **Piza:** ao fim de 90 minutos seguidos a fazer pedidos ao Claude (sem uma pausa de meia hora), um estafeta deixa uma piza à porta da receção para te lembrar de parar. Não aparece durante o foco do pomodoro e desliga-se nas Definições.
 
-Os botões estão por baixo do mini-mapa (alguns em “Mais para ver”) e na pesquisa (Ctrl+K). A cidade e o tempo desligam-se nas Definições.
+Os botões estão no menu *Explorar*, em baixo ao centro, e na pesquisa (Ctrl+K). A cidade e o tempo desligam-se nas Definições.
 
 ## Organizar
 

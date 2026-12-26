@@ -5,6 +5,7 @@ import { piece, recolor } from './assets.js';
 import { SHADES, chevron, commonArea, rugTex, tileDado } from './comum.js';
 import { WorkScreen, workOf } from './screens.js';
 import { RIGHT_ROOMS } from './salas.js';
+import { buildShell } from './casca.js';
 import { largo } from './largo.js';
 import { FRONT_ROOMS, FRONT_DEPTH, PLAN_ROOM, buildFrontRoom } from './rooms.js';
 import { decorate } from './season.js';
@@ -321,7 +322,9 @@ export class Office {
     this.hall = { x0: hx0, x1: hx1, x: (hx0 + hx1) / 2, z0: hz0, z1: hz1, z: (hz0 + hz1) / 2, xEnd };
 
     const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .9, ...o });
-    const box = (w, h, d, mat, x, y, zz) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); o.position.set(x, y, zz); o.castShadow = o.receiveShadow = true; this.lowpoly.add(o); return o; };
+    const wallMat = M(SHADES.wall, { roughness: .95 }), lowMat = M('#efe9db', { roughness: .95 }), frameMat = M(SHADES.blue, { roughness: .6 });
+    const lows = []; // paredes baixas: a casca do passeio continua-as até ao teto
+    const box = (w, h, d, mat, x, y, zz) => { if (mat === lowMat) lows.push([w, d, x, zz]); const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); o.position.set(x, y, zz); o.castShadow = o.receiveShadow = true; this.lowpoly.add(o); return o; };
     const plane = (w, d, mat, x, zz, y = 0) => { const o = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat); o.rotation.x = -Math.PI / 2; o.position.set(x, y, zz); o.receiveShadow = true; this.lowpoly.add(o); return o; };
 
     // chão dos corredores (mosaico) e base
@@ -336,7 +339,6 @@ export class Office {
     slab(m.xMin - .15, xEnd + .15, hz0, fz1 + .15);
     slab(rx1 + .15, px1 + .15, plan.z0 - .15, hz0);
 
-    const wallMat = M(SHADES.wall, { roughness: .95 }), lowMat = M('#efe9db', { roughness: .95 }), frameMat = M(SHADES.blue, { roughness: .6 });
     // parede do fundo continua por cima do corredor e da primeira sala; exterior direito baixo
     box(HW + RW + T, H, T, wallMat, (hx0 + rx1) / 2, H / 2, m.zMin - T / 2);
     box(T, LOW, hz0 - m.zMin, lowMat, rx1 + T / 2, LOW / 2, (m.zMin + hz0) / 2);
@@ -390,6 +392,7 @@ export class Office {
       // a copa e o terraço entram nas pausas normais (café, água, frigorífico, mesas, vista)
       if (r.id === 'copa' || r.id === 'terraco') this.loungeSpots.push(...r.inst.spots);
     }
+    this.shell = buildShell(this, lows, { px1, xEnd, fz0, fz1 }); this.shell.root.visible = !!this.walking;
     // o largo ocupa o canto atrás do planeamento; não tem porta, vê-se de fora
     const lz = plan.z0 - T; slab(rx1 + .15, px1 + .15, m.zMin - .15, plan.z0 - .15);
     this.square = { id: 'largo', name: 'Largo do telejornal', color: '#8a8f99', x0: rx1 + T, x1: px1 + T, z0: m.zMin - .15, z1: lz };
@@ -409,6 +412,7 @@ export class Office {
     return { key: `reuniao#${i}`, group: this.lowpoly, seats: t.slice(1).map((s) => ({ ...s, sit: true })) };
   }
 
+  setWalking(on) { this.walking = on; if (this.shell) this.shell.root.visible = on; }
   roomAt(p) {
     return this.rooms.find((r) => p.x >= r.x0 && p.x <= r.x1 && p.z >= r.z0 && p.z <= r.z1) || null;
   }
