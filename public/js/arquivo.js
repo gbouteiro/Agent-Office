@@ -1,4 +1,4 @@
-// Arquivo de conversas: procura em tudo o que já se pediu ao Claude e copia o comando para retomar uma conversa.
+// Arquivo de conversas: procura em tudo o que já se pediu ao Claude, e nos ficheiros em que ele mexeu, e copia o comando para retomar uma conversa.
 import { $, esc, api } from './ui.js';
 
 export function createArquivo({ copy, toast, colorOf, onProject }) {
@@ -17,9 +17,9 @@ export function createArquivo({ copy, toast, colorOf, onProject }) {
     if (n !== seq) return; items = r.items;
     info.textContent = q ? `${r.found} de ${r.total} conversas${r.found > items.length ? `, a mostrar as ${items.length} mais recentes` : ''}` : `${r.total} conversas guardadas${r.total > items.length ? `, a mostrar as ${items.length} mais recentes` : ''}`;
     list.innerHTML = items.length ? items.map((s, i) => `<li style="--tc:${esc(colorOf(s.projectId) || '#56678a')}">
-      <div><b>${mark(s.title || 'Sem título', words)}</b><p>“${mark(s.excerpt.text, words)}”</p>
+      <div><b>${mark(s.title || 'Sem título', words)}</b><p>“${mark(s.excerpt.text, words)}”</p>${s.files?.length ? `<p class="arq-files">Mexeu em ${s.files.map((f) => `<span class="mono">${mark(f.file, words)}</span> ${f.edits === 1 ? 'uma vez' : `${f.edits} vezes`}`).join(', ')}</p>` : s.mentioned ? '<p class="arq-files">Esse ficheiro aparece num comando desta conversa.</p>' : ''}
         <small>${colorOf(s.projectId) ? `<button type="button" data-p="${i}">${esc(s.project)}</button>` : esc(s.project)}, ${when(s.end)}, ${s.count} ${s.count === 1 ? 'pedido' : 'pedidos'}</small></div>
-      ${s.id ? `<button class="btn small" type="button" data-c="${i}" title="Copia o comando para continuar esta conversa no terminal">Copiar comando</button>` : ''}</li>`).join('') : '<li class="none">Nenhuma conversa com essas palavras. Experimenta menos palavras ou outra forma de o dizer.</li>';
+      ${s.id ? `<button class="btn small" type="button" data-c="${i}" title="Copia o comando para continuar esta conversa no terminal">Copiar comando</button>` : ''}</li>`).join('') : '<li class="none">Nenhuma conversa com essas palavras nem com um ficheiro desse nome. Experimenta menos palavras.</li>';
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 220); });
   $('#arq-form').addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(timer); search(); });
@@ -30,5 +30,5 @@ export function createArquivo({ copy, toast, colorOf, onProject }) {
     toast(await copy(`${cd}claude --resume ${s.id}`, dlg) ? 'Comando copiado. Cola-o no terminal para continuar a conversa.' : 'O browser não deixou copiar o comando.');
   });
   $('#arq-close').addEventListener('click', () => dlg.close());
-  return { open() { dlg.showModal(); input.select(); search(); } };
+  return { open(q) { if (typeof q === 'string') input.value = q; dlg.showModal(); input.select(); search(); } };
 }
