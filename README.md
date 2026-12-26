@@ -86,6 +86,7 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Cidade dos projetos:** o escritório fica num miradouro e cada edifício alto lá em baixo é um projeto. A altura são as horas de trabalho dos últimos dias, as janelas acesas são as tarefas feitas, a grua aparece enquanto se trabalha, a bandeira quando está concluído, a luz laranja quando precisa de ti e o fumo quando há um erro por resolver. Clicar num edifício abre o projeto. Quando acaba uma tarefa há foguetes por cima do edifício.
 - **Tempo lá fora:** céu limpo quando está tudo bem, nublado quando alguém espera por ti, nevoeiro quando um projeto parou a meio, chuva com um erro por resolver, trovoada quando o mesmo erro se repete e arco-íris quando deixa de haver erros. O motivo aparece na planta, ao passar o rato. Não usa meteorologia da internet.
 - **Rever o dia:** repete hoje ou ontem em câmara rápida, com quem trabalhou a cada hora e as tarefas que acabaram. Se alguém precisar de ti a meio, volta sozinho ao presente.
+- **Vida de rua:** a estátua da praça muda de pose quando não estás a olhar, os candeeiros acendem-se um a um ao anoitecer, a roupa dos estendais é recolhida quando chove (menos umas cuecas) e o pombo Correia vai para o trabalho no tejadilho do elétrico às 9h e às 19h. No cais há um pescador com azar: clica nele para puxar a cana. Para lá chegar: Ctrl+K, “Ir à beira-rio”.
 - **Passear:** andar pelo escritório em primeira pessoa, com paredes, janelas para a cidade e teto (WASD, rato para olhar, E para falar com alguém, Esc para sair).
 - **Conversas:** de vez em quando alguém diz uma frase com factos verdadeiros do seu projeto.
 - **Rádio:** música calma composta na hora. Quanto mais gente a trabalhar, mais instrumentos. Também se liga clicando no rádio da sala de estar.
@@ -93,6 +94,9 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Céu e rio:** o sol põe-se por trás da ponte, a lua e as estrelas saem à noite e a luz brilha na água. Os monumentos e as pontes ficam iluminados, e a torre à beira do rio tem um foco. De dia, com bom tempo, há balões de ar quente e andorinhas.
 - **Postal do dia:** imagem para guardar com o escritório, a cidade e os números de hoje, sem nomes de projetos no resumo.
 - **Telejornal:** no largo, atrás do planeamento, um ecrã gigante passa a Pombo TV. O pombo apresentador baralha os papéis e lê notícias inventadas, com diretos à chuva e uma faixa a correr em baixo. Clicar no ecrã abre a emissão em grande. Aí podes reagir: “Que riso” e “Adoro” chamam um pombo cantor numa nuvem de fumo, “Que seca” tira a notícia da emissão. É só para rir: nada ali é verdade.
+- **Procurar por ficheiro:** no arquivo, escreve o nome de um ficheiro para veres que conversas lhe mexeram. No painel do projeto, em Detalhes, clicar num ficheiro faz o mesmo.
+- **Avisos discretos no painel:** ficheiros que mudaram desde que os testes passaram, comandos esquecidos em segundo plano (também a âmbar na sala de servidores) e PRs por fechar (lista completa no Jornal).
+- **Ramo trocado:** aviso quando outra sessão muda o ramo da pasta em que estavas a trabalhar.
 - **Dirigível:** cada commit feito e cada PR fundido num projeto passa uma vez a voar em frente à câmara, com o pombo a festejar e a mensagem pintada de lado. Clicar nele abre o projeto. O escritório só lê o que o Git já guarda na pasta do projeto, por isso também conta os commits que fazes à mão; uma fusão feita no site do GitHub só aparece depois do `git pull` (ou `fetch`) seguinte.
 - **Roda da sorte:** para quando não sabes por onde pegar. Sorteia um projeto parado e mostra a próxima tarefa dele; quanto mais perto o prazo, maior a fatia.
 - **Piza:** ao fim de 90 minutos seguidos a fazer pedidos ao Claude (sem uma pausa de meia hora), um estafeta deixa uma piza à porta da receção para te lembrar de parar. Não aparece durante o foco do pomodoro e desliga-se nas Definições.
@@ -152,6 +156,7 @@ docs/                formato de importação e exemplo
 - Mobiliário: [Kenney — Furniture Kit](https://kenney.nl/assets/furniture-kit), CC0
 - Personagens: [Kenney — Mini Characters](https://kenney.nl/assets/mini-characters), CC0; personagem “Cores” de [Quaternius](https://quaternius.com), CC0
 - Fotografias do telejornal: domínio público, lista em [CREDITOS.md](public/img/noticias/CREDITOS.md)
+- Sardinha do pescador: fotografia CC0, em [CREDITOS.md](public/img/cidade/CREDITOS.md)
 - Pombo cantor: recortado de um [vídeo de Memeye](https://www.youtube.com/watch?v=Oc3qPLJ12-Y), que o publicou como livre para edição; não é CC0
 - [three.js](https://threejs.org) (MIT) e [Spark](https://sparkjs.dev) (MIT)
 - Fontes Space Grotesk e JetBrains Mono (SIL OFL 1.1)

@@ -447,6 +447,11 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
 .asked { border: 0; border-radius: 8px; height: 36px; padding: 0 14px; margin-right: 6px; background: #dbe6f8; color: var(--azul-2); font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; } .asked:hover { background: #c9d9f4; }
 .asked[hidden] { display: none; }
 .chip.mem { background: #fdecc8; color: #7a4f00; }
+.alert.quiet { background: none; padding: 2px 0; color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; } .alert.quiet a { color: var(--azul-2); }
+.link.mono { border: 0; background: none; padding: 0; color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; cursor: pointer; } .link.mono:hover { text-decoration-color: currentColor; }
+.journal .prs { grid-column: 1 / -1; } .journal .prs a { color: var(--azul-2); }
+#arq-list .arq-files { color: var(--ink-2); font-size: 12.5px; }
+.rack-tag.back { border-left-color: #ffb347; color: #ffe0b0; }
 .alert q { quotes: "“" "”"; } .alert .link { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .perguntas { width: min(680px, 95vw); } .perguntas ul { list-style: none; margin: 0 0 14px; padding: 0; }
 .perguntas li { padding: 14px 0; border-top: 1px solid var(--line, #dde3ea); } .perguntas li:first-child { border-top: 0; padding-top: 0; }

@@ -113,7 +113,7 @@ let stationByKey = new Map();
 let selected = null, focusId = null;
 let showHidden = false;
 let specKey = '', zonesKey = '';
-const seenCompletion = new Map(), prevAttention = new Map(), prevError = new Map(), prevStuck = new Map(), prevClash = new Map();
+const seenCompletion = new Map(), prevAttention = new Map(), prevError = new Map(), prevStuck = new Map(), prevClash = new Map(), prevMove = new Map();
 let firstApply = true;
 
 // aparência por omissão estável: os nomes não mudam quando aparecem projetos novos
@@ -195,7 +195,8 @@ function roomsFor(vis) {
   const racks = desk.flatMap((p) => [
     ...(p.commands || []).map((c) => ({ project: p.displayName, cmd: c.label.replace(/^A correr /, ''), ts: c.ts, failed: false })),
     ...(p.lastError && COMMAND_TOOL.test(p.lastError.tool) ? [{ project: p.displayName, cmd: 'falhou', ts: p.lastError.ts, failed: true }] : []),
-  ]).slice(0, RACKS_MAX);
+    ...(p.background || []).map((c) => ({ project: p.displayName, cmd: c.label.replace(/^A correr /, ''), ts: c.ts, bg: true })),
+  ]).sort((a, b) => !!a.bg - !!b.bg).slice(0, RACKS_MAX);
   return {
     desk, meeting, racks,
     caps: { meeting: Math.max(2, meeting.length), servers: Math.max(4, up4(racks.length)) },
@@ -446,6 +447,8 @@ function reactTo(p, w) {
   prevStuck.set(p.id, stuck);
   if (!firstApply && p.clash && p.clash !== prevClash.get(p.id)) { const msg = `Duas sessões estão a mexer em ${p.clash}.`; notify(name, msg, 'error', p.id); toast(msg); }
   prevClash.set(p.id, p.clash || '');
+  const moved = p.branchMoved ? String(p.branchMoved.ts) : ''; if (!firstApply && moved && moved !== prevMove.get(p.id)) { const msg = `Outra sessão mudou a pasta de ${p.branchMoved.from} para ${p.branchMoved.to}.`; notify(name, msg, 'error', p.id); toast(`${p.displayName}: ${msg}`); }
+  if (moved) prevMove.set(p.id, moved);
 }
 const stuckText = (p) => p.stuck.kind === 'error'
   ? `Parece encalhado: o mesmo erro (${p.stuck.tool}) já apareceu ${p.stuck.n} vezes.`
@@ -537,6 +540,7 @@ function badgesFor(p) {
   else if (p.questions?.length) out.push(`<span class="chip reply" title="${esc(p.questions[0].text)}">💬 ${p.questions.length > 1 ? `${p.questions.length} perguntas` : 'fez-te uma pergunta'}</span>`);
   else if (p.attention === 'reply') out.push('<span class="chip reply">💬 à tua espera</span>');
   if (memoryFull(p)) out.push(`<span class="chip mem">memória a ${p.memory.pct}%</span>`);
+  if (p.branchMoved) out.push(`<span class="chip stuck">🔀 agora em ${esc(p.branchMoved.to)}</span>`);
   if (p.clash) out.push(`<span class="chip stuck">🔧 duas sessões em ${esc(p.clash)}</span>`);
   if (p.stuck) out.push(`<span class="chip stuck">${p.stuck.kind === 'error' ? `🔁 mesmo erro ${p.stuck.n}×` : `⚠ encalhado há ${Worker.waited(p.stuck.since)}`}</span>`);
   else if (p.lastError) out.push('<span class="chip err">! erro</span>');
@@ -613,6 +617,11 @@ function flyToCity() {
   if (!world.on) return toast('A cidade está desligada nas Definições.');
   const b = office.bounds, cx = (b.xMin + b.xMax) / 2;
   flyTo({ target: new THREE.Vector3(cx - 1, 2.5, b.zMin - 34), pos: new THREE.Vector3(cx + 7, 13, b.zMin + 6) });
+}
+// o cais visto do rio: o pescador, a praça e a estátua
+function flyToRiver() {
+  if (!world.on) return toast('A cidade está desligada nas Definições.');
+  const v = world.riverView(); flyTo(v);
 }
 function flyToOverview() {
   const b = office.bounds; camPos = null;
@@ -693,6 +702,18 @@ async function copyText(text, host = document.body) {
   try { return document.execCommand('copy'); } catch { return false; } finally { ta.remove(); }
 }
 
+// linhas discretas do painel: coisas que convém saber, mas que não pedem nada agora
+const PASSED = { testes: 'os testes passaram', build: 'o build passou' }, FORGOTTEN_MS = 30 * 60_000;
+function quietNotes(p) {
+  const out = [], c = p.checks;
+  if (c?.changed) out.push(`${c.changed.n === 1 ? 'Mudou um ficheiro' : `Mudaram ${c.changed.n} ficheiros`} desde que ${PASSED[c.last.kind] || 'a verificação passou'}, ${ago(c.last.ts)}: ${c.changed.files.map((f) => `<span class="mono">${esc(f)}</span>`).join(', ')}${c.changed.n > c.changed.files.length ? '…' : ''}`);
+  const old = (p.background || []).filter((b) => Date.now() - b.ts > FORGOTTEN_MS);
+  if (old.length) out.push(`Ainda a correr em segundo plano: ${old.map((b) => `<span class="mono">${esc(b.label.replace(/^A correr /, ''))}</span> há ${Worker.waited(b.ts)}`).join(', ')}`);
+  for (const x of (state.prs || []).filter((x) => x.projectId === p.id)) out.push(`PR por fechar: ${prLink(x)}, aberto ${ago(x.ts)}`);
+  return out;
+}
+const prLink = (x) => { const name = `#${x.number}${x.title ? ' ' + esc(x.title) : ''}`; return x.repo ? `<a href="https://github.com/${esc(x.repo)}/pull/${x.number}" target="_blank" rel="noopener">${name}</a>` : name; };
+
 function renderDrawer() {
   const p = state.projects.find((x) => x.id === selected); if (!p) return;
   const lk = look(p);
@@ -712,9 +733,11 @@ function renderDrawer() {
   if (p.attention === 'reply' && !p.questions?.length) notes.push(['reply', '<b>Terminou a resposta</b> e está à espera da tua próxima mensagem.']);
   if (p.stuck) notes.push(['stuck', esc(stuckText(p)) + ' Vale a pena ir ver a sessão.']);
   if (p.clash) notes.push(['stuck', `<b>Duas sessões estão a mexer em ${esc(p.clash)}.</b> Uma pode apagar o trabalho da outra: deixa uma acabar primeiro.`]);
+  if (p.branchMoved) notes.push(['stuck', `<b>Outra sessão mudou esta pasta de ${esc(p.branchMoved.from)} para ${esc(p.branchMoved.to)}.</b> “${esc(p.branchMoved.title)}” estava em ${esc(p.branchMoved.from)}: antes do próximo commit, confirma o ramo.`]);
   if (p.lastError) notes.push(['err', `<b>Um comando falhou</b> (${esc(p.lastError.tool)}) ${ago(p.lastError.ts)}.`]);
   if (memoryFull(p)) notes.push(['info', `<b>A memória desta conversa está a ${p.memory.pct}%.</b> Quando encher, o Claude resume-a e pode perder pormenores. Se vais mudar de assunto, começa uma conversa nova: o botão “Retomar onde paraste” copia-te um resumo.`]);
   if (p.subagents) notes.push(['info', `${p.subagents} subagente${p.subagents > 1 ? 's' : ''} a trabalhar em paralelo.`]);
+  notes.push(...quietNotes(p).map((t) => ['quiet', t]));
   $('#d-alerts').innerHTML = notes.map(([k, t]) => `<p class="alert ${k}">${t}</p>`).join('');
   $('#d-alerts').querySelectorAll('[data-answered]').forEach((b) => b.addEventListener('click', () => perguntas.dismiss(b.dataset.answered)));
   // ações rápidas
@@ -803,7 +826,7 @@ function renderInfo(p) {
     ${tok && (tok.input + tok.output) ? `<p class="section-title">Tokens usados</p>
       <div class="tokens"><div><b>${fmtTokens(tok.input + tok.cacheWrite)}</b><span>entrada</span></div><div><b>${fmtTokens(tok.output)}</b><span>saída</span></div><div><b>${fmtTokens(tok.cacheRead)}</b><span>da cache</span></div></div>
       <p class="hint">Contados a partir do que o Claude Code já guarda nas sessões, sem nenhum pedido extra.</p>` : ''}
-    ${p.topFiles?.length ? `<p class="section-title">Ficheiros mais editados</p><ul class="activity">${p.topFiles.map((f) => `<li><span class="mono">${esc(f.file)}</span><time>${f.edits}×</time></li>`).join('')}</ul>` : ''}
+    ${p.topFiles?.length ? `<p class="section-title">Ficheiros mais editados</p><ul class="activity">${p.topFiles.map((f) => `<li><button type="button" class="link mono" data-file="${esc(f.file)}" title="Que conversas mexeram neste ficheiro">${esc(f.file)}</button><time>${f.edits}×</time></li>`).join('')}</ul>` : ''}
     <p class="section-title">Organização</p>
     <div class="form-grid">
       <label>Nome no escritório<input type="text" id="f-dname" value="${esc(p.displayName)}" /></label>
@@ -911,7 +934,8 @@ function renderJournal() {
     </section>`;
   };
   $('#journal-date').textContent = new Date().toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  $('#journal-body').innerHTML = day('Hoje', state.journal.today) + day('Ontem', state.journal.yesterday);
+  const prs = state.prs || [];
+  $('#journal-body').innerHTML = (prs.length ? `<section class="prs"><h3>PRs por fechar</h3><ul class="activity">${prs.map((x) => `<li><span>${prLink(x)} <em>${esc(x.project)}</em></span><time>${ago(x.ts)}</time></li>`).join('')}</ul><p class="hint">Os que o Claude abriu. Se fundires um no site do GitHub, sai daqui depois do próximo pull.</p></section>` : '') + day('Hoje', state.journal.today) + day('Ontem', state.journal.yesterday);
 }
 function openJournal() {
   // servidor antigo ainda a correr: não há jornal até ser reiniciado
@@ -935,7 +959,8 @@ const energia = createEnergia({ get: () => state.energy, onSelect: (id) => selec
 const perguntas = createPerguntas({ get: () => (state ? visibleProjects() : []), onSelect: (id) => select(id), onChange: () => applyState(state) });
 const openEnergia = () => (state?.energy ? energia.open() : toast('Reinicia o servidor para veres a energia.'));
 const arquivo = createArquivo({ copy: copyText, toast, colorOf: (id) => { const p = visibleProjects().find((x) => x.id === id); return p ? look(p).accent || look(p).shirt : null; }, onProject: (id) => select(id, true) });
-const openArquivo = () => arquivo.open();
+const openArquivo = (q) => arquivo.open(q);
+$('#drawer').addEventListener('click', (ev) => { const b = ev.target.closest('[data-file]'); if (b) openArquivo(b.dataset.file); });
 const needStats = (open) => () => (state?.stats ? open() : toast('Reinicia o servidor para teres a agenda e o ritmo.'));
 const openAgenda = needStats(agenda.open), openRitmo = needStats(ritmo.open);
 $('#btn-agenda').addEventListener('click', openAgenda); $('#btn-ritmo').addEventListener('click', openRitmo);
@@ -984,7 +1009,7 @@ const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name}, ${STATUS_LABELS[p.status].toLowerCase()}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Perguntas por responder', perguntas.open], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Chamar a gaivota', () => { if (!gull.come()) toast('A gaivota já anda por aí.'); }], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Ir à beira-rio', flyToRiver], ['Passear a pé', () => walk.start()], ['Perguntas por responder', perguntas.open], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Chamar a gaivota', () => { if (!gull.come()) toast('A gaivota já anda por aí.'); }], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });
@@ -1073,6 +1098,7 @@ const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectOb
 const hitTower = () => (world.on ? ray.intersectObjects(world.hits, false)[0] : null); // só conta se nada do escritório estiver à frente
 const officeInFront = (hit) => ray.intersectObject(office.root, true).some((x) => x.distance < hit.distance);
 const hitBlimp = () => blimp.group.visible && ray.intersectObject(blimp.group, true).length > 0;
+const hitFisher = () => world.on && !walk.on && world.rua.hit && ray.intersectObject(world.rua.hit, false).length > 0;
 const hitGull = () => gull.state === 'perch' && ray.intersectObject(gull.hit, false).length > 0;
 const hitCat = () => cat.group.visible && ray.intersectObject(cat.hit, false).length > 0;
 
@@ -1101,7 +1127,7 @@ addEventListener('pointermove', (e) => {
     }
     return;
   }
-  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitBlimp() || hitGull() || hitCat() || hitHotspot() || hitTower() ? 'pointer' : '';
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitBlimp() || hitGull() || hitCat() || hitHotspot() || hitFisher() || hitTower() ? 'pointer' : '';
 });
 // o browser ficou com o gesto: volta tudo ao sítio, sem gravar
 addEventListener('pointercancel', (e) => { if (!e.isPrimary) return; const d = dragging; endHold(); downAt = null; if (d?.started) dropWorker(d)?.teleport(); });
@@ -1136,6 +1162,7 @@ addEventListener('pointerup', async (e) => {
   const hs = hitHotspot();
   if (hs?.action === 'projeto') return select(hs.id, false);
   if (hs) return ({ jornal: openJournal, agenda: openAgenda, ritmo: openRitmo, radio: toggleRadio, energia: openEnergia, arquivo: openArquivo, telejornal: tv.open, roda: openRoda, cidade: flyToCity })[hs.action]();
+  if (hitFisher()) { if (!world.rua.pull()) toast('Calma, que ainda agora puxou.'); return; }
   const tw = hitTower();
   if (tw && !officeInFront(tw)) { const id = tw.object.userData.project; select(id, false); flyToTower(id); return; }
   const st = ray.intersectObjects(office.stations.map((s) => s.group), true)[0];

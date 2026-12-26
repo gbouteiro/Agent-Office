@@ -7,6 +7,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { canvasTex, rng } from './kit.js';
 import { skyAt, daylight } from './office.js';
 import { Ceu } from './ceu.js';
+import { Rua } from './rua.js';
 import { VALLEY, GEO, buildBridges, buildGround, buildHill, buildHouses, groundY, hillY, materials } from './cidade.js';
 
 const FLOOR = .62;
@@ -38,7 +39,7 @@ export class World {
     this.fog = new THREE.Color(); this.tint = new THREE.Color('#ffffff');
     const sky = this.sky = canvasTex(8, 256);
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(330, 24, 16), new THREE.MeshBasicMaterial({ map: sky.tex, side: THREE.BackSide, fog: false, depthWrite: false }));
-    this.dome.renderOrder = -10; this.group.add(this.dome); this.ceu = new Ceu(this);
+    this.dome.renderOrder = -10; this.group.add(this.dome); this.ceu = new Ceu(this); this.rua = new Rua(this);
   }
   // glow > 0: à noite fica iluminado por projetores, em vez de escurecer como o resto
   mat(color, o = {}, glow = 0) { const m = new THREE.MeshBasicMaterial({ color, vertexColors: true, ...o }); this.tinted.push({ m, base: new THREE.Color(color), glow }); return m; }
@@ -98,7 +99,7 @@ export class World {
     // candeeiros: avenida, ruas e luzes das pontes
     const posts = this.ringPath(this.ringD + 1.6, 64).slice(0, -1).map((p) => V(p.x, VALLEY, p.z)).concat(hill.posts); plant(shade(new THREE.CylinderGeometry(.035, .05, 1.3, 5).translate(0, .65, 0)), posts, ['#59606e'], 1, 0);
     this.lamps = new THREE.Points(new THREE.BufferGeometry().setFromPoints([...posts.map((p) => V(p.x, p.y + 1.35, p.z)), ...city.lamps, ...bridges.lights]), new THREE.PointsMaterial({ color: '#ffd37a', size: 1.7, transparent: true, opacity: .95, toneMapped: false, depthWrite: false, map: this.glow() })); land.add(this.lamps);
-    this.makeWeather(land, rand); this.ceu.layout(land, base, bridges.lights);
+    this.makeWeather(land, rand); this.ceu.layout(land, base, bridges.lights); this.rua.layout(land, base, lit, city.lines);
     this.applyTint();
   }
 
@@ -202,6 +203,9 @@ export class World {
   // de onde ver um edifício: do lado de fora, com o miradouro por trás
   viewOf(id) { const t = this.towers.get(id); if (!t) return null; const target = V(t.pos.x, t.pos.y + t.H * .7, t.pos.z); return { target, pos: target.clone().addScaledVector(t.out, 17).add(V(5, 9, 0)) }; }
 
+  // o cais visto do rio: pescador, praça e estátua
+  riverView() { const x = this.cx + 13; return { target: V(x, VALLEY + 3, this.riverZ + 5), pos: V(x - 4, VALLEY + 5.5, this.riverZ - 13) }; }
+
   // ------------------------------------------------------------------ tempo
   makeWeather(land, rand) {
     // nuvens em redor (nunca por cima do escritório)
@@ -236,7 +240,7 @@ export class World {
     const lamp = this.floodlight ||= new THREE.Color('#ffd9a0'), day = this.day;
     for (const { m, base, glow } of this.tinted) { m.color.copy(this.tint); if (glow) m.color.lerp(lamp, glow * Math.max(0, 1 - day * 2)); m.color.multiply(base); }
     this.ceu.setHour(s.stars, k);
-    if (this.nightHouses) { this.nightHouses.visible = this.day < .5; this.nightWin.opacity = 1 - this.day * 2; this.lamps.visible = this.day < .5; }
+    if (this.nightHouses) { this.nightHouses.visible = this.day < .5; this.nightWin.opacity = 1 - this.day * 2; this.rua.lamps(); }
   }
 
   // foguetes por cima do edifício quando acaba uma tarefa
@@ -274,7 +278,7 @@ export class World {
     // rio: a água corre devagar, os veleiros cruzam-na e o cacilheiro vai e vem entre a praça e a outra margem
     this.water.map.offset.set(t * .006, Math.sin(t * .1) * .04);
     for (const b of this.boats) { const x = (((b.x + t * b.v) % 260) + 260) % 260; b.o.position.set(this.cx - 130 + x, VALLEY - .42 + Math.sin(t * 1.1 + b.x) * .04, b.z); b.o.rotation.set(Math.sin(t * .8 + b.x) * .05, Math.sign(b.v) * Math.PI / 2, 0); }
-    this.swim(t); this.mills.forEach((v, i) => { v.rotation.z = -t * (.5 + i * .07) * (1 + this.wet); }); this.ceu.tick(dt, t, camera);
+    this.swim(t); this.mills.forEach((v, i) => { v.rotation.z = -t * (.5 + i * .07) * (1 + this.wet); }); this.ceu.tick(dt, t, camera); this.rua.tick(dt, t, camera);
     const go = THREE.MathUtils.smootherstep(Math.abs(((t / 70) % 2) - 1), .08, .92); this.ferry.position.set(this.cx + 25, VALLEY - .5 + Math.sin(t * .9) * .03, this.riverZ - 4 - go * 37);
     const f = THREE.MathUtils.smoothstep(Math.abs(((t / 40) % 2) - 1), .15, .85); this.funi.car.position.lerpVectors(this.funi.A, this.funi.B, f).y += .62;
     for (const B of this.bursts) {

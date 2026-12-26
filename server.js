@@ -169,6 +169,7 @@ function closingQuestion(text) {
 // o que uma ferramenta à espera do utilizador quer saber
 const askOf = (name, input) => (name === 'AskUserQuestion' ? clip(input.questions?.[0]?.question, 300) : name === 'ExitPlanMode' ? 'Aprovas este plano?' : '');
 
+const FILE_NAME = /[\w-]+(?:\.[\w-]+)*\.(?:[cm]?[jt]sx?|py|css|s[ac]ss|html?|json|md|ya?ml|toml|sql|sh|ps1|bat|java|kt|go|rs|c|h|cpp|cs|rb|php|dart|gd|tex|vue|svelte|astro|ipynb|xml|csv|txt)\b(?![\w(])/gi;
 async function parseSession(file) {
   const info = {
     sessionId: path.basename(file, '.jsonl'), cwd: '', branch: '', title: '',
@@ -177,6 +178,11 @@ async function parseSession(file) {
     actions: [], files: {}, touches: [], tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     days: {}, slots: new Set(), errors: [],
     merges: [],              // `gh pr merge` que correram bem: { number, ts }
+    prs: [], closedPrs: [],  // `gh pr create` que correram bem: { repo, number, title, ts }; e os números fechados sem fundir
+    switches: [],            // comandos que mudam de ramo: { from, to } = quando começou e acabou cada um
+    branches: [],            // ramos por onde a sessão passou: { name, ts, last }
+    mentions: new Set(),     // ficheiros que aparecem em comandos: serve só para os encontrar no arquivo, nunca sai do servidor
+    background: [],          // comandos em segundo plano que ainda não acabaram: { label, ts }
     checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
     sinceError: 0,           // ações bem-sucedidas desde o último erro
     context: 0, model: '',   // tokens na memória da conversa (o último pedido) e o modelo que os leu
@@ -246,6 +252,7 @@ async function parseSession(file) {
     if (last.status === 'in_progress') setStatus(last, 'completed', ts);
   };
 
+  const background = new Map(); // comandos em segundo plano por acabar
   const launched = new Map(), helpers = new Map(); // subagentes em segundo plano: todos, e os que ainda não acabaram
   const rl = readline.createInterface({ input: fs.createReadStream(file, 'utf8'), crlfDelay: Infinity });
   for await (const line of rl) {
@@ -254,6 +261,7 @@ async function parseSession(file) {
     info.diag.types[o.type || '?'] = (info.diag.types[o.type || '?'] || 0) + 1;
     if (o.cwd && !info.cwd) info.cwd = o.cwd;
     if (o.gitBranch) info.branch = o.gitBranch;
+    if (o.gitBranch && o.timestamp) { const at = Date.parse(o.timestamp) || 0, b = info.branches.at(-1); if (b?.name === o.gitBranch) b.last = at; else info.branches.push({ name: o.gitBranch, ts: at, last: at }); } // last: última linha escrita nesse ramo
     if (o.sessionId) info.sessionId = o.sessionId;
     if (o.permissionMode) info.mode = o.permissionMode;
     if (o.type === 'call-started' && o.toolUseId) { started.add(o.toolUseId); const p = pending.get(o.toolUseId); if (p) p.started = true; }
@@ -289,7 +297,10 @@ async function parseSession(file) {
 
     // subagentes em segundo plano: a chamada acaba logo ao lançar (`isAsync`); o fim chega depois, num aviso com o mesmo id
     if (tur?.isAsync && tur.agentId) { const h = { id: String(tur.agentId), label: clip(tur.description, 60), ts }; launched.set(h.id, h); helpers.set(h.id, h); }
-    const ended = /^\s*<task-notification>\s*<task-id>([^<]+)/.exec(o.type === 'queue-operation' ? o.content : o.type === 'user' ? textOf(o.message?.content) : ''); if (ended) helpers.delete(ended[1]);
+    if (tur?.backgroundTaskId) { const id = String(tur.backgroundTaskId), from = Array.isArray(o.message?.content) && o.message.content.find((c) => c.type === 'tool_result'); background.set(id, { label: pending.get(from?.tool_use_id)?.label || 'A correr um comando', ts }); }
+    // o aviso do fim pode vir sozinho ou depois de umas linhas da app
+    const notice = String((o.type === 'queue-operation' ? o.content : o.type === 'user' ? textOf(o.message?.content) : '') || '');
+    if (notice.includes('<task-notification>')) for (const [, id] of notice.matchAll(/<task-notification>\s*<task-id>([^<]+)/g)) { helpers.delete(id); background.delete(id); }
 
     const msg = o.message; if (!msg) continue;
     if (o.type === 'user' && msg.role === 'user' && !o.isMeta) {
@@ -308,6 +319,12 @@ async function parseSession(file) {
           if (info.checks.length > 200) info.checks.shift();
         }
         if (p?.merge && !c.is_error && !/not mergeable|graphql|failed/i.test(textOf(c.content) || String(c.content || ''))) info.merges.push({ number: p.merge, ts });
+        if (p?.pr && !c.is_error) {
+          const text = textOf(c.content) || String(c.content || '');
+          if (p.pr.close) info.closedPrs.push(p.pr.close);
+          else { const url = [...text.matchAll(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)].pop(); if (url) info.prs.push({ repo: url[1], number: +url[2], title: p.pr.title, ts }); }
+        }
+        if (p?.switches && ts) { info.switches.push({ from: p.ts, to: ts }); if (info.switches.length > 50) info.switches.shift(); }
         if (p && !c.is_error && p.kind !== 'plan') succeeded(p);
         if (p?.touch && !c.is_error && ts) { info.touches.push({ id: c.tool_use_id, ts, ...p.touch }); if (info.touches.length > 300) info.touches.shift(); }
         if (c.is_error && p) {
@@ -343,11 +360,12 @@ async function parseSession(file) {
         // a lista de tarefas acompanha sempre outra chamada: não conta como ação nem como pendente
         if (c.name === PLAN_TOOL) { applyPlan(c.input, ts); continue; }
         info.lastKind = 'tool';
-        if (c.name === 'TaskStop') helpers.delete(c.input.task_id);
+        if (COMMAND_TOOLS.has(c.name)) for (const [f] of String(c.input.command || '').slice(0, 20_000).matchAll(FILE_NAME)) if (info.mentions.size < 500) info.mentions.add(plain(f));
+        if (/^(?:TaskStop|KillShell|KillBash)$/.test(c.name)) { const id = c.input.task_id || c.input.shell_id; helpers.delete(id); background.delete(id); }
         if (c.name === 'SendMessage' && launched.has(c.input.to)) helpers.set(c.input.to, { ...launched.get(c.input.to), ts }); // volta a trabalhar
         const d = describeTool(c.name, c.input);
         // key: reconhece a mesma ação repetida (só o hash, para não guardar o comando)
-        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, touch: d.kind === 'edit' && d.file ? { file: d.file, key: pathKey(c.input.file_path || c.input.notebook_path) } : null, ask: askOf(c.name, c.input), desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
+        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, touch: d.kind === 'edit' && d.file ? { file: d.file, key: pathKey(c.input.file_path || c.input.notebook_path) } : null, ask: askOf(c.name, c.input), desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), pr: prOf(c.name, c.input), switches: COMMAND_TOOLS.has(c.name) && SWITCH_CMD.test(String(c.input.command || '')), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
         if (d.kind === 'edit' && d.file) {
@@ -376,7 +394,7 @@ async function parseSession(file) {
   if (info.lastKind === 'text' && !pending.size) endPlanTurn(info.lastTs);
   if (usedTaskTools && tasks.size) info.tasks = [...tasks.values()];
   else if (todoList) info.tasks = todoList;
-  info.pending = [...pending.values()]; info.helpers = [...helpers.values()];
+  info.pending = [...pending.values()]; info.helpers = [...helpers.values()]; info.background = [...background.values()];
   info.question = info.lastKind === 'text' && !pending.size && info.lastStop === 'end_turn' ? closingQuestion(info.lastText) : ''; delete info.lastText;
   return info;
 }
@@ -423,7 +441,9 @@ async function liveSessions(root) {
     const s = await readJsonSafe(path.join(dir, f)); if (!s?.sessionId || !['busy', 'idle', 'waiting'].includes(s.status)) continue;
     // o ficheiro pode ficar para trás se o programa fechou mal (o sinal 0 só pergunta se o processo existe)
     try { process.kill(parseInt(f, 10), 0); } catch (e) { if (e.code !== 'EPERM') continue; }
-    out.set(s.sessionId, { status: s.status, since: Number(s.statusUpdatedAt) || 0 });
+    // o ficheiro nasce com o processo: o que foi lançado antes disso já não corre
+    const born = await fsp.stat(path.join(dir, f)).then((st) => st.birthtimeMs, () => 0);
+    out.set(s.sessionId, { status: s.status, since: Number(s.statusUpdatedAt) || 0, born });
   }
   return out;
 }
@@ -443,6 +463,19 @@ const HELPER_QUIET = 15 * 60_000;
 async function helpersAlive(s, now) {
   const out = []; for (const h of s.helpers) { const st = await fsp.stat(path.join(s.file.slice(0, -6), 'subagents', `agent-${path.basename(h.id)}.jsonl`)).catch(() => null); if (now - (st?.mtimeMs || h.ts) < HELPER_QUIET) out.push({ label: h.label, ts: h.ts }); }
   return out;
+}
+// Comandos em segundo plano que ainda correm: morrem com a sessão, por isso só contam se ela estiver aberta desde então.
+// Sem o estado das sessões (versões antigas) só se acredita nos de há pouco.
+function backgroundAlive(s, live, noState, now) {
+  if (live) return s.background.filter((b) => b.ts >= live.born);
+  return noState ? s.background.filter((b) => now - Math.max(b.ts, s.lastTs) < 30 * 60_000) : [];
+}
+// Mudou desde os testes: ficheiros editados depois da última verificação, se ela passou (senão null: não há nada de certo a dizer).
+const NOT_CODE = /\.(?:md|txt|rst|adoc|png|jpe?g|webp|svg|gif)$/i;
+function changedSince(check, touches) {
+  if (!check?.ok) return null;
+  const files = new Map(); for (const t of touches) if (t.ts > check.ts && !NOT_CODE.test(t.file)) files.set(t.key, t.file);
+  return files.size ? { n: files.size, files: [...files.values()].slice(-3).reverse() } : null;
 }
 // Perguntas que ficaram por responder: ficam até haver um pedido novo nessa conversa, no máximo QUESTION_MAX.
 const QUESTION_MAX = 3 * 86400_000;
@@ -487,11 +520,11 @@ async function gitDirOf(cwd) {
   }
 }
 // linhas recentes de um registo do Git (só o fim do ficheiro): { from, to, ts, what }
-async function readReflog(file) {
+async function readReflog(file, span = COMMIT_SHOW) {
   let fh; try {
-    fh = await fsp.open(file, 'r'); const { size, mtimeMs } = await fh.stat(); if (Date.now() - mtimeMs > COMMIT_SHOW) return [];
+    fh = await fsp.open(file, 'r'); const { size, mtimeMs } = await fh.stat(); if (Date.now() - mtimeMs > span) return [];
     const buf = Buffer.alloc(Math.min(size, REFLOG_TAIL)); await fh.read(buf, 0, buf.length, size - buf.length);
-    return buf.toString('utf8').split('\n').flatMap((line) => { const m = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) .*> (\d+) [+-]\d{4}\t(.*)$/.exec(line); return m && Date.now() - m[3] * 1000 < COMMIT_SHOW ? [{ from: m[1], to: m[2], ts: m[3] * 1000, what: m[4] }] : []; });
+    return buf.toString('utf8').split('\n').flatMap((line) => { const m = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) .*> (\d+) [+-]\d{4}\t(.*)$/.exec(line); return m && Date.now() - m[3] * 1000 < span ? [{ from: m[1], to: m[2], ts: m[3] * 1000, what: m[4] }] : []; });
   } catch { return []; } finally { await fh?.close(); } // sem registo: repositório novo ou sem commits
 }
 async function readCommits(projects) {
@@ -512,7 +545,7 @@ const WALK_MAX = 300, mergeCache = new Map();
 async function readCommitObject(common, hash) {
   try {
     const text = zlib.inflateSync(await fsp.readFile(path.join(common, 'objects', hash.slice(0, 2), hash.slice(2)))).toString('utf8'), body = text.slice(text.indexOf('\0') + 1), cut = body.indexOf('\n\n');
-    return { parents: [...body.slice(0, cut).matchAll(/^parent ([0-9a-f]+)$/gm)].map((m) => m[1]), byGitHub: /^committer GitHub </m.test(body.slice(0, cut)), message: body.slice(cut + 2) };
+    return { ts: Number(/^committer .*> (\d+) /m.exec(body.slice(0, cut))?.[1]) * 1000 || 0, parents: [...body.slice(0, cut).matchAll(/^parent ([0-9a-f]+)$/gm)].map((m) => m[1]), byGitHub: /^committer GitHub </m.test(body.slice(0, cut)), message: body.slice(cut + 2) };
   } catch { return null; }
 }
 // PRs entre dois pontos do ramo principal: commit de fusão ("Merge pull request #N") ou commit único ("Título (#N)")
@@ -528,13 +561,75 @@ async function mergedBetween(common, from, to) {
   }
   mergeCache.set(key, out); return out;
 }
+// a pasta do Git partilhada por todos os worktrees, e o nome do ramo principal do GitHub (ou os dois habituais)
+const commonDirOf = (git) => fsp.readFile(path.join(git, 'commondir'), 'utf8').then((t) => path.resolve(git, t.trim()), () => git);
+async function mainBranches(common) {
+  const head = await fsp.readFile(path.join(common, 'refs', 'remotes', 'origin', 'HEAD'), 'utf8').catch(() => ''), known = /^ref: refs\/remotes\/origin\/([\w./-]+)$/.exec(head.trim())?.[1];
+  return known && !known.includes('..') ? [known] : ['main', 'master'];
+}
+// PRs por fechar: os que o Claude abriu nas sessões recentes, menos os que se sabe que fecharam. Nunca se pergunta ao GitHub:
+// uma fusão feita no site só se vê depois do pull. Se o Git já arrumou os commits num pacote (não se leem), o PR sai da lista em vez de se adivinhar.
+const mergedCache = new Map();
+async function mergedNumbers(common, since) {
+  const numbers = new Set(); let sure = false;
+  for (const branch of await mainBranches(common)) {
+    const tip = (await fsp.readFile(path.join(common, 'refs', 'remotes', 'origin', branch), 'utf8').catch(() => '')).trim(); if (!/^[0-9a-f]{40,64}$/.test(tip)) continue;
+    const key = `${tip}:${since}`; let got = mergedCache.get(key);
+    if (!got) {
+      got = { numbers: [], sure: false };
+      for (let h = tip, i = 0; h && i < WALK_MAX * 3; i++) {
+        const c = await readCommitObject(common, h); if (!c) break;
+        if (c.ts && c.ts < since) { got.sure = true; break; }
+        const head = c.message.split('\n')[0], m = /^Merge pull request #(\d+) from \S+/.exec(head) || (c.byGitHub && /\(#(\d+)\)$/.exec(head)); if (m) got.numbers.push(+m[1]);
+        h = c.parents[0]; if (!h) got.sure = true;
+      }
+      if (mergedCache.size > 50) mergedCache.clear(); mergedCache.set(key, got);
+    }
+    for (const n of got.numbers) numbers.add(n); sure ||= got.sure;
+  }
+  return { numbers, sure };
+}
+async function readOpenPrs(projects, sessions) {
+  const repos = new Map(); // pasta do Git -> { projectId, prs, closed }
+  for (const p of [...projects].sort((a, b) => b.lastActivity - a.lastActivity)) {
+    const list = sessions.filter((s) => (s.cwd || s.folder) === p.path); if (!list.some((s) => s.prs.length || s.merges.length || s.closedPrs.length)) continue;
+    const git = await gitDirOf(p.path); if (!git) continue;
+    const common = await commonDirOf(git), r = repos.get(common) || { prs: new Map(), closed: new Set() }; repos.set(common, r);
+    for (const s of list) {
+      for (const x of s.prs) { const id = `${x.repo}#${x.number}`, old = r.prs.get(id); if (!old || x.ts < old.ts) r.prs.set(id, { ...x, id, projectId: p.id, title: x.title || old?.title || '' }); }
+      for (const m of s.merges) r.closed.add(m.number); for (const n of s.closedPrs) r.closed.add(n);
+    }
+  }
+  const out = [];
+  for (const [common, r] of repos) {
+    const open = [...r.prs.values()].filter((x) => !r.closed.has(x.number)); if (!open.length) continue;
+    const { numbers, sure } = await mergedNumbers(common, Math.min(...open.map((x) => x.ts)));
+    if (sure) out.push(...open.filter((x) => !numbers.has(x.number)));
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+}
+// Ramo trocado: uma sessão mudou o ramo da pasta onde outra estava a trabalhar. Só se avisa quando se sabe qual foi (um comando dela apanha a hora da mudança);
+// se foste tu, no terminal, já sabes. Deixa de contar quando o ramo volta, quando escreves nessa conversa ou ao fim de BRANCH_MS.
+const BRANCH_MS = 30 * 60_000;
+async function branchMoved(cwd, list, open, now) {
+  const near = list.filter((s) => now - s.lastTs < 2 * BRANCH_MS); if (near.length < 2 || !near.some((s) => s.switches.length)) return null;
+  const git = await gitDirOf(cwd); if (!git) return null;
+  const head = /^ref: refs\/heads\/(.+)$/.exec((await fsp.readFile(path.join(git, 'HEAD'), 'utf8').catch(() => '')).trim())?.[1];
+  const moves = (await readReflog(path.join(git, 'logs', 'HEAD'), BRANCH_MS)).flatMap((l) => { const m = /^checkout: moving from (\S+) to (\S+)$/.exec(l.what); return m ? [{ from: m[1], to: m[2], ts: l.ts }] : []; });
+  const did = (s, ts) => s.switches.some((w) => ts >= w.from - 2000 && ts <= w.to + 2000);
+  for (const m of moves.reverse()) {
+    if (m.from === m.to || m.from === head || /^[0-9a-f]{40}$/.test(m.from) || !near.some((s) => did(s, m.ts))) continue;
+    const victim = near.find((s) => !did(s, m.ts) && s.firstTs < m.ts && s.branches.findLast((b) => b.ts <= m.ts)?.name === m.from && (open.has(s.sessionId) || s.lastTs > m.ts) && m.ts - (s.branches.findLast((b) => b.ts <= m.ts)?.last || 0) < BRANCH_MS && !s.prompts.some((p) => p.ts > m.ts));
+    if (victim) return { from: clip(m.from, 60), to: clip(head || m.to, 60), ts: m.ts, title: victim.title || clip(victim.firstPrompt, 90) };
+  }
+  return null;
+}
 async function readMerges(projects, sessions) {
   const seen = new Set(), out = new Map();
   for (const p of [...projects].sort((a, b) => b.lastActivity - a.lastActivity)) {
     const git = await gitDirOf(p.path); if (!git) continue;
-    const common = await fsp.readFile(path.join(git, 'commondir'), 'utf8').then((t) => path.resolve(git, t.trim()), () => git); if (seen.has(common)) continue; seen.add(common);
-    const head = await fsp.readFile(path.join(common, 'refs', 'remotes', 'origin', 'HEAD'), 'utf8').catch(() => ''), known = /^ref: refs\/remotes\/origin\/([\w./-]+)$/.exec(head.trim())?.[1];
-    for (const branch of known && !known.includes('..') ? [known] : ['main', 'master']) {
+    const common = await commonDirOf(git); if (seen.has(common)) continue; seen.add(common);
+    for (const branch of await mainBranches(common)) {
       // só os últimos três: um pull depois de férias não enche o céu
       const found = []; for (const l of await readReflog(path.join(common, 'logs', 'refs', 'remotes', 'origin', branch))) if (!/^0+$/.test(l.from)) for (const m of (await mergedBetween(common, l.from, l.to)).slice(0, 3).reverse()) found.push({ ...m, ts: l.ts });
       for (const m of found.slice(-3)) out.set(`${p.id}#${m.number}`, { id: `${p.id}#${m.number}`, projectId: p.id, ...m });
@@ -549,6 +644,15 @@ async function readMerges(projects, sessions) {
 // número do PR que um comando funde; "" se não for uma fusão certa neste repositório
 const MERGE_CMD = /(?:^|[;&|({\n])\s*gh pr merge((?:\s+--?[\w-]+)*)\s+#?(\d+)\b([^;&|\n]*)/;
 const mergeOf = (name, input) => { const m = COMMAND_TOOLS.has(name) && MERGE_CMD.exec(String(input.command || '')); return m && !/--(?:auto|disable-auto|repo|help)\b|\s-R\b/.test(m[1] + m[3]) ? +m[2] : 0; };
+
+// abrir ou fechar um PR: { title } ou { close: número }; null se for noutra coisa
+const PR_CMD = /(?:^|[;&|({\n])\s*gh pr (create|close)\b([^\n]*)/, SWITCH_CMD = /(?:^|[;&|({\n])\s*(?:git\s+(?:-\S+\s+)*(?:switch|checkout)|gh pr checkout)\b/;
+function prOf(name, input) {
+  const cmd = String(input.command || ''), m = COMMAND_TOOLS.has(name) && PR_CMD.exec(cmd); if (!m) return null;
+  if (m[1] === 'close') { const n = /\s#?(\d+)\b/.exec(m[2]); return n ? { close: +n[1] } : null; }
+  const t = /--title[ =]+(?:"((?:[^"\\]|\\.)*)"|'([^']*)')/.exec(cmd.slice(m.index)), title = t ? (t[1] ?? t[2]).replace(/\\(.)/g, '$1') : '';
+  return { title: /[$`]/.test(title) ? '' : clip(title, 90) };
+}
 
 // sessões guardadas, a partir de `cutoff` (0 = todas); as já lidas vêm da cache
 async function readSessions(root, cutoff) {
@@ -600,12 +704,13 @@ async function scanClaudeCode() {
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const files = {};
     let busy = list.some((s) => open.get(s.sessionId)?.status === 'busy');
-    const agents = []; let attention = ''; let attentionSince = 0; let asking = ''; let activeMs = 0; let prompts = 0; const commands = [];
+    const background = [], agents = []; let attention = ''; let attentionSince = 0; let asking = ''; let activeMs = 0; let prompts = 0; const commands = [];
     for (const s of list) {
       for (const k in tokens) tokens[k] += s.tokens[k];
       activeMs += Math.min(8 * 3600_000, Math.max(0, s.lastTs - s.firstTs)); prompts += s.messages;
       for (const [f, n] of Object.entries(s.files)) files[f] = (files[f] || 0) + n;
       const age = now - s.lastTs;
+      background.push(...backgroundAlive(s, open.get(s.sessionId), !open.size, now));
       if (age < ATTENTION_MAX) {
         agents.push(...s.pending.filter((p) => SUBAGENT_TOOLS.has(p.name)).map((p) => ({ label: p.desc, ts: p.ts })), ...await helpersAlive(s, now));
         // comandos ainda sem resultado (a correr ou à espera de autorização): um bastidor cada
@@ -629,7 +734,8 @@ async function scanClaudeCode() {
       agents: agents.slice(0, 6),
       resumed: resumedAt(latest),
       asking, questions: openQuestions(list, now), memory: memoryOf(latest, compacts),
-      checks: { running: running ? { kind: running.check.kind, ts: running.ts } : null, last: checks[0] || null, passed: ofToday.filter((c) => c.ok).length, failed: ofToday.filter((c) => c.ok === false).length, unknown: ofToday.filter((c) => c.ok === null).length },
+      background: background.sort((a, b) => a.ts - b.ts).slice(0, 6), branchMoved: await branchMoved(cwd, list, open, now),
+      checks: { changed: changedSince(checks[0], list.flatMap((s) => s.touches)), running: running ? { kind: running.check.kind, ts: running.ts } : null, last: checks[0] || null, passed: ofToday.filter((c) => c.ok).length, failed: ofToday.filter((c) => c.ok === false).length, unknown: ofToday.filter((c) => c.ok === null).length },
       id: 'cc-' + shortHash(cwd), source: 'claude-code', name: baseName(cwd) || cwd, path: cwd,
       description: latest.title || clip(latest.firstPrompt, 140),
       branch: latest.branch, sessions: list.length,
@@ -648,7 +754,7 @@ async function scanClaudeCode() {
       activeMinutes: Math.round(activeMs / 60_000), prompts,
     });
   }
-  return { ok: true, root, projects, sessions, commits: await readCommits(projects), merges: await readMerges(projects, sessions) };
+  return { ok: true, root, projects, sessions, commits: await readCommits(projects), merges: await readMerges(projects, sessions), prs: await readOpenPrs(projects, sessions) };
 }
 
 // ------------------------------------------------------- modo demonstração
@@ -660,7 +766,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', asking: extra.asking || '', questions: extra.questions || [], memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
+    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', background: extra.background || [], branchMoved: extra.branchMoved || null, asking: extra.asking || '', questions: extra.questions || [], memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
     activeMinutes: 40 + parseInt(shortHash(id).slice(0, 4), 16) % 2600, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -669,12 +775,13 @@ function demoProjects() {
   const stage = c < .33 ? 0 : c < .66 ? 1 : 2;
   return [
     mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
-      { description: 'Loja online de exemplo em React',
+      { description: 'Loja online de exemplo em React', branchMoved: stage === 2 ? { from: 'feat/carrinho', to: 'main', ts: now - 40_000, title: 'Carrinho de compras' } : null,
+        checks: { changed: { n: 2, files: ['Cart.tsx', 'api.ts'] }, running: null, last: { kind: 'testes', ts: now - 35 * min, ok: true }, passed: 3, failed: 1, unknown: 0 },
         ...(stage === 0
           ? { actions: [{ kind: 'read', label: 'A ler Cart.tsx', file: 'Cart.tsx', ts: now - 5_000 }, { kind: 'search', label: 'A procurar no código', ts: now - 25_000 }, { kind: 'web', label: 'A pesquisar na web', ts: now - 50_000 }] }
           : { action: { kind: 'edit', label: 'A editar Cart.tsx', file: 'Cart.tsx', ts: now - 20_000 } }), files: [{ file: 'Cart.tsx', edits: 14 }, { file: 'api.ts', edits: 6 }], subagents: stage === 0 ? 0 : stage === 1 ? 2 : 3, agents: [{ label: 'Rever o carrinho', ts: now - 95_000 }, { label: 'Procurar imagens pesadas', ts: now - 70_000 }, { label: 'Testar pagamentos', ts: now - 30_000 }].slice(0, stage === 0 ? 0 : stage + 1), completions: stage ? [{ title: 'Carrinho de compras', ts: now - (c - .33) * 90_000 }] : [] }),
     mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
-      { asking: 'O menu principal deve abrir com música ou em silêncio?', description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', attentionSince: now - 12 * min, commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
+      { asking: 'O menu principal deve abrir com música ou em silêncio?', description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', attentionSince: now - 12 * min, background: [{ label: 'A correr npm run', ts: now - 190 * min }], commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
     mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
       { description: 'API de reservas de salas', ago: 5 * day }),
     mk('receitas', 'app-receitas', [T('Ecrã de receitas', 'completed'), T('Lista de compras', 'in_progress', 'A fazer a lista de compras'), T('Modo offline', 'pending')],
@@ -914,6 +1021,11 @@ function recentMerges(projects) {
   const n = Math.floor(Date.now() / 3600_000);
   return onlyVisible(projects, data.settings.demo ? [{ id: 'demo-pr' + n, projectId: 'demo-loja', number: 10 + n % 90, title: 'Pagamentos com MB Way', ts: n * 3600_000 }] : lastScan.merges || []);
 }
+// PRs por fechar, do mais antigo para o mais novo
+function openPrs(projects) {
+  const now = Date.now(), H = 3600_000;
+  return onlyVisible(projects, data.settings.demo ? [{ id: 'demo/loja#12', repo: '', projectId: 'demo-loja', number: 12, title: 'Página de produto mais leve', ts: now - 52 * H }, { id: 'demo/jogo#4', repo: '', projectId: 'demo-jogo', number: 4, title: 'Níveis 1 a 3', ts: now - 5 * H }] : lastScan.prs || []);
+}
 function onlyVisible(projects, list) {
   return list.flatMap((c) => { const p = projects.find((x) => x.id === c.projectId); return p && !p.hidden ? [{ ...c, project: p.displayName }] : []; });
 }
@@ -1056,7 +1168,7 @@ function buildState() {
   if (!data.settings.demo) markClashes(all);
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all), commits: recentCommits(all), merges: recentMerges(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all), commits: recentCommits(all), merges: recentMerges(all), prs: openPrs(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -1084,23 +1196,25 @@ async function searchArchive(q) {
   const hidden = new Set(Object.entries(data.projectsMeta).filter(([, m]) => m.hidden).map(([id]) => id)), words = plain(q).split(/\s+/).filter(Boolean).slice(0, 8);
   const list = data.settings.demo ? demoArchive() : (await readSessions(claudeDir(), 0)).filter((s) => s.prompts.length).map((s) => {
     const cwd = s.cwd || s.folder, id = 'cc-' + shortHash(cwd);
-    return { id: s.fileId, projectId: id, project: data.projectsMeta[id]?.displayName || baseName(cwd) || cwd, path: s.cwd, title: s.title || s.firstPrompt, start: s.firstTs, end: s.lastTs, prompts: s.prompts };
+    return { id: s.fileId, projectId: id, project: data.projectsMeta[id]?.displayName || baseName(cwd) || cwd, path: s.cwd, title: s.title || s.firstPrompt, start: s.firstTs, end: s.lastTs, prompts: s.prompts, files: s.files, mentions: s.mentions };
   });
   const found = [];
   for (const s of list.sort((a, b) => b.end - a.end)) {
     if (hidden.has(s.projectId)) continue;
-    const head = plain(`${s.title} ${s.project}`), texts = s.prompts.map((p) => plain(p.text)), all = head + ' ' + texts.join(' ');
+    const head = plain(`${s.title} ${s.project}`), texts = s.prompts.map((p) => plain(p.text)), files = Object.entries(s.files || {}).sort((a, b) => b[1] - a[1]), names = files.map(([f]) => plain(f)), said = [...(s.mentions || [])], all = [head, ...texts, ...names, ...said].join(' ');
     if (!words.every((w) => all.includes(w))) continue;
+    const known = [head, ...texts, ...names].join(' '); // o que falta aqui só apareceu num comando
     // o pedido com mais palavras da pesquisa, cortado à volta da primeira
     let hit = null, best = 0;
     texts.forEach((t, i) => { const n = words.filter((w) => t.includes(w)).length; if (n > best) { best = n; hit = i; } });
     const p = hit === null ? s.prompts[0] : s.prompts[hit], at = hit === null ? 0 : Math.max(0, texts[hit].indexOf(words.find((w) => texts[hit].includes(w))) - 50);
-    found.push({ id: /^[\w-]+$/.test(s.id) ? s.id : '', projectId: s.projectId, project: s.project, path: s.path, title: clip(s.title, 90), start: s.start, end: s.end, count: s.prompts.length, excerpt: { ts: p.ts, text: (at ? '…' : '') + clip(p.text.slice(at), 160) } });
+    found.push({ id: /^[\w-]+$/.test(s.id) ? s.id : '', projectId: s.projectId, project: s.project, path: s.path, title: clip(s.title, 90), start: s.start, end: s.end, count: s.prompts.length, mentioned: words.some((w) => !known.includes(w)), files: words.length ? files.filter((_, i) => words.some((w) => names[i].includes(w))).slice(0, 3).map(([file, edits]) => ({ file, edits })) : [], excerpt: { ts: p.ts, text: (at ? '…' : '') + clip(p.text.slice(at), 160) } });
   }
   return { total: list.length, found: found.length, items: found.slice(0, ARCHIVE_MAX) };
 }
 function demoArchive() {
-  const mk = (project, title, days, ...prompts) => { const end = Date.now() - days * 86400_000; return { id: '', projectId: 'demo-' + project[1], project: project[0], path: '', title, start: end - 5400_000, end, prompts: prompts.map((text, i) => ({ ts: end - 5000_000 + i * 900_000, text })) }; };
+  const FILES = { 'demo-loja': { 'Cart.tsx': 14, 'api.ts': 6 }, 'demo-jogo': { 'player.gd': 7 }, 'demo-tese': { 'intro.tex': 11 }, 'demo-dados': { 'graficos.py': 5 } };
+  const mk = (project, title, days, ...prompts) => { const end = Date.now() - days * 86400_000; return { id: '', projectId: 'demo-' + project[1], project: project[0], path: '', files: FILES['demo-' + project[1]], title, start: end - 5400_000, end, prompts: prompts.map((text, i) => ({ ts: end - 5000_000 + i * 900_000, text })) }; };
   const loja = ['loja-online', 'loja'], jogo = ['jogo-plataformas', 'jogo'], tese = ['relatorio-final', 'tese'], dados = ['analise-dados', 'dados'];
   return [
     mk(loja, 'Carrinho de compras', 0, 'Faz o carrinho guardar os produtos quando se fecha a página', 'O total não está a contar o IVA'), mk(jogo, 'Física do salto', 1, 'O salto parece pesado, dá-lhe mais tempo no ar'),

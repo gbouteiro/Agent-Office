@@ -145,7 +145,7 @@ export function reunioes(k) {
 }
 
 // -------------------------------------------------------------- servidores
-// Um bastidor por comando a correr; vermelho se falhou. O painel por cima diz há quanto tempo corre cada um.
+// Um bastidor por comando a correr; vermelho se falhou, âmbar se ficou em segundo plano. O painel por cima diz há quanto tempo corre cada um.
 export function servidores(k) {
   const { W, D } = k, cap = k.r.cap, black = k.mat('#171b22', { metalness: .4, roughness: .45 }), steel = k.mat('#454d59', { metalness: .5, roughness: .4 }), cyan = glow('#2fd4e8');
   k.floor((g, s) => { // chão técnico: placas com furos e juntas a brilhar
@@ -187,11 +187,11 @@ export function servidores(k) {
   const beacon = new THREE.Group(); k.add(beacon, 5.65, 2.5, .4); const domeM = glow('#5a1f22'), dome = new THREE.Mesh(new THREE.SphereGeometry(.1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), domeM); beacon.add(dome); k.cyl(.12, .12, .05, steel, 5.65, 2.47, .4);
   const ray = new THREE.Mesh(new THREE.ConeGeometry(.32, 1.1, 16, 1, true).translate(0, -.55, 0).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ff4040', transparent: true, opacity: .25, side: THREE.DoubleSide, depthWrite: false })); ray.position.y = .04; beacon.add(ray);
 
-  let key = '', acc = 0, run = 0, fail = 0;
+  let key = '', acc = 0, run = 0, fail = 0, back = 0; // back: em segundo plano
   const draw = (items) => {
-    const g = noc.g; g.textAlign = 'left'; g.fillStyle = '#081016'; g.fillRect(0, 0, 1120, 264); g.fillStyle = fail ? '#ff5c5c' : '#2fd4e8'; g.fillRect(0, 0, 10, 264); font(g, 40, 700); g.fillText(run ? `${run} ${run === 1 ? 'comando a correr' : 'comandos a correr'}` : fail ? 'Comando falhado' : 'Tudo parado', 36, 54);
+    const g = noc.g; g.textAlign = 'left'; g.fillStyle = '#081016'; g.fillRect(0, 0, 1120, 264); g.fillStyle = fail ? '#ff5c5c' : '#2fd4e8'; g.fillRect(0, 0, 10, 264); font(g, 40, 700); g.fillText(run ? `${run} ${run === 1 ? 'comando a correr' : 'comandos a correr'}${back ? ` e ${back} em segundo plano` : ''}` : back ? `${back} em segundo plano` : fail ? 'Comando falhado' : 'Tudo parado', 36, 54);
     if (!items.length) { g.fillStyle = '#7f95a5'; font(g, 28, 500, true); g.fillText('à espera do próximo comando', 36, 140); }
-    items.slice(0, 6).forEach((it, i) => { const x = 36 + (i % 2) * 545, y = 112 + ((i / 2) | 0) * 56; g.fillStyle = it.failed ? '#ff7a7a' : '#5bff9a'; font(g, 27, 500, true); g.fillText(fit(g, `${it.failed ? '✗' : '›'} ${it.cmd}`, 330), x, y); g.fillStyle = '#9fb2c0'; g.textAlign = 'right'; g.fillText(it.ts ? since(it.ts) : '', x + 510, y); g.textAlign = 'left'; });
+    items.slice(0, 6).forEach((it, i) => { const x = 36 + (i % 2) * 545, y = 112 + ((i / 2) | 0) * 56; g.fillStyle = it.failed ? '#ff7a7a' : it.bg ? '#ffc061' : '#5bff9a'; font(g, 27, 500, true); g.fillText(fit(g, `${it.failed ? '✗' : it.bg ? '↻' : '›'} ${it.cmd}`, 330), x, y); g.fillStyle = '#9fb2c0'; g.textAlign = 'right'; g.fillText(it.ts ? since(it.ts) : '', x + 510, y); g.textAlign = 'left'; });
     noc.tex.needsUpdate = true;
   };
   return {
@@ -200,16 +200,16 @@ export function servidores(k) {
       for (const f of fans) f.rotation.x += dt * (run ? 9 : 2); beacon.visible = true; ray.visible = fail > 0; beacon.rotation.y = t * 4; domeM.color.set(fail ? '#ff4040' : '#5a1f22');
       for (const { p, o, v } of pulses) { p.visible = run > 0; p.position.x = 1.2 + ((t * v + o) % 1) * 4.5; }
       if ((acc += dt) < .13) return; acc = 0;
-      racks.forEach((r, i) => { for (let n = 0; n < UNITS * LEDS; n++) { const j = i * UNITS * LEDS + n; if (r.state === 'off') C.set(n % 9 === 0 ? '#1f5a4a' : '#2b333d'); else if (r.state === 'fail') C.set(Math.floor(t * 3) % 2 ? '#ff3b3b' : '#4a1b1e'); else C.set(Math.random() < .35 ? '#20463a' : n % 3 === 2 ? '#2fd4e8' : '#5bff9a'); leds.setColorAt(j, C); } });
+      racks.forEach((r, i) => { for (let n = 0; n < UNITS * LEDS; n++) { const j = i * UNITS * LEDS + n; if (r.state === 'off') C.set(n % 9 === 0 ? '#1f5a4a' : '#2b333d'); else if (r.state === 'fail') C.set(Math.floor(t * 3) % 2 ? '#ff3b3b' : '#4a1b1e'); else if (r.state === 'bg') C.set(Math.sin(t * 1.2 + n * .7) > .2 ? '#ffb347' : '#4a3820'); else C.set(Math.random() < .35 ? '#20463a' : n % 3 === 2 ? '#2fd4e8' : '#5bff9a'); leds.setColorAt(j, C); } });
       leds.instanceColor.needsUpdate = true;
     },
     update({ racks: items = [] }) {
       const s = JSON.stringify(items) + (items.length ? Math.floor(Date.now() / 60_000) : ''); if (s === key) return; key = s;
-      run = items.filter((x) => !x.failed).length; fail = items.length - run;
+      back = items.filter((x) => x.bg).length; fail = items.filter((x) => x.failed).length; run = items.length - fail - back;
       racks.forEach((r, i) => {
-        const it = items[i]; r.state = it ? (it.failed ? 'fail' : 'run') : 'off'; r.strip.material.color.set(r.state === 'fail' ? '#ff4040' : r.state === 'run' ? '#5bff9a' : '#2a3440');
+        const it = items[i]; r.state = it ? (it.failed ? 'fail' : it.bg ? 'bg' : 'run') : 'off'; r.strip.material.color.set(r.state === 'fail' ? '#ff4040' : r.state === 'run' ? '#5bff9a' : r.state === 'bg' ? '#ffb347' : '#2a3440');
         for (let u = 0; u < UNITS; u++) units.setColorAt(i * UNITS + u, C.set(r.state === 'fail' ? '#5c2529' : '#363e4a'));
-        r.tag.visible = !!it; r.el.classList.toggle('fail', !!it?.failed); if (it) { r.el.querySelector('b').textContent = it.project; r.el.querySelector('span').textContent = it.cmd; }
+        r.tag.visible = !!it; r.el.classList.toggle('fail', !!it?.failed); r.el.classList.toggle('back', !!it?.bg); if (it) { r.el.querySelector('b').textContent = it.project; r.el.querySelector('span').textContent = it.bg ? `${it.cmd} há ${since(it.ts)}` : it.cmd; }
       });
       units.instanceColor.needsUpdate = true; draw(items);
     },

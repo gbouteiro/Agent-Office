@@ -14,7 +14,7 @@ export function createReplay({ live, apply, onTime, onToggle, toast }) {
     const st = live(), end = data.dayStart + (slot + 1) * SLOT_MS, by = new Map(data.projects.map((p) => [p.id, p]));
     return { ...st, replay: true, justDone: playing ? data.projects.filter((p) => p.done.some((c) => c.ts >= end - SLOT_MS && c.ts < end)).map((p) => p.id) : [], projects: st.projects.map((p) => {
       const d = by.get(p.id);
-      const calm = { attention: '', attentionSince: 0, stuck: null, lastError: null, checks: null, commands: [], subagents: 0, agents: [], resumed: null, clash: '', asking: '', questions: [], memory: null, live: false, currentTask: '', activity: '' };
+      const calm = { attention: '', attentionSince: 0, stuck: null, lastError: null, checks: null, commands: [], subagents: 0, agents: [], resumed: null, clash: '', background: [], branchMoved: null, asking: '', questions: [], memory: null, live: false, currentTask: '', activity: '' };
       if (!d) return p.archived ? p : { ...p, ...calm, away: true, status: 'idle', stale: false };
       const later = new Set(d.done.filter((c) => c.ts >= end).map((c) => c.title)), done = d.done.filter((c) => c.ts < end).sort((a, b) => b.ts - a.ts);
       const tasks = p.tasks.map((t) => (later.has(t.title) ? { ...t, status: 'pending' } : t)), n = tasks.filter((t) => t.status === 'completed').length, work = [slot - 1, slot, slot + 1].some((s) => d.slots.includes(s)); // folga de um bloco: ninguém se levanta por 10 minutos
