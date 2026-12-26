@@ -76,6 +76,11 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Modo cinema:** a câmara passeia sozinha pelos projetos, bom para um segundo ecrã. Abre-se pela pesquisa; sai com Esc.
 - **Nota:** no painel do projeto podes deixar um recado para ti. Fica um post-it no monitor da secretária.
 
+## Nas conversas
+
+- **Perguntas por responder:** quando o Claude acaba uma resposta com uma pergunta, ela aparece no balão, no painel do projeto e no botão azul da barra, que as junta todas. Sai quando escreves nessa conversa, quando carregas em “Já tratei disto” ou ao fim de 3 dias.
+- **Memória da conversa:** aviso quando a sessão ativa passa de 80% do tamanho a que o Claude Code a costuma resumir. O valor aprende-se com os resumos que já houve; sem nenhum, não há aviso.
+
 ## O mundo à volta
 
 - **Cidade dos projetos:** o escritório fica num miradouro e cada edifício alto lá em baixo é um projeto. A altura são as horas de trabalho dos últimos dias, as janelas acesas são as tarefas feitas, a grua aparece enquanto se trabalha, a bandeira quando está concluído, a luz laranja quando precisa de ti e o fumo quando há um erro por resolver. Clicar num edifício abre o projeto. Quando acaba uma tarefa há foguetes por cima do edifício.
@@ -85,6 +90,7 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Conversas:** de vez em quando alguém diz uma frase com factos verdadeiros do seu projeto.
 - **Rádio:** música calma composta na hora. Quanto mais gente a trabalhar, mais instrumentos. Também se liga clicando no rádio da sala de estar.
 - **Gaivota e golfinhos:** só por graça. A gaivota pousa de vez em quando no escritório (clica nela para a assustar) e, se houver piza, leva uma fatia. Um grupo de golfinhos atravessa o rio aos saltos.
+- **Céu e rio:** o sol põe-se por trás da ponte, a lua e as estrelas saem à noite e a luz brilha na água. Os monumentos e as pontes ficam iluminados, e a torre à beira do rio tem um foco. De dia, com bom tempo, há balões de ar quente e andorinhas.
 - **Postal do dia:** imagem para guardar com o escritório, a cidade e os números de hoje, sem nomes de projetos no resumo.
 - **Telejornal:** no largo, atrás do planeamento, um ecrã gigante passa a Pombo TV. O pombo apresentador baralha os papéis e lê notícias inventadas, com diretos à chuva e uma faixa a correr em baixo. Clicar no ecrã abre a emissão em grande. É só para rir: nada ali é verdade.
 - **Dirigível:** cada commit feito e cada PR fundido num projeto passa uma vez a voar em frente à câmara, com o pombo a festejar e a mensagem pintada de lado. Clicar nele abre o projeto. O escritório só lê o que o Git já guarda na pasta do projeto, por isso também conta os commits que fazes à mão; uma fusão feita no site do GitHub só aparece depois do `git pull` (ou `fetch`) seguinte.

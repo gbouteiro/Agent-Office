@@ -8,6 +8,7 @@ import { Cat } from './cat.js';
 import { seasonFor, SEASON_LABELS } from './season.js';
 import { daysTo } from './prazos.js';
 import { createEnergia } from './energia.js';
+import { createPerguntas } from './perguntas.js';
 import { Gull } from './gaivota.js';
 import { createArquivo } from './arquivo.js';
 import { createTelejornal } from './telejornal.js';
@@ -284,7 +285,7 @@ function applyState(st) {
   applyQueue = applyQueue.then(() => doApply(st)).catch((e) => console.error(e)); return applyQueue; }
 async function doApply(st) {
   const first = !state;
-  state = st;
+  state = st; perguntas.filter(st.projects);
   const vis = visibleProjects();
   const rooms = roomsFor(vis);
   const spec = assignSeats(rooms.desk);
@@ -370,6 +371,7 @@ async function doApply(st) {
   if (dlgJournal.open) renderJournal();
   if (st.stats) { agenda.refresh(); ritmo.refresh(); }
   if (st.energy) energia.refresh();
+  perguntas.refresh();
   if (selected) { if (st.projects.find((p) => p.id === selected)) renderDrawer(); else closeDrawer(); }
   document.body.classList.toggle('labels-off', !st.settings.showLabels);
   applyFocus();
@@ -510,10 +512,14 @@ function dayBuckets(p, days) {
 }
 // cores claras levam a inicial a escuro
 const isPale = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(String(hex).slice(i, i + 2), 16) / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b > .18; };
+// a conversa em curso está perto do tamanho a que o Claude Code a costuma resumir
+const memoryFull = (p) => p.live && p.memory?.pct >= 80;
 function badgesFor(p) {
   const out = [];
   if (p.attention === 'permission') out.push(`<span class="chip attn">✋ precisa de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}</span>`);
+  else if (p.questions?.length) out.push(`<span class="chip reply" title="${esc(p.questions[0].text)}">💬 ${p.questions.length > 1 ? `${p.questions.length} perguntas` : 'fez-te uma pergunta'}</span>`);
   else if (p.attention === 'reply') out.push('<span class="chip reply">💬 à tua espera</span>');
+  if (memoryFull(p)) out.push(`<span class="chip mem">memória a ${p.memory.pct}%</span>`);
   if (p.clash) out.push(`<span class="chip stuck">🔧 duas sessões em ${esc(p.clash)}</span>`);
   if (p.stuck) out.push(`<span class="chip stuck">${p.stuck.kind === 'error' ? `🔁 mesmo erro ${p.stuck.n}×` : `⚠ encalhado há ${Worker.waited(p.stuck.since)}`}</span>`);
   else if (p.lastError) out.push('<span class="chip err">! erro</span>');
@@ -589,7 +595,7 @@ function flyToTower(id) { const v = world.on && world.viewOf(id); if (v) flyTo(v
 function flyToCity() {
   if (!world.on) return toast('A cidade está desligada nas Definições.');
   const b = office.bounds, cx = (b.xMin + b.xMax) / 2;
-  flyTo({ target: new THREE.Vector3(cx + 2, -7, b.zMin - 26), pos: new THREE.Vector3(cx + 8, 15, b.zMin + 6) });
+  flyTo({ target: new THREE.Vector3(cx - 1, 2.5, b.zMin - 34), pos: new THREE.Vector3(cx + 7, 13, b.zMin + 6) });
 }
 function flyToOverview() {
   const b = office.bounds; camPos = null;
@@ -682,13 +688,16 @@ function renderDrawer() {
   $('#d-current').textContent = p.currentTask || p.nextStep || (p.lastPrompt ? '“' + p.lastPrompt + '”' : '');
   // avisos
   const notes = [];
-  if (p.attention === 'permission') notes.push(['attn', `<b>À espera de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}.</b> O Claude Code fez uma pergunta ou pediu uma autorização. Vai ao terminal ou à app.`]);
-  else if (p.attention === 'reply') notes.push(['reply', '<b>Terminou a resposta</b> e está à espera da tua próxima mensagem.']);
+  if (p.attention === 'permission') notes.push(['attn', `<b>À espera de ti${p.attentionSince ? ' há ' + Worker.waited(p.attentionSince) : ''}.</b> ${p.asking ? `<q>${esc(p.asking)}</q> Responde no terminal ou na app.` : 'O Claude Code fez uma pergunta ou pediu uma autorização. Vai ao terminal ou à app.'}`]);
+  for (const q of p.questions || []) notes.push(['reply', `<b>Perguntou-te ${ago(q.ts)}:</b> <q>${esc(q.text)}</q> <button type="button" class="link" data-answered="${esc(q.id)}">Já tratei disto</button>`]);
+  if (p.attention === 'reply' && !p.questions?.length) notes.push(['reply', '<b>Terminou a resposta</b> e está à espera da tua próxima mensagem.']);
   if (p.stuck) notes.push(['stuck', esc(stuckText(p)) + ' Vale a pena ir ver a sessão.']);
   if (p.clash) notes.push(['stuck', `<b>Duas sessões estão a mexer em ${esc(p.clash)}.</b> Uma pode apagar o trabalho da outra: deixa uma acabar primeiro.`]);
   if (p.lastError) notes.push(['err', `<b>Um comando falhou</b> (${esc(p.lastError.tool)}) ${ago(p.lastError.ts)}.`]);
+  if (memoryFull(p)) notes.push(['info', `<b>A memória desta conversa está a ${p.memory.pct}%.</b> Quando encher, o Claude resume-a e pode perder pormenores. Se vais mudar de assunto, começa uma conversa nova: o botão “Retomar onde paraste” copia-te um resumo.`]);
   if (p.subagents) notes.push(['info', `${p.subagents} subagente${p.subagents > 1 ? 's' : ''} a trabalhar em paralelo.`]);
   $('#d-alerts').innerHTML = notes.map(([k, t]) => `<p class="alert ${k}">${t}</p>`).join('');
+  $('#d-alerts').querySelectorAll('[data-answered]').forEach((b) => b.addEventListener('click', () => perguntas.dismiss(b.dataset.answered)));
   // ações rápidas
   $('#d-actions').innerHTML = `${p.status !== 'done' ? '<button class="btn small primary" id="d-resume" title="Copia um resumo do projeto, pronto a colar no Claude Code">Retomar onde paraste</button>' : ''}
     ${p.source === 'claude-code' && p.path && !state.sync.demo ? `<a class="btn small" href="${esc(vscodeUrl(p.path))}" title="Abre a pasta no Visual Studio Code (o browser pede confirmação)">Abrir no VS Code</a>` : ''}
@@ -904,6 +913,7 @@ const agenda = createAgenda({
 });
 const ritmo = createRitmo({ get: () => state.stats, onSelect: (id) => select(id) });
 const energia = createEnergia({ get: () => state.energy, onSelect: (id) => select(id) });
+const perguntas = createPerguntas({ get: () => (state ? visibleProjects() : []), onSelect: (id) => select(id), onChange: () => applyState(state) });
 const openEnergia = () => (state?.energy ? energia.open() : toast('Reinicia o servidor para veres a energia.'));
 const arquivo = createArquivo({ copy: copyText, toast, colorOf: (id) => { const p = visibleProjects().find((x) => x.id === id); return p ? look(p).accent || look(p).shirt : null; }, onProject: (id) => select(id, true) });
 const openArquivo = () => arquivo.open();
@@ -955,7 +965,7 @@ const palette = createPalette({
   items: () => [
     ...visibleProjects().map((p) => ({ kind: 'Projeto', label: p.displayName, hint: `${look(p).name}, ${STATUS_LABELS[p.status].toLowerCase()}`, color: STATUS_COLORS[p.status], run: () => select(p.id) })),
     ...office.rooms.map((r) => ({ kind: 'Sala', label: r.name, hint: 'Sala', color: r.color, run: () => flyToRoom(r) })),
-    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Chamar a gaivota', () => { if (!gull.come()) toast('A gaivota já anda por aí.'); }], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
+    ...[['Vista geral', flyToOverview], ['Ver a cidade', flyToCity], ['Passear a pé', () => walk.start()], ['Perguntas por responder', perguntas.open], ['Rever o dia', startReplay], ['Rádio', toggleRadio], ['Postal do dia', openPostcard], ['Telejornal da Pombo TV', tv.open], ['Ir ao largo', flyToSquare], ['Roda da sorte: o que faço agora?', openRoda], ['Mandar vir piza', () => { if (pizza.order()) flyToRoom(office.rooms.find((r) => r.id === 'rececao')); else toast('Já vem uma piza a caminho.'); }], ['Agenda e prazos', openAgenda], ['Ritmo de trabalho', openRitmo], ['Energia: gasto de tokens', openEnergia], ['Arquivo: procurar conversas antigas', openArquivo], ['Chamar a gaivota', () => { if (!gull.come()) toast('A gaivota já anda por aí.'); }], ['Jornal do dia', openJournal], ['Pomodoro', pomodoro.open], ['Modo cinema', cinema.start],
       ['Sincronizar', () => $('#btn-sync').click()], ['Importar chat', () => $('#btn-import').click()], ['Definições', () => $('#btn-settings').click()]].map(([label, run]) => ({ kind: 'Ação', label, run })),
   ],
 });

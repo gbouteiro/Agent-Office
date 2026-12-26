@@ -33,6 +33,7 @@
     </nav>
     <div class="actions">
       <button class="waiting" id="btn-waiting" type="button" hidden></button>
+      <button class="asked" id="btn-perguntas" type="button" title="Perguntas que o Claude te deixou no fim de uma resposta" hidden></button>
       <button class="sync-state" id="btn-sync" type="button" title="Ler agora as sessões do Claude Code e a pasta inbox"><i id="sync-dot"></i><span id="sync-text">—</span></button>
       <button class="btn icon pomo" id="btn-pomodoro" aria-label="Pomodoro">
         <svg viewBox="0 0 24 24" width="17" height="17"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 21a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15Zm0-11.500V13.500l2.500 1.500M9.500 2.800h5"/></svg><span></span>
@@ -155,6 +156,11 @@
   <dialog id="dlg-energia" class="dialog wide" aria-labelledby="energia-title">
     <header><h2 id="energia-title">Energia</h2><button class="close" id="energia-close" type="button" aria-label="Fechar">×</button></header>
     <div id="energia-body"></div>
+  </dialog>
+
+  <dialog id="dlg-perguntas" class="dialog wide perguntas" aria-labelledby="perguntas-title">
+    <header><h2 id="perguntas-title">Perguntas por responder</h2><button class="close" id="perguntas-close" type="button" aria-label="Fechar">×</button></header>
+    <div id="perguntas-body"></div>
   </dialog>
 
   <dialog id="dlg-tv" class="dialog wide" aria-labelledby="tv-title">

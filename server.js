@@ -160,6 +160,15 @@ function describeTool(name, input = {}) {
   }
 }
 
+// a pergunta com que uma resposta acaba (só o último parágrafo, sem formatação); '' se não acabar numa pergunta
+function closingQuestion(text) {
+  const last = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n\n').trim().split(/\n\s*\n/).pop() || '';
+  const plain = last.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s>#*-]+/, '').replace(/[*`]+/g, '').replace(/\s+/g, ' ').trim();
+  return /\?[\s_)"”»]*$/.test(plain) ? clip(plain, 300) : '';
+}
+// o que uma ferramenta à espera do utilizador quer saber
+const askOf = (name, input) => (name === 'AskUserQuestion' ? clip(input.questions?.[0]?.question, 300) : name === 'ExitPlanMode' ? 'Aprovas este plano?' : '');
+
 async function parseSession(file) {
   const info = {
     sessionId: path.basename(file, '.jsonl'), cwd: '', branch: '', title: '',
@@ -170,6 +179,9 @@ async function parseSession(file) {
     merges: [],              // `gh pr merge` que correram bem: { number, ts }
     checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
     sinceError: 0,           // ações bem-sucedidas desde o último erro
+    context: 0, model: '',   // tokens na memória da conversa (o último pedido) e o modelo que os leu
+    compacts: [],            // resumos automáticos: { model, tokens } = a que tamanho a conversa foi resumida
+    lastText: '',            // última resposta do assistente (só para lhe tirar a pergunta final)
     mode: '',                // modo de permissões da sessão (auto, default, …)
     pending: [], lastError: null, completions: [], lastKind: '', lastStop: '',
     diag: { types: {}, tools: {}, resultKeys: {} },
@@ -249,6 +261,11 @@ async function parseSession(file) {
       ts = Date.parse(o.timestamp) || 0;
       if (ts) { if (!info.firstTs) info.firstTs = ts; if (ts > info.lastTs) info.lastTs = ts; day(ts); info.slots.add(Math.floor(ts / SLOT_MS)); }
     }
+    if (o.subtype === 'compact_boundary') {
+      const m = o.compactMetadata || {};
+      if (m.trigger === 'auto' && m.preTokens > 0) info.compacts.push({ model: info.model, tokens: m.preTokens });
+      info.context = Number(m.postTokens) || 0;
+    }
     if (o.type === 'summary' && o.summary) info.title = o.summary;
     if ((o.type === 'custom-title' || o.type === 'ai-title' || o.type === 'title') && (o.title || o.customTitle || o.aiTitle))
       info.title = o.title || o.customTitle || o.aiTitle;
@@ -272,6 +289,7 @@ async function parseSession(file) {
     const msg = o.message; if (!msg) continue;
     if (o.type === 'user' && msg.role === 'user' && !o.isMeta) {
       const t = textOf(msg.content);
+      if (t) info.lastText = '';
       if (isRealPrompt(t)) { endPlanTurn(ts); forgetErrors(); info.messages++; info.prompts.push({ ts, text: String(t).replace(/\s+/g, ' ').trim().slice(0, 600) }); if (!info.firstPrompt) info.firstPrompt = t; info.lastPrompt = t; info.lastKind = 'prompt'; }
       else if (/^\s*\[Request interrupted/.test(t)) info.lastKind = 'stop'; // parado pelo utilizador: ninguém está à espera
       if (Array.isArray(msg.content)) for (const c of msg.content) {
@@ -301,7 +319,8 @@ async function parseSession(file) {
     if (o.type === 'assistant') {
       if (msg.usage && !seenMsg.has(msg.id || o.uuid)) {
         seenMsg.add(msg.id || o.uuid);
-        const u = msg.usage;
+        const u = msg.usage, size = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+        if (size && !o.isSidechain) { info.context = size; info.model = msg.model || ''; }
         info.tokens.input += u.input_tokens || 0; info.tokens.output += u.output_tokens || 0;
         info.tokens.cacheRead += u.cache_read_input_tokens || 0; info.tokens.cacheWrite += u.cache_creation_input_tokens || 0;
         if (ts) {
@@ -313,7 +332,7 @@ async function parseSession(file) {
       if (msg.stop_reason === 'end_turn') forgetErrors();
       if (!Array.isArray(msg.content)) continue;
       for (const c of msg.content) {
-        if (c.type === 'text' && c.text) info.lastKind = 'text';
+        if (c.type === 'text' && c.text) { info.lastKind = 'text'; info.lastText = c.text; }
         if (c.type !== 'tool_use' || !c.input) continue;
         info.diag.tools[c.name] = (info.diag.tools[c.name] || 0) + 1;
         // a lista de tarefas acompanha sempre outra chamada: não conta como ação nem como pendente
@@ -321,7 +340,7 @@ async function parseSession(file) {
         info.lastKind = 'tool';
         const d = describeTool(c.name, c.input);
         // key: reconhece a mesma ação repetida (só o hash, para não guardar o comando)
-        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, touch: d.kind === 'edit' && d.file ? { file: d.file, key: pathKey(c.input.file_path || c.input.notebook_path) } : null, desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
+        pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, touch: d.kind === 'edit' && d.file ? { file: d.file, key: pathKey(c.input.file_path || c.input.notebook_path) } : null, ask: askOf(c.name, c.input), desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
         if (d.kind === 'edit' && d.file) {
@@ -351,6 +370,7 @@ async function parseSession(file) {
   if (usedTaskTools && tasks.size) info.tasks = [...tasks.values()];
   else if (todoList) info.tasks = todoList;
   info.pending = [...pending.values()];
+  info.question = info.lastKind === 'text' && !pending.size && info.lastStop === 'end_turn' ? closingQuestion(info.lastText) : ''; delete info.lastText;
   return info;
 }
 
@@ -410,6 +430,17 @@ function waitingSince(s, live, now) {
   if (!blocked.length || s.pending.some((p) => p.started)) return 0;
   const since = oldest(blocked);
   return now - since > (NO_PROMPTS.has(s.mode) ? ATTENTION_AUTO : ATTENTION_MIN) ? since : 0;
+}
+// Perguntas que ficaram por responder: ficam até haver um pedido novo nessa conversa, no máximo QUESTION_MAX.
+const QUESTION_MAX = 3 * 86400_000;
+const openQuestions = (list, now) => list.filter((s) => s.question && now - s.lastTs < QUESTION_MAX)
+  .map((s) => ({ id: `${s.fileId.slice(0, 12)}:${s.lastTs}`, text: s.question, ts: s.lastTs, title: s.title || clip(s.firstPrompt, 90) }));
+// Memória da conversa: o tamanho a que o Claude Code costuma resumi-la aprende-se com os resumos já feitos (mediana, do mesmo modelo se houver).
+// Sem nenhum resumo guardado não se inventa um limite.
+function memoryOf(s, compacts) {
+  if (!s.context) return null;
+  const same = compacts.filter((c) => c.model === s.model), l = (same.length ? same : compacts).map((c) => c.tokens).sort((a, b) => a - b), limit = l[l.length >> 1] || 0;
+  return { used: s.context, limit, pct: limit ? Math.min(100, Math.round(s.context / limit * 100)) : null };
 }
 const REPEAT_MIN = 3, REPEAT_WINDOW = 20 * 60_000;
 // quantas ações bem-sucedidas depois de um erro para o dar como ultrapassado (o repetido precisa de mais: entre tentativas há edições)
@@ -547,7 +578,7 @@ async function scanClaudeCode() {
     if (!groups.has(cwd)) groups.set(cwd, []);
     groups.get(cwd).push(s);
   }
-  const now = Date.now(), open = await liveSessions(root);
+  const now = Date.now(), open = await liveSessions(root), compacts = sessions.flatMap((s) => s.compacts);
   const projects = [];
   for (const [cwd, list] of groups) {
     list.sort((a, b) => b.lastTs - a.lastTs);
@@ -556,7 +587,7 @@ async function scanClaudeCode() {
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const files = {};
     const busy = list.some((s) => open.get(s.sessionId)?.status === 'busy');
-    let subagents = 0; let attention = ''; let attentionSince = 0; let activeMs = 0; let prompts = 0; const commands = [];
+    let subagents = 0; let attention = ''; let attentionSince = 0; let asking = ''; let activeMs = 0; let prompts = 0; const commands = [];
     for (const s of list) {
       for (const k in tokens) tokens[k] += s.tokens[k];
       activeMs += Math.min(8 * 3600_000, Math.max(0, s.lastTs - s.firstTs)); prompts += s.messages;
@@ -569,7 +600,7 @@ async function scanClaudeCode() {
         const since = waitingSince(s, open.get(s.sessionId), now);
         if (since) {
           attention = 'permission';
-          if (!attentionSince || since < attentionSince) attentionSince = since;
+          if (!attentionSince || since < attentionSince) { attentionSince = since; asking = s.pending.find((p) => p.ask)?.ask || ''; }
         }
       }
     }
@@ -583,6 +614,7 @@ async function scanClaudeCode() {
     projects.push({
       agents: list.filter((s) => now - s.lastTs < ATTENTION_MAX).flatMap((s) => s.pending).filter((p) => SUBAGENT_TOOLS.has(p.name)).map((p) => ({ label: p.desc, ts: p.ts })).slice(0, 6),
       resumed: resumedAt(latest),
+      asking, questions: openQuestions(list, now), memory: memoryOf(latest, compacts),
       checks: { running: running ? { kind: running.check.kind, ts: running.ts } : null, last: checks[0] || null, passed: ofToday.filter((c) => c.ok).length, failed: ofToday.filter((c) => c.ok === false).length, unknown: ofToday.filter((c) => c.ok === null).length },
       id: 'cc-' + shortHash(cwd), source: 'claude-code', name: baseName(cwd) || cwd, path: cwd,
       description: latest.title || clip(latest.firstPrompt, 140),
@@ -614,7 +646,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', checks: extra.checks || null,
+    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', asking: extra.asking || '', questions: extra.questions || [], memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
     activeMinutes: 40 + parseInt(shortHash(id).slice(0, 4), 16) % 2600, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -628,7 +660,7 @@ function demoProjects() {
           ? { actions: [{ kind: 'read', label: 'A ler Cart.tsx', file: 'Cart.tsx', ts: now - 5_000 }, { kind: 'search', label: 'A procurar no código', ts: now - 25_000 }, { kind: 'web', label: 'A pesquisar na web', ts: now - 50_000 }] }
           : { action: { kind: 'edit', label: 'A editar Cart.tsx', file: 'Cart.tsx', ts: now - 20_000 } }), files: [{ file: 'Cart.tsx', edits: 14 }, { file: 'api.ts', edits: 6 }], subagents: stage === 0 ? 0 : stage === 1 ? 2 : 3, agents: [{ label: 'Rever o carrinho', ts: now - 95_000 }, { label: 'Procurar imagens pesadas', ts: now - 70_000 }, { label: 'Testar pagamentos', ts: now - 30_000 }].slice(0, stage === 0 ? 0 : stage + 1), completions: stage ? [{ title: 'Carrinho de compras', ts: now - (c - .33) * 90_000 }] : [] }),
     mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
-      { description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', attentionSince: now - 12 * min, commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
+      { asking: 'O menu principal deve abrir com música ou em silêncio?', description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', attentionSince: now - 12 * min, commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
     mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
       { description: 'API de reservas de salas', ago: 5 * day }),
     mk('receitas', 'app-receitas', [T('Ecrã de receitas', 'completed'), T('Lista de compras', 'in_progress', 'A fazer a lista de compras'), T('Modo offline', 'pending')],
@@ -636,16 +668,16 @@ function demoProjects() {
     mk('blog', 'blog-pessoal', [T('Tema', 'completed'), T('Primeiro artigo', 'in_progress', 'A escrever o primeiro artigo'), T('Domínio', 'pending')],
       { description: 'Blog estático com Astro', ago: 20 * day }),
     mk('ml', 'treino-modelo', [T('Recolher dados', 'completed'), T('Treinar', 'in_progress', 'A treinar o modelo'), T('Avaliar', 'pending')],
-      { description: 'Classificador de imagens em PyTorch', ago: 6 * 3600_000 }),
+      { questions: [{ id: 'demo-ml', text: 'O treino acabou com 91% de acerto. Queres que experimente com mais imagens ou passo já à avaliação?', ts: now - 6 * 3600_000, title: 'Treinar o classificador' }], description: 'Classificador de imagens em PyTorch', ago: 6 * 3600_000 }),
     mk('portfolio', 'site-portfolio', [T('Página inicial', 'completed'), T('Projetos', 'completed'), T('Publicar', 'completed')],
       { description: 'Site pessoal com os projetos', ago: 9 * day }),
     mk('tese', 'relatorio-final', [T('Introdução', 'completed'), T('Estado da arte', 'in_progress', 'A rever o estado da arte'), T('Metodologia', 'pending'), T('Resultados', 'pending')],
-      { description: 'Relatório académico em LaTeX', ago: 5 * 3600_000 }),
+      { questions: [{ id: 'demo-tese', text: 'Posso juntar as secções 2.1 e 2.2 numa só?', ts: now - 5 * 3600_000, title: 'Estado da arte' }], description: 'Relatório académico em LaTeX', ago: 5 * 3600_000 }),
     mk('bot', 'bot-discord', [], { description: 'Bot de Discord para um servidor de amigos', ago: 3 * day, prompt: 'Explica-me como funcionam os slash commands' }),
     mk('migracao', 'migracao-bd', [T('Exportar dados', 'completed'), T('Converter esquema', 'in_progress', 'A converter o esquema'), T('Validar', 'pending')],
       { description: 'Migração de MySQL para PostgreSQL', ago: 14 * min, turnOpen: true, action: { kind: 'edit', label: 'A editar schema.sql', file: 'schema.sql', ts: now - 14 * min }, files: [{ file: 'schema.sql', edits: 9 }] }),
     mk('dados', 'analise-dados', [T('Limpar dados', 'completed'), T('Gráficos', 'in_progress', 'A gerar os gráficos')],
-      { clash: stage === 1 ? 'graficos.py' : '', resumed: { ts: now - 5 * min, from: now - 9 * day }, description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null, repeat: stage === 2 ? { n: 4, tool: 'Bash', ts: now - 30_000 } : null,
+      { clash: stage === 1 ? 'graficos.py' : '', resumed: { ts: now - 5 * min, from: now - 9 * day }, memory: { used: 329000, limit: 370000, pct: 89 }, description: 'Análise de dados em Python', action: { kind: 'run', label: 'A correr python analise.py', ts: now - 8_000 }, lastError: stage === 2 ? { ts: now - 30_000, tool: 'Bash' } : null, repeat: stage === 2 ? { n: 4, tool: 'Bash', ts: now - 30_000 } : null,
         checks: { running: stage === 0 ? { kind: 'testes', ts: now - 3_000 } : null, last: { kind: 'testes', ts: now - (stage === 0 ? 20 * min : (c - .33) * 90_000), ok: true }, passed: stage ? 5 : 4, failed: 2, unknown: 0 },
         commands: stage < 2 ? [{ label: 'A correr python analise.py', ts: now - 8_000 }, { label: 'A correr npm test', ts: now - 3_000 }] : [] }),
     { ...mk('ideias', 'ideias-do-chat', [T('Juntar ideias', 'completed'), T('Escolher a melhor', 'in_progress', 'A escolher a melhor ideia'), T('Plano', 'pending')],
@@ -1091,7 +1123,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);

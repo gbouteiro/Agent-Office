@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { canvasTex, rng } from './kit.js';
 import { skyAt, daylight } from './office.js';
+import { Ceu } from './ceu.js';
 import { VALLEY, GEO, buildBridges, buildGround, buildHill, buildHouses, groundY, hillY, materials } from './cidade.js';
 
 const FLOOR = .62;
@@ -37,9 +38,10 @@ export class World {
     this.fog = new THREE.Color(); this.tint = new THREE.Color('#ffffff');
     const sky = this.sky = canvasTex(8, 256);
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(330, 24, 16), new THREE.MeshBasicMaterial({ map: sky.tex, side: THREE.BackSide, fog: false, depthWrite: false }));
-    this.dome.renderOrder = -10; this.group.add(this.dome);
+    this.dome.renderOrder = -10; this.group.add(this.dome); this.ceu = new Ceu(this);
   }
-  mat(color, o = {}) { const m = new THREE.MeshBasicMaterial({ color, vertexColors: true, ...o }); this.tinted.push({ m, base: new THREE.Color(color) }); return m; }
+  // glow > 0: à noite fica iluminado por projetores, em vez de escurecer como o resto
+  mat(color, o = {}, glow = 0) { const m = new THREE.MeshBasicMaterial({ color, vertexColors: true, ...o }); this.tinted.push({ m, base: new THREE.Color(color), glow }); return m; }
 
   // refaz o terreno à medida do escritório (chamado quando a sala é reconstruída)
   layout(bounds, door) {
@@ -54,7 +56,7 @@ export class World {
     const rand = rng(77), dummy = new THREE.Object3D();
 
     this.riverZ = cz - this.hz - 46; this.ringD = 13;
-    const zDoor = door ? door.z : cz, { base, night, water } = materials(this), add = (geo, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); land.add(o); return o; };
+    const zDoor = door ? door.z : cz, { base, lit, night, water } = materials(this), add = (geo, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); land.add(o); return o; };
     // muitos iguais: cada um com a sua cor, tamanho e rotação
     const plant = (geo, at, colors, min = .8, vary = .4) => {
       if (!at.length) return; const o = new THREE.InstancedMesh(geo, base, at.length), c = new THREE.Color();
@@ -70,9 +72,13 @@ export class World {
     plant(GEO.alfazema(), hill.lavender, ['#ffffff', '#f3eaff'], .85, .35); plant(GEO.videira(), hill.vines, ['#7fa03f', '#93ad48', '#6d9140'], .85, .3); plant(GEO.arvore(), hill.beds, ['#8fb560', '#7fa858', '#a58ad0'], 1, .3);
 
     // cidade (e, de noite, as janelas acesas), pontes e árvores das ruas; uma em cada seis é um jacarandá
-    const city = buildHouses(this, rand), bridges = buildBridges(this); add(city.houses, base); add(bridges.geo, base);
+    const city = buildHouses(this, rand), bridges = buildBridges(this); add(city.houses, base); add(city.monuments, lit); add(bridges.geo, lit);
     this.nightWin = night; this.nightHouses = add(city.lit, night);
     plant(GEO.arvore(), city.trees, ['#7fa858', '#8fb560', '#6d984f', '#96b765', '#789f52', '#a58ad0'], .8, .5);
+
+    // palmeiras no cais e moinhos na outra margem
+    const palms = []; for (let x = -92; x < 108; x += 4.4) if (Math.abs(x + 34) > 3.5 && Math.abs(x - 16) > 6 && Math.abs(x - 84) > 4 && Math.abs(x - 52) > 3) palms.push(V(cx + x, VALLEY + .04, this.riverZ + 3.4)); plant(GEO.palmeira(), palms, ['#7fae56', '#8fbb60', '#74a24f'], .95, .3);
+    const mill = GEO.moinho(), sails = GEO.velas(); this.mills = [[32, -62, 1.5], [41, -65, 1.7], [51, -62.5, 1.45]].map(([x, z, s]) => { const o = add(mill, lit, cx + x, VALLEY, this.riverZ + z), v = add(sails, lit, cx + x, VALLEY + 2.7 * s, this.riverZ + z + 1.25 * s); o.scale.setScalar(s); v.scale.setScalar(s); return v; });
 
     // funicular: sobe da avenida até à porta da receção
     const xTop = bounds.xMin - 1.2, xBot = cx - this.hx - 11.5;
@@ -92,7 +98,7 @@ export class World {
     // candeeiros: avenida, ruas e luzes das pontes
     const posts = this.ringPath(this.ringD + 1.6, 64).slice(0, -1).map((p) => V(p.x, VALLEY, p.z)).concat(hill.posts); plant(shade(new THREE.CylinderGeometry(.035, .05, 1.3, 5).translate(0, .65, 0)), posts, ['#59606e'], 1, 0);
     this.lamps = new THREE.Points(new THREE.BufferGeometry().setFromPoints([...posts.map((p) => V(p.x, p.y + 1.35, p.z)), ...city.lamps, ...bridges.lights]), new THREE.PointsMaterial({ color: '#ffd37a', size: 1.7, transparent: true, opacity: .95, toneMapped: false, depthWrite: false, map: this.glow() })); land.add(this.lamps);
-    this.makeWeather(land, rand);
+    this.makeWeather(land, rand); this.ceu.layout(land, base, bridges.lights);
     this.applyTint();
   }
 
@@ -219,15 +225,17 @@ export class World {
   // hora do dia: céu, cor do ar e das casas
   setHour(hour) { this.hour = hour; this.day = daylight(hour); this.applyTint(); }
   applyTint() {
-    const s = skyAt(this.hour ?? 12), grey = new THREE.Color(this.day > .4 ? '#a9b3ba' : '#2b3040'), k = Math.min(1, this.wet * .8 + this.mist * .75 + this.cloud * .25), mix = (c) => new THREE.Color(c).lerp(grey, k);
+    const s = skyAt(this.hour ?? 12), grey = new THREE.Color(this.day > .4 ? '#a9b3ba' : '#2b3040'), k = Math.min(1, this.wet * .8 + this.mist * .75 + this.cloud * .25), blue = THREE.MathUtils.smoothstep(this.day, .7, 1) * .85, mix = (c, b) => new THREE.Color(c).lerp(new THREE.Color(b), blue).lerp(grey, k), SKY = { top: mix(s.top, '#3f8fd2'), mid: mix(s.mid, '#86c0e8'), low: mix(s.low, '#d3e9f4') };
     const g = this.sky.g, gr = g.createLinearGradient(0, 0, 0, 256);
-    gr.addColorStop(0, '#' + mix(s.top).getHexString()); gr.addColorStop(.36, '#' + mix(s.mid).getHexString()); gr.addColorStop(.52, '#' + mix(s.low).getHexString()); gr.addColorStop(1, '#' + mix(s.low).getHexString());
+    gr.addColorStop(0, '#' + SKY.top.getHexString()); gr.addColorStop(.36, '#' + SKY.mid.getHexString()); gr.addColorStop(.52, '#' + SKY.low.getHexString()); gr.addColorStop(1, '#' + SKY.low.getHexString());
     g.fillStyle = gr; g.fillRect(0, 0, 8, 256); this.sky.tex.needsUpdate = true;
-    this.fog.copy(mix(s.low));
+    this.fog.copy(SKY.low);
     // de noite azulado, ao nascer e pôr do sol quente, de dia branco
     const warm = Math.max(0, 1 - Math.abs(this.day - .45) / .45);
     this.tint.set('#46517c').lerp(new THREE.Color('#ffffff'), this.day).lerp(new THREE.Color('#ffc79a'), warm * .45).multiplyScalar(1 - .28 * this.wet - .1 * this.cloud);
-    for (const { m, base } of this.tinted) m.color.copy(base).multiply(this.tint);
+    const lamp = this.floodlight ||= new THREE.Color('#ffd9a0'), day = this.day;
+    for (const { m, base, glow } of this.tinted) { m.color.copy(this.tint); if (glow) m.color.lerp(lamp, glow * Math.max(0, 1 - day * 2)); m.color.multiply(base); }
+    this.ceu.setHour(s.stars, k);
     if (this.nightHouses) { this.nightHouses.visible = this.day < .5; this.nightWin.opacity = 1 - this.day * 2; this.lamps.visible = this.day < .5; }
   }
 
@@ -266,7 +274,7 @@ export class World {
     // rio: a água corre devagar, os veleiros cruzam-na e o cacilheiro vai e vem entre a praça e a outra margem
     this.water.map.offset.set(t * .006, Math.sin(t * .1) * .04);
     for (const b of this.boats) { const x = (((b.x + t * b.v) % 260) + 260) % 260; b.o.position.set(this.cx - 130 + x, VALLEY - .42 + Math.sin(t * 1.1 + b.x) * .04, b.z); b.o.rotation.set(Math.sin(t * .8 + b.x) * .05, Math.sign(b.v) * Math.PI / 2, 0); }
-    this.swim(t);
+    this.swim(t); this.mills.forEach((v, i) => { v.rotation.z = -t * (.5 + i * .07) * (1 + this.wet); }); this.ceu.tick(dt, t, camera);
     const go = THREE.MathUtils.smootherstep(Math.abs(((t / 70) % 2) - 1), .08, .92); this.ferry.position.set(this.cx + 25, VALLEY - .5 + Math.sin(t * .9) * .03, this.riverZ - 4 - go * 37);
     const f = THREE.MathUtils.smoothstep(Math.abs(((t / 40) % 2) - 1), .15, .85); this.funi.car.position.lerpVectors(this.funi.A, this.funi.B, f).y += .62;
     for (const B of this.bursts) {

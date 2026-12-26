@@ -52,6 +52,8 @@ public/
   js/largo.js             largo com o ecrã gigante   js/telejornal.js  emissão animada   js/roda.js  roda da sorte   js/pizza.js  estafeta   js/dirigivel.js  commits e PRs
   js/planeamento.js       sala de planeamento (calendário, ritmo, próximo prazo)
   js/terraco.js           terraço (central de energia: tokens; céu, lua, telescópio)   js/energia.js  diálogo da energia
+  js/perguntas.js         perguntas do Claude por responder (botão na barra e diálogo)
+  js/ceu.js               sol, lua, estrelas, brilho e reflexos no rio, balões, andorinhas, foco da torre
   js/season.js            decoração da época   js/cat.js  a Bica (gata)
   js/ui.js                $, esc, api e outros auxiliares   js/prazos.js  dias até ao prazo
   js/agenda.js, ritmo.js, palette.js, pomodoro.js, cinema.js   diálogos e modos
@@ -119,6 +121,9 @@ public/
 - **Época:** mudar de época reconstrói a sala (entra na chave de `office.build`).
 - **Choque** (`markClashes` → `p.clash`): duas sessões mexeram no mesmo ficheiro nos últimos 30 min (`info.touches`, só edições com sucesso) **e** uma ainda estava ativa depois de a outra começar; passar o trabalho de uma para a outra não conta, nem as cópias de uma conversa retomada. O caminho completo só existe no servidor, como hash. É um aviso, não tem sala.
 - **Energia** (`buildEnergy` → `state.energy`): tokens dos últimos 7 dias e, hoje, por projeto; `used` = entrada nova (com escrita na cache) + saída, `cacheRead` à parte. É a função do terraço. Os vasos por projeto saíram a 2026-12-23: o Gonçalo achou-os iguais à cidade. **Cada sala precisa de uma função que mais nenhuma tenha.** E **não acrescentar mais salas** (decisão do Gonçalo a 2026-12-23): já custa lembrar para que serve cada uma. As ideias novas entram no que já existe.
+- **Perguntas por responder** (`closingQuestion`, `openQuestions` → `p.questions`): o último parágrafo da resposta com que o turno acabou, se terminar em “?”. Saem com um pedido novo nessa conversa ou ao fim de 3 dias (`QUESTION_MAX`); “Já tratei disto” guarda o id em `localStorage` (`perguntas`). São azuis: o vermelho continua a ser só para `permission`, cuja pergunta vai em `p.asking`.
+- **Memória da conversa** (`memoryOf` → `p.memory`): tokens do último pedido da sessão face ao tamanho a que o Claude Code a costuma resumir, aprendido nos `compact_boundary` automáticos (mediana, do mesmo modelo se houver). Sem nenhum resumo guardado, `pct` é `null` e não há aviso. O aviso (≥ 80%) só aparece com a sessão ativa. Não é gasto de tokens: isso é o terraço.
+- **Céu e luz** (`ceu.js`): o sol e a lua passam baixos por cima do rio, para se verem da câmara habitual. `mat(cor, opções, glow)`: com `glow`, o material fica iluminado à noite (monumentos e pontes). Os balões só voam de dia e com bom tempo.
 - **Mundo** (`World`): a cidade usa só `MeshBasicMaterial` com sombreado nos vértices e malhas instanciadas; as cores mudam com a hora em `applyTint`. Materiais novos passam por `this.mat()`, senão não escurecem à noite. `layout` refaz o terreno quando a sala muda; `update` só refaz os edifícios cujo aspeto mudou. A neblina começa sempre depois do escritório.
 - **Paisagem** (`cidade.js`): casas, pontes e monumentos vão para poucas malhas fundidas com o `Builder` (cores nos vértices, um só atlas de texturas; `CELL` diz onde está cada fachada). As janelas acesas do casario são só enfeite; o que tem significado são os edifícios dos projetos (`makeTower`). `hillY` é o relevo do miradouro e `groundY` o da cidade: quem põe coisas no chão usa-os. A encosta é um jardim em socalcos (`buildHill`): caminhos, quatro escadarias, alfazema, vinha e quiosque; `nearStairs` e `atGate` mantêm livres as escadas e o funicular.
 - **Zona comum** (`comum.js`): a equipa anda só pelos corredores `z = 1,75 + 3n` e pela passagem `bounds.pass`, entre as secretárias e o estar; nenhum móvel pode lá ficar. Para mudar a cor de um móvel usa-se `recolor` (`assets.js`), porque as cópias partilham o material.
@@ -153,6 +158,7 @@ public/
 - Paisagem lisboeta (casario, duas pontes, praça, castelo, rio com barcos) e zona comum em azulejo e carvalho (2026-12-23, branch `feat/paisagem`).
 - Paredes e teto no passeio, planta interativa e menu “Explorar” (2026-12-26, branch `feat/passeio-e-menus`).
 - Aviso de choque entre sessões, gaivota e golfinhos (2026-12-23, branch `feat/surpresas`).
+- Perguntas por responder, memória da conversa, céu, reflexos no rio, torre, moinhos e balões (2026-12-26, branch `feat/cidade-viva`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)
