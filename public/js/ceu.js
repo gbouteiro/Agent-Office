@@ -1,5 +1,5 @@
 // O que está no céu e o que ele deixa no rio: sol, lua, estrelas, o brilho na água, as luzes das pontes refletidas,
-// o foco da torre, balões de ar quente e um bando de andorinhas. É só enfeite.
+// o foco da torre, balões de ar quente e um bando de andorinhas. É só enfeite, menos o foco: para no edifício do projeto por onde começar (monumentos.js).
 import * as THREE from 'three';
 import { canvasTex, rng } from './kit.js';
 import { VALLEY, GEO } from './cidade.js';
@@ -33,10 +33,10 @@ const light = (o) => ({ transparent: true, depthWrite: false, fog: false, toneMa
 const REACH = 36, CORE = .2, OPEN = .062; // alcance, meia largura junto à lâmpada e quanto abre por unidade
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const shine = (uniforms, vertexShader, fragmentShader) => new THREE.ShaderMaterial(light({ uniforms, vertexShader, fragmentShader, blending: THREE.AdditiveBlending, side: THREE.BackSide }));
-const beamMat = () => shine({ power: { value: 0 }, time: { value: 0 }, haze: { value: 0 }, color: { value: new THREE.Color('#ffe7b4') } }, `
+const beamMat = () => shine({ power: { value: 0 }, aim: { value: 0 }, time: { value: 0 }, haze: { value: 0 }, color: { value: new THREE.Color('#ffe7b4') } }, `
   varying vec3 vP, vEye;
   void main() { vP = position; vEye = (cameraPosition - modelMatrix[3].xyz) * mat3(modelMatrix); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, `
-  uniform mat4 projectionMatrix, modelViewMatrix; uniform float power, time, haze; uniform vec3 color; varying vec3 vP, vEye;
+  uniform mat4 projectionMatrix, modelViewMatrix; uniform float power, time, haze, aim; uniform vec3 color; varying vec3 vP, vEye;
   float hash(vec3 p) { p = fract(p * .3183 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
   float noise(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); vec2 e = vec2(0., 1.);
     return mix(mix(mix(hash(i), hash(i + e.yxx), f.x), mix(hash(i + e.xyx), hash(i + e.yyx), f.x), f.y), mix(mix(hash(i + e.xxy), hash(i + e.yxy), f.x), mix(hash(i + e.xyy), hash(i + e.yyy), f.x), f.y), f.z); }
@@ -50,6 +50,7 @@ const beamMat = () => shine({ power: { value: 0 }, time: { value: 0 }, haze: { v
     float along = pow(1. - u, 2.2) / (1. + x * .09) * smoothstep(-.3, .5, x);
     float dust = .62 + .5 * noise(vec3(p.x * .42 - time * .35, p.y * .9 + time * .12, p.z * .9)) + .26 * noise(vec3(p.x * 1.3 + time * .2, p.yz * 2.1 - time * .25));
     float a = power * soft * along * mix(1., dust, .75 + .25 * haze) * smoothstep(0., .22, sqrt(k)); // de frente para o feixe quem brilha é a lâmpada
+    if (p.x < 0.) a *= 1. - .85 * aim; // parado num edifício, só conta a metade que aponta para lá
     gl_FragColor = vec4(color, a + (hash(gl_FragCoord.xyy) - .5) / 255.);
     #include <colorspace_fragment>
   }`);
@@ -67,7 +68,7 @@ const poolMat = () => shine({ power: { value: 0 }, time: { value: 0 }, turn: { v
 
 export class Ceu {
   constructor(w) {
-    this.w = w; this.clear = 1; this.stars = 0; const add = (o, order) => { o.renderOrder = order; o.frustumCulled = false; w.group.add(o); return o; };
+    this.w = w; this.clear = 1; this.stars = 0; this.held = 0; this.rest = 0; this.leaving = false; const add = (o, order) => { o.renderOrder = order; o.frustumCulled = false; w.group.add(o); return o; };
     const sprite = (map, color, s, order, o) => { const m = add(new THREE.Sprite(new THREE.SpriteMaterial(light({ map, color, ...o }))), order); m.scale.setScalar(s); return m; };
     this.halo = sprite(w.glow(), '#ffd9a0', 190, -9); this.sun = sprite(w.glow(), '#fff6dd', 44, -8); this.moonHalo = sprite(w.glow(), '#9fb4e6', 80, -9); this.moon = sprite(moonTex(), '#ffffff', 17, -8);
     const lens = flareTex(); this.flare = sprite(lens, '#ffe2a6', 1, 4, { blending: THREE.AdditiveBlending }); this.spark = sprite(lens, '#fffaf0', 1, 5, { blending: THREE.AdditiveBlending }); this.turn = 0; // a lâmpada da torre
@@ -124,10 +125,19 @@ export class Ceu {
   }
 
   // foco da torre: a volta abranda e acelera um pouco, o ar mexe-se dentro da luz e a lâmpada cresce quando aponta a quem vê
+  // Com um edifício a mostrar, abranda ao chegar lá, fica uns segundos e dá mais uma volta. `held`: 0 a varrer, 1 parado.
+  sweep(dt, slow) {
+    const goal = this.w.monu.bearing, full = Math.PI * 2, free = dt * slow * (.34 + .07 * Math.sin(this.turn * 2 + .6)); if (goal === null) { this.held = Math.max(0, this.held - dt); this.rest = 0; this.turn = (this.turn + free) % full; return; }
+    const ahead = (((goal - this.turn) % full) + full) % full, near = Math.min(ahead, full - ahead); this.held = clamp(1.1 - near / .3, 0, 1);
+    if (slow < 1) { this.turn = goal; return; } // com movimento reduzido fica sempre a apontar
+    if (near > .5) this.leaving = false;
+    if (!this.leaving && near < .02) { this.turn = goal; this.rest += dt; if (this.rest > 11) { this.rest = 0; this.leaving = true; } return; }
+    this.rest = 0; const step = free * 1.5 * clamp(near / .7, .12, 1); this.turn = (this.turn + (this.leaving ? step : Math.min(ahead, step))) % full;
+  }
   shine(dt, t, at, on) {
     const w = this.w, p = this.lamp.position, B = this.beam.uniforms, P = this.pool.material.uniforms, slow = calm.matches ? .1 : 1;
     const seen = this.pool.visible = this.flare.visible = this.spark.visible = on > .02; if (!seen) return;
-    this.turn = (this.turn + dt * slow * (.34 + .07 * Math.sin(this.turn * 2 + .6))) % (Math.PI * 2); this.lamp.rotation.y = P.turn.value = this.turn;
+    this.sweep(dt, slow); this.lamp.rotation.y = P.turn.value = this.turn; B.aim.value = this.held;
     const haze = Math.max(w.mist, w.wet * .7), life = on * (1 + slow * (.04 * Math.sin(t * 1.3) + .03 * Math.sin(t * 2.9 + 1)));
     B.power.value = life * (.5 + .14 * haze); B.haze.value = haze; P.power.value = life * (.3 - .08 * haze); B.time.value = P.time.value = (t * slow) % 2000;
     // de frente: ângulo entre o feixe e a câmara, visto de cima; muito do alto o clarão é menor

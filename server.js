@@ -166,6 +166,47 @@ function closingQuestion(text) {
   const plain = last.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s>#*-]+/, '').replace(/[*`]+/g, '').replace(/\s+/g, ' ').trim();
   return /\?[\s_)"”»]*$/.test(plain) ? clip(plain, 300) : '';
 }
+// O que o Claude admite, na resposta final, que não testou ou não conseguiu confirmar: uma frase por confissão, sem formatação.
+// Só frases na primeira pessoa ou “falta testar”; o que está entre aspas ou em código é citação e não conta.
+const UNPROVEN = new RegExp([
+  /(?:^\W*|(?:fic(?:a|am|ou|aram)|está|estão|ainda) )por (?:testar|verificar|confirmar)(?![\p{L}])/, /(?<![\p{L}])não (?:o |a |os |as |lhe )?(?:testei|verifiquei|confirmei|experimentei)/, /(?<![\p{L}])não (?:consegui|pude|deu para|foi possível) (?:testar|verificar|confirmar|experimentar|ver|medir|correr)(?![\p{L}])/,
+  /(?<![\p{L}])não (?:foi|foram|ficou|ficaram|está|estão) (?:testad|verificad|confirmad)[oa]s?/, /(?<!o que (?:ainda )?|\p{L})falta(?:m|-te)? (?:só |ainda |apenas )?(?:testar|experimentar|verificar|confirmar)\p{L}*/, /(?<![\p{L}])só testei/, /(?<![\p{L}])sem (?:o |a |os |as )?testar/,
+  /\bnot (?:yet )?(?:been )?(?:tested|verified)\b/, /\buntested\b/, /(?:^|\b(?:I|we)(?:['’]ve)?\s+(?:\w+\s+)?)(?:couldn['’]t|could not|didn['’]t|did not|haven['’]t|have not|wasn['’]t able to|was not able to)(?: yet| actually| fully)? (?:test|verify|verified|tested|check|checked|confirm|confirmed|run)\b/,
+].map((x) => x.source).join('|'), 'iu');
+const plainText = (t) => t.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?/, '').replace(/^\[[ x]\]\s*/i, '').replace(/\*\*|__|`/g, '').replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|[.,;:!?]|$)/g, '$1').replace(/^\||\|$/g, '').replace(/\s*\|\s*/g, ', ').replace(/\s+/g, ' ').trim();
+function confessions(text) {
+  const lines = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), out = [], item = (l) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(l);
+  const head = (l) => /^\s*(?:#{1,6}\s|\*\*[^*]+\*\*\s*$)/.test(l), admits = (raw) => !/\?\W*$/.test(raw) && UNPROVEN.test(raw.replace(/`[^`]*`|"[^"]*"|“[^”]*”|«[^»]*»/g, ' '));
+  for (let i = 0; i < lines.length; i++) {
+    // um título que o diga vale como cabeçalho de lista, mesmo sem dois pontos
+    const title = head(lines[i]) ? lines[i].replace(/o que (?:ainda )?(?=falta)/i, '').replace(/:?(\**\s*)$/, ':$1') : lines[i];
+    for (const raw of title.split(/(?<=[.!?](?:\*\*)?)\s+(?=\*{0,2}[A-ZÁÉÍÓÚÂÊÔÃÕÇ])/)) {
+      if (!admits(raw)) continue; const s = plainText(raw);
+      if (!s.endsWith(':')) { out.push(s); continue; }
+      // cabeçalho de lista: o que interessa são os pontos
+      let j = i + 1; while (j < lines.length && !lines[j].trim()) j++;
+      const l = []; for (; j < lines.length && (item(lines[j]) || /^\s*$|^\s{2,}\S/.test(lines[j])); j++) if (/^ {0,1}\S/.test(lines[j]) && l.length < 4) l.push(`Por verificar: ${plainText(lines[j]).replace(/[;,]$/, '')}`);
+      if (l.length) { out.push(...l); i = j - 1; break; }
+      if (!head(lines[i]) && s.split(' ').length > 5) out.push(s);
+    }
+  }
+  return [...new Set(out)].filter((s) => s.length > 11).map((s) => clip(s, 200));
+}
+// a mesma confissão dita por outras palavras, mais tarde: fica só a mais recente
+const wordsOf = (t) => new Set(t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]{4,}/g) || []);
+function openConfessions(list, from) {
+  const seen = new Set(), out = [];
+  for (const s of list) {
+    const kept = [];
+    for (const c of [...s.confessions].reverse()) {
+      if (c.ts < from || seen.has(c.text)) continue; const w = wordsOf(c.text);
+      if (kept.some((k) => { const n = [...w].filter((x) => k.has(x)).length; return n && n / (w.size + k.size - n) >= .6; })) continue;
+      kept.push(w); seen.add(c.text); out.push({ id: shortHash(`${c.ts}:${c.text}`), ts: c.ts, text: c.text });
+    }
+  }
+  return out.sort((a, b) => b.ts - a.ts).slice(0, CONFESSIONS_MAX);
+}
+const CONFESSIONS_MAX = 30;
 // o que uma ferramenta à espera do utilizador quer saber
 const askOf = (name, input) => (name === 'AskUserQuestion' ? clip(input.questions?.[0]?.question, 300) : name === 'ExitPlanMode' ? 'Aprovas este plano?' : '');
 
@@ -183,6 +224,8 @@ async function parseSession(file) {
     branches: [],            // ramos por onde a sessão passou: { name, ts, last }
     mentions: new Set(),     // ficheiros que aparecem em comandos: serve só para os encontrar no arquivo, nunca sai do servidor
     background: [],          // comandos em segundo plano que ainda não acabaram: { label, ts }
+    confessions: [],         // o que o Claude disse que ficou por testar: { ts, text } (o confessionário da igreja)
+    gate: [],                // ações que pararam à porta: { id, kind, what, cmd, ms, ts } (a guarda do castelo)
     checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
     sinceError: 0,           // ações bem-sucedidas desde o último erro
     context: 0, model: '',   // tokens na memória da conversa (o último pedido) e o modelo que os leu
@@ -264,7 +307,7 @@ async function parseSession(file) {
     if (o.gitBranch && o.timestamp) { const at = Date.parse(o.timestamp) || 0, b = info.branches.at(-1); if (b?.name === o.gitBranch) b.last = at; else info.branches.push({ name: o.gitBranch, ts: at, last: at }); } // last: última linha escrita nesse ramo
     if (o.sessionId) info.sessionId = o.sessionId;
     if (o.permissionMode) info.mode = o.permissionMode;
-    if (o.type === 'call-started' && o.toolUseId) { started.add(o.toolUseId); const p = pending.get(o.toolUseId); if (p) p.started = true; }
+    if (o.type === 'call-started' && o.toolUseId) { started.add(o.toolUseId); const p = pending.get(o.toolUseId); if (p) { p.started = true; p.startedAt = Date.parse(o.timestamp) || 0; } }
     let ts = 0;
     if (o.timestamp) {
       ts = Date.parse(o.timestamp) || 0;
@@ -314,6 +357,8 @@ async function parseSession(file) {
         pending.delete(c.tool_use_id);
         info.lastKind = 'result';
         const text = c.is_error ? textOf(c.content) : '', refused = REFUSED.test(text);
+        const stop = p && ts ? gateOf(p, o, c.is_error, refused, ts) : null;
+        if (stop) { info.gate.push({ id: c.tool_use_id, ts, ...stop }); if (info.gate.length > 300) info.gate.shift(); }
         if (p?.check && !refused) {
           info.checks.push({ kind: p.check.kind, ts, ok: c.is_error ? false : p.check.sure ? true : null });
           if (info.checks.length > 200) info.checks.shift();
@@ -354,7 +399,7 @@ async function parseSession(file) {
       if (msg.stop_reason === 'end_turn') forgetErrors();
       if (!Array.isArray(msg.content)) continue;
       for (const c of msg.content) {
-        if (c.type === 'text' && c.text) { info.lastKind = 'text'; info.lastText = c.text; }
+        if (c.type === 'text' && c.text) { info.lastKind = 'text'; info.lastText = c.text; if (msg.stop_reason === 'end_turn' && !o.isSidechain && ts) info.confessions.push(...confessions(c.text).map((text) => ({ ts, text }))); }
         if (c.type !== 'tool_use' || !c.input) continue;
         info.diag.tools[c.name] = (info.diag.tools[c.name] || 0) + 1;
         // a lista de tarefas acompanha sempre outra chamada: não conta como ação nem como pendente
@@ -431,6 +476,23 @@ const ATTENTION_MIN = 15_000, ATTENTION_AUTO = 3 * 60_000, ATTENTION_MAX = 2 * 3
 // ferramentas que só acabam quando o utilizador responde
 const ASKS_USER = /^(AskUserQuestion|ExitPlanMode)$|__(request_access|request_full_control|request_directory)$/;
 const NO_PROMPTS = new Set(['auto', 'bypassPermissions', 'dontAsk']);
+
+// A guarda do castelo: o que parou à porta. Só conta o que o Claude Code deixou escrito (`permissionDecision`, `toolDenialKind`, ferramentas
+// que são perguntas); nunca se deduz da demora. kind: wait = esperou por ti e passou; refused = recusaste ou mandaste parar; barred = barrado
+// pelas regras, sem te perguntar. ms: quanto esperou por ti (null = não se sabe).
+const GATE_NAMES = { AskUserQuestion: 'Perguntas com opções', ExitPlanMode: 'Aprovar um plano', request_access: 'Usar programas do computador', request_full_control: 'Controlar o computador', request_directory: 'Abrir outra pasta' };
+const GATE_KINDS = { edit: 'Mudar ficheiros', read: 'Ler ficheiros', search: 'Procurar no código', web: 'Pesquisar na web', agent: 'Lançar um subagente', plan: 'Organizar tarefas' };
+function gateOf(p, o, error, refused, ts) {
+  const d = o.permissionDecision, denial = o.toolDenialKind || '', byUser = /^user/.test(d?.source || '') || d?.reasonType === 'permissionPromptTool', asks = ASKS_USER.test(p.name), waited = p.ts ? ts - p.ts : null;
+  const own = d?.circuitBreaker === 'dangerousRemoval' ? 'Apagar ficheiros de forma perigosa' : GATE_NAMES[p.name.split('__').pop()], cmd = !own && p.kind === 'run' && p.label !== 'A correr um comando';
+  const what = own || GATE_KINDS[p.kind] || (cmd ? p.label.replace(/^A correr /, '') : p.kind === 'run' ? 'Correr um comando' : 'Usar outra ferramenta'), out = (kind, ms) => ({ kind, what, cmd, ms });
+  if ((d?.decision === 'reject' && !byUser) || /^(?:permission-rule|automode-)/.test(denial)) return out('barred', null);
+  // sem a decisão escrita não se sabe se foi um “não” ou uma paragem a meio: conta, mas sem tempo de espera
+  if (d?.decision === 'reject' || denial === 'user-rejected' || (error && refused)) return out('refused', d?.decision === 'reject' ? waited : null);
+  if (error && !byUser) return null;
+  // um comando autorizado só esperou até arrancar; o resto do tempo foi a correr
+  return asks ? out('wait', waited) : byUser ? out('wait', p.startedAt > p.ts ? p.startedAt - p.ts : null) : null;
+}
 
 // Sessões abertas agora: o Claude Code escreve o estado de cada uma em sessions/<pid>.json.
 // Só se leem estes campos; os ficheiros .key ao lado nunca são abertos.
@@ -733,7 +795,7 @@ async function scanClaudeCode() {
     projects.push({
       agents: agents.slice(0, 6),
       resumed: resumedAt(latest),
-      asking, questions: openQuestions(list, now), memory: memoryOf(latest, compacts),
+      asking, questions: openQuestions(list, now), confessions: openConfessions(list, cutoff), memory: memoryOf(latest, compacts),
       background: background.sort((a, b) => a.ts - b.ts).slice(0, 6), branchMoved: await branchMoved(cwd, list, open, now),
       checks: { changed: changedSince(checks[0], list.flatMap((s) => s.touches)), running: running ? { kind: running.check.kind, ts: running.ts } : null, last: checks[0] || null, passed: ofToday.filter((c) => c.ok).length, failed: ofToday.filter((c) => c.ok === false).length, unknown: ofToday.filter((c) => c.ok === null).length },
       id: 'cc-' + shortHash(cwd), source: 'claude-code', name: baseName(cwd) || cwd, path: cwd,
@@ -766,7 +828,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', background: extra.background || [], branchMoved: extra.branchMoved || null, asking: extra.asking || '', questions: extra.questions || [], memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
+    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', background: extra.background || [], branchMoved: extra.branchMoved || null, asking: extra.asking || '', questions: extra.questions || [], confessions: (extra.confessions || []).map(([h, text], i) => ({ id: `demo-${id}-${i}`, ts: now - h * 3600_000, text })), memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
     activeMinutes: 40 + parseInt(shortHash(id).slice(0, 4), 16) % 2600, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -775,7 +837,7 @@ function demoProjects() {
   const stage = c < .33 ? 0 : c < .66 ? 1 : 2;
   return [
     mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
-      { description: 'Loja online de exemplo em React', branchMoved: stage === 2 ? { from: 'feat/carrinho', to: 'main', ts: now - 40_000, title: 'Carrinho de compras' } : null,
+      { confessions: [[3, 'Só testei o carrinho com o cartão de teste; falta experimentares com um pagamento a sério.'], [27, 'Não consegui ver a página de produto no Safari.']], description: 'Loja online de exemplo em React', branchMoved: stage === 2 ? { from: 'feat/carrinho', to: 'main', ts: now - 40_000, title: 'Carrinho de compras' } : null,
         checks: { changed: { n: 2, files: ['Cart.tsx', 'api.ts'] }, running: null, last: { kind: 'testes', ts: now - 35 * min, ok: true }, passed: 3, failed: 1, unknown: 0 },
         ...(stage === 0
           ? { actions: [{ kind: 'read', label: 'A ler Cart.tsx', file: 'Cart.tsx', ts: now - 5_000 }, { kind: 'search', label: 'A procurar no código', ts: now - 25_000 }, { kind: 'web', label: 'A pesquisar na web', ts: now - 50_000 }] }
@@ -783,7 +845,7 @@ function demoProjects() {
     mk('jogo', 'jogo-plataformas', [T('Física do salto', 'completed'), T('Níveis 1–3', 'completed'), T('Menu principal', 'in_progress', 'A desenhar o menu'), T('Efeitos sonoros', 'pending')],
       { asking: 'O menu principal deve abrir com música ou em silêncio?', description: 'Jogo 2D em Godot', action: { kind: 'run', label: 'A correr godot --export', ts: now - 40_000 }, attention: 'permission', attentionSince: now - 12 * min, background: [{ label: 'A correr npm run', ts: now - 190 * min }], commands: [{ label: 'A correr godot --export', ts: now - 40_000 }] }),
     mk('api', 'api-reservas', [T('Modelo de dados', 'completed'), T('Endpoints REST', 'completed'), T('Autenticação', 'completed'), T('Documentação', 'completed')],
-      { description: 'API de reservas de salas', ago: 5 * day }),
+      { confessions: [[120, 'Não testei o que acontece quando duas pessoas reservam a mesma sala ao mesmo tempo.']], description: 'API de reservas de salas', ago: 5 * day }),
     mk('receitas', 'app-receitas', [T('Ecrã de receitas', 'completed'), T('Lista de compras', 'in_progress', 'A fazer a lista de compras'), T('Modo offline', 'pending')],
       { description: 'App de receitas em Flutter', ago: 12 * day }),
     mk('blog', 'blog-pessoal', [T('Tema', 'completed'), T('Primeiro artigo', 'in_progress', 'A escrever o primeiro artigo'), T('Domínio', 'pending')],
@@ -791,7 +853,7 @@ function demoProjects() {
     mk('ml', 'treino-modelo', [T('Recolher dados', 'completed'), T('Treinar', 'in_progress', 'A treinar o modelo'), T('Avaliar', 'pending')],
       { questions: [{ id: 'demo-ml', text: 'O treino acabou com 91% de acerto. Queres que experimente com mais imagens ou passo já à avaliação?', ts: now - 6 * 3600_000, title: 'Treinar o classificador' }], description: 'Classificador de imagens em PyTorch', ago: 6 * 3600_000 }),
     mk('portfolio', 'site-portfolio', [T('Página inicial', 'completed'), T('Projetos', 'completed'), T('Publicar', 'completed')],
-      { description: 'Site pessoal com os projetos', ago: 9 * day }),
+      { confessions: [[216, 'Falta confirmares o formulário de contacto no telemóvel.']], description: 'Site pessoal com os projetos', ago: 9 * day }),
     mk('tese', 'relatorio-final', [T('Introdução', 'completed'), T('Estado da arte', 'in_progress', 'A rever o estado da arte'), T('Metodologia', 'pending'), T('Resultados', 'pending')],
       { questions: [{ id: 'demo-tese', text: 'Posso juntar as secções 2.1 e 2.2 numa só?', ts: now - 5 * 3600_000, title: 'Estado da arte' }], description: 'Relatório académico em LaTeX', ago: 5 * 3600_000 }),
     mk('bot', 'bot-discord', [], { description: 'Bot de Discord para um servidor de amigos', ago: 3 * day, prompt: 'Explica-me como funcionam os slash commands' }),
@@ -1059,6 +1121,25 @@ function buildEnergy(projects) {
   return { days, projects: [...per].map(([id, t]) => ({ id, name: visible.get(id)?.displayName, ...t })).filter((p) => p.name && p.used).sort((a, b) => b.used - a.used).slice(0, 8) };
 }
 
+// guarda: o que parou à porta nos últimos dias, junto por tipo de ação
+const GUARD_DAYS = 7;
+function buildGuard(projects) {
+  const days = Math.min(GUARD_DAYS, data.settings.activeDays), from = Date.now() - days * 86400_000, visible = new Map(projects.filter((p) => !p.hidden).map((p) => [p.id, p])), seen = new Set(), rows = new Map();
+  const list = data.settings.demo ? demoGate() : (lastScan.sessions || []).flatMap((s) => s.gate.map((g) => ({ ...g, projectId: 'cc-' + shortHash(s.cwd || s.folder) })));
+  for (const g of list) {
+    const p = visible.get(g.projectId); if (!p || g.ts < from || seen.has(g.id)) continue;
+    seen.add(g.id); // uma conversa retomada traz cópias das mesmas linhas
+    const key = g.kind + '|' + g.what; if (!rows.has(key)) rows.set(key, { kind: g.kind, what: g.what, cmd: g.cmd, n: 0, timed: 0, ms: 0, last: 0, projects: new Map() });
+    const r = rows.get(key); r.n++; if (g.ms !== null) { r.timed++; r.ms += g.ms; } r.last = Math.max(r.last, g.ts); r.projects.set(p.id, p.displayName);
+  }
+  return { days, rows: [...rows.values()].sort((a, b) => b.ms - a.ms || b.n - a.n).slice(0, 40).map((r) => ({ ...r, projects: [...r.projects].map(([id, name]) => ({ id, name })).slice(0, 4) })) };
+}
+function demoGate() {
+  const H = 3600_000, day = new Date(); day.setHours(0, 0, 0, 0);
+  return [['wait', 'git push', 1, 'loja', 14], ['wait', 'git push', 1, 'loja', 3], ['wait', 'git push', 1, 'jogo', 41], ['wait', 'npm install', 1, 'loja', 6], ['wait', 'npm install', 1, 'dados', 2], ['wait', 'Perguntas com opções', 0, 'tese', 22], ['wait', 'Aprovar um plano', 0, 'jogo', 9], ['refused', 'git reset', 1, 'loja', 1], ['refused', 'Mudar ficheiros', 0, 'tese', null], ['barred', 'rm -rf', 1, 'dados', null]]
+    .map(([kind, what, cmd, id, min], i) => ({ id: 'demo' + i, kind, what, cmd: !!cmd, projectId: 'demo-' + id, ms: min === null ? null : min * 60_000, ts: day.getTime() - i * 13 * H }));
+}
+
 // choque: duas sessões a mexer no mesmo ficheiro ao mesmo tempo (uma pode apagar o trabalho da outra) → p.clash = nome do ficheiro
 const CLASH_MS = 30 * 60_000;
 function markClashes(projects) {
@@ -1168,7 +1249,7 @@ function buildState() {
   if (!data.settings.demo) markClashes(all);
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all), commits: recentCommits(all), merges: recentMerges(all), prs: openPrs(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), guard: buildGuard(all), marathon: marathon(all), commits: recentCommits(all), merges: recentMerges(all), prs: openPrs(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -1251,7 +1332,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.confessions, p.note]), q: st.guard, r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
