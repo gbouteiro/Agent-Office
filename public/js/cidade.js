@@ -128,7 +128,7 @@ function house(B, N, s, rand) {
 }
 
 export function buildHouses(w, rand) {
-  const B = new Builder(), N = new Builder(), M = new Builder(), trees = [], lamps = [], sq = w.praca = { x: w.cx + 16, w: 30, z1: w.riverZ + 19 }, hills = hillsOf(w);
+  const B = new Builder(), N = new Builder(), M = new Builder(), trees = [], lamps = [], lines = [], sq = w.praca = { x: w.cx + 16, w: 30, z1: w.riverZ + 19 }, hills = hillsOf(w);
   const pick = (a) => a[Math.floor(rand() * a.length)];
   const free = (x, z) => z > w.riverZ + 5 && !(Math.abs(x - sq.x) < sq.w / 2 + 1.5 && z < sq.z1 + 2) && !(Math.abs(x - (w.cx - 34)) < 3 && z < w.riverZ + 15) && Math.hypot(x - hills[0][0], z - hills[0][1]) > 9.5 && Math.hypot(x - hills[1][0], z - hills[1][1]) > 7;
   for (let j = 0; j < 12; j++) {
@@ -141,7 +141,10 @@ export function buildHouses(w, rand) {
       a += wd * step; run--;
       if (!free(at.x, at.z) || rand() < .03) continue;
       const kind = rand(), az = kind < .13, n = rand() < .2 ? 2 : rand() < .72 ? 3 : 4;
-      house(B, N, { x: at.x, z: at.z, y: groundY(w, at.x, at.z), ry: at.ry, w: wd, d: 2.3 + rand() * .9, n: j ? n : Math.min(3, n), wall: az ? '#ffffff' : pick(WALLS), up: az ? CELL.azulejo : pick([CELL.portadas, CELL.varanda, CELL.simples, CELL.simples]), side: rand() < .4, shop: rand() < .3, roof: pick(TILE), hip: rand() < .35, chimney: rand() < .5 ? rand() : 0, dormer: rand() < .3 }, rand);
+      const d = 2.3 + rand() * .9;
+      // estendais nas fachadas viradas para o escritório das primeiras filas
+      if (j < 5 && (lines.seen = (lines.seen || 0) + 1) % 4 === 0) { const back = V(0, 0, 1).applyAxisAngle(UP, at.ry + Math.PI); lines.push({ x: at.x + back.x * d / 2, y: groundY(w, at.x, at.z) + .84 * (n > 2 ? 2 : 1) + (n > 2 && lines.length % 2 ? -.84 : 0) + .12, z: at.z + back.z * d / 2, ry: at.ry + Math.PI, w: wd, front: !j }); }
+      house(B, N, { x: at.x, z: at.z, y: groundY(w, at.x, at.z), ry: at.ry, w: wd, d, n: j ? n : Math.min(3, n), wall: az ? '#ffffff' : pick(WALLS), up: az ? CELL.azulejo : pick([CELL.portadas, CELL.varanda, CELL.simples, CELL.simples]), side: rand() < .4, shop: rand() < .3, roof: pick(TILE), hip: rand() < .35, chimney: rand() < .5 ? rand() : 0, dormer: rand() < .3 }, rand);
     }
   }
   // povoação do outro lado do rio
@@ -149,7 +152,7 @@ export function buildHouses(w, rand) {
   castle(M, hills[0], groundY(w, hills[0][0], hills[0][1]) - .5, trees, w);
   church(M, hills[1], groundY(w, hills[1][0], hills[1][1]) - .4);
   square(M, N, sq, w, lamps); riverTower(M, w);
-  return { houses: B.build(), monuments: M.build(), lit: N.build(), trees, lamps };
+  return { houses: B.build(), monuments: M.build(), lit: N.build(), trees, lamps, lines };
 }
 
 function castle(B, [x, z], y, trees, w) {
@@ -199,8 +202,8 @@ function square(B, N, q, w, lamps) {
   // arco
   B.place(q.x, VALLEY, z1 - 1.5); for (const s of [-1, 1]) { B.box(1.5, 3.4, 2.2, STONE, s * 1.65, 0, 0, CELL.liso, .88); for (const z of [-1.15, 1.15]) B.box(.3, 3.1, .25, WHITE, s * 1.65, 0, z); }
   B.box(4.8, 1.3, 2.2, STONE, 0, 3.4, 0); B.box(5.2, .22, 2.6, WHITE, 0, 4.7, 0); B.box(2.6, .8, 1.6, STONE, 0, 4.92, 0); for (const x of [-.7, 0, .7]) B.box(.32, x ? .8 : 1.15, .32, WHITE, x, 5.72, 0);
-  // estátua a cavalo
-  B.place(q.x, VALLEY, z0 + 7); B.box(2.2, .3, 2.2, STONE); B.box(1.2, 1.8, 1.5, WHITE, 0, .3, 0); const g = '#5f8f80'; B.box(.42, .5, 1.1, g, 0, 2.65, 0); for (const [x, z] of [[-.14, .4], [.14, .4], [-.14, -.4], [.14, -.4]]) B.box(.11, .6, .11, g, x, 2.1, z); B.box(.24, .6, .28, g, 0, 3, .6); B.box(.3, .7, .28, g, 0, 3.1, -.05); B.box(.2, .22, .2, g, 0, 3.8, -.05);
+  // pedestal da estátua (quem lá está em cima muda de pose: rua.js)
+  B.place(q.x, VALLEY, z0 + 7); B.box(2.2, .3, 2.2, STONE); B.box(1.2, 1.8, 1.5, WHITE, 0, .3, 0);
 }
 
 // ------------------------------------------------------------- pontes
