@@ -13,3 +13,5 @@ public/scenes/*.ksplat
 node_modules/
 .DS_Store
 Thumbs.db
+# excerto de uma música de outra pessoa: só neste computador (sem ele o pombo canta em silêncio)
+public/img/pombo-som.webm

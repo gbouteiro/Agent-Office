@@ -246,6 +246,7 @@ async function parseSession(file) {
     if (last.status === 'in_progress') setStatus(last, 'completed', ts);
   };
 
+  const launched = new Map(), helpers = new Map(); // subagentes em segundo plano: todos, e os que ainda não acabaram
   const rl = readline.createInterface({ input: fs.createReadStream(file, 'utf8'), crlfDelay: Infinity });
   for await (const line of rl) {
     if (!line || line.length > 5_000_000) continue;
@@ -285,6 +286,10 @@ async function parseSession(file) {
         if (t.status === 'deleted') tasks.delete(id); else tasks.set(id, cur);
       }
     }
+
+    // subagentes em segundo plano: a chamada acaba logo ao lançar (`isAsync`); o fim chega depois, num aviso com o mesmo id
+    if (tur?.isAsync && tur.agentId) { const h = { id: String(tur.agentId), label: clip(tur.description, 60), ts }; launched.set(h.id, h); helpers.set(h.id, h); }
+    const ended = /^\s*<task-notification>\s*<task-id>([^<]+)/.exec(o.type === 'queue-operation' ? o.content : o.type === 'user' ? textOf(o.message?.content) : ''); if (ended) helpers.delete(ended[1]);
 
     const msg = o.message; if (!msg) continue;
     if (o.type === 'user' && msg.role === 'user' && !o.isMeta) {
@@ -338,6 +343,8 @@ async function parseSession(file) {
         // a lista de tarefas acompanha sempre outra chamada: não conta como ação nem como pendente
         if (c.name === PLAN_TOOL) { applyPlan(c.input, ts); continue; }
         info.lastKind = 'tool';
+        if (c.name === 'TaskStop') helpers.delete(c.input.task_id);
+        if (c.name === 'SendMessage' && launched.has(c.input.to)) helpers.set(c.input.to, { ...launched.get(c.input.to), ts }); // volta a trabalhar
         const d = describeTool(c.name, c.input);
         // key: reconhece a mesma ação repetida (só o hash, para não guardar o comando)
         pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, touch: d.kind === 'edit' && d.file ? { file: d.file, key: pathKey(c.input.file_path || c.input.notebook_path) } : null, ask: askOf(c.name, c.input), desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
@@ -369,7 +376,7 @@ async function parseSession(file) {
   if (info.lastKind === 'text' && !pending.size) endPlanTurn(info.lastTs);
   if (usedTaskTools && tasks.size) info.tasks = [...tasks.values()];
   else if (todoList) info.tasks = todoList;
-  info.pending = [...pending.values()];
+  info.pending = [...pending.values()]; info.helpers = [...helpers.values()];
   info.question = info.lastKind === 'text' && !pending.size && info.lastStop === 'end_turn' ? closingQuestion(info.lastText) : ''; delete info.lastText;
   return info;
 }
@@ -430,6 +437,12 @@ function waitingSince(s, live, now) {
   if (!blocked.length || s.pending.some((p) => p.started)) return 0;
   const since = oldest(blocked);
   return now - since > (NO_PROMPTS.has(s.mode) ? ATTENTION_AUTO : ATTENTION_MIN) ? since : 0;
+}
+// Subagentes em segundo plano ainda a trabalhar. Se a sessão fechar, o aviso do fim nunca chega: conta só quem mexeu no seu ficheiro há pouco (lê-se a data, nunca o conteúdo).
+const HELPER_QUIET = 15 * 60_000;
+async function helpersAlive(s, now) {
+  const out = []; for (const h of s.helpers) { const st = await fsp.stat(path.join(s.file.slice(0, -6), 'subagents', `agent-${path.basename(h.id)}.jsonl`)).catch(() => null); if (now - (st?.mtimeMs || h.ts) < HELPER_QUIET) out.push({ label: h.label, ts: h.ts }); }
+  return out;
 }
 // Perguntas que ficaram por responder: ficam até haver um pedido novo nessa conversa, no máximo QUESTION_MAX.
 const QUESTION_MAX = 3 * 86400_000;
@@ -554,7 +567,7 @@ async function readSessions(root, cutoff) {
       if (!cached || cached.key !== key) {
         try { cached = { key, info: await parseSession(file) }; sessionCache.set(file, cached); } catch { continue; }
       }
-      const info = { ...cached.info, mtime: st.mtimeMs, folder: d.name, fileId: f.slice(0, -6) };
+      const info = { ...cached.info, mtime: st.mtimeMs, file, folder: d.name, fileId: f.slice(0, -6) };
       if (!info.lastTs) info.lastTs = st.mtimeMs;
       if (!info.firstTs) info.firstTs = info.lastTs;
       const disk = await tasksFromDisk(root, info.sessionId);
@@ -586,15 +599,15 @@ async function scanClaudeCode() {
     const withTasks = list.find((s) => s.tasks && s.tasks.length);
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const files = {};
-    const busy = list.some((s) => open.get(s.sessionId)?.status === 'busy');
-    let subagents = 0; let attention = ''; let attentionSince = 0; let asking = ''; let activeMs = 0; let prompts = 0; const commands = [];
+    let busy = list.some((s) => open.get(s.sessionId)?.status === 'busy');
+    const agents = []; let attention = ''; let attentionSince = 0; let asking = ''; let activeMs = 0; let prompts = 0; const commands = [];
     for (const s of list) {
       for (const k in tokens) tokens[k] += s.tokens[k];
       activeMs += Math.min(8 * 3600_000, Math.max(0, s.lastTs - s.firstTs)); prompts += s.messages;
       for (const [f, n] of Object.entries(s.files)) files[f] = (files[f] || 0) + n;
       const age = now - s.lastTs;
       if (age < ATTENTION_MAX) {
-        subagents += s.pending.filter((p) => SUBAGENT_TOOLS.has(p.name)).length;
+        agents.push(...s.pending.filter((p) => SUBAGENT_TOOLS.has(p.name)).map((p) => ({ label: p.desc, ts: p.ts })), ...await helpersAlive(s, now));
         // comandos ainda sem resultado (a correr ou à espera de autorização): um bastidor cada
         for (const p of s.pending) if (COMMAND_TOOLS.has(p.name)) commands.push({ label: p.label, ts: p.ts });
         const since = waitingSince(s, open.get(s.sessionId), now);
@@ -604,7 +617,8 @@ async function scanClaudeCode() {
         }
       }
     }
-    if (!attention && latest.lastKind === 'text' && !latest.pending.length && now - latest.lastTs < 10 * 60_000) attention = 'reply';
+    if (agents.length) busy = true; // com subagentes a trabalhar o projeto não está à espera de ninguém
+    if (!attention && !agents.length && latest.lastKind === 'text' && !latest.pending.length && now - latest.lastTs < 10 * 60_000) attention = 'reply';
     const actions = list.flatMap((s) => s.actions).sort((a, b) => b.ts - a.ts).slice(0, 8);
     const completions = list.flatMap((s) => s.completions).sort((a, b) => b.ts - a.ts).slice(0, 5);
     const lastError = list.map((s) => s.lastError).filter(Boolean).sort((a, b) => b.ts - a.ts)[0] || null;
@@ -612,7 +626,7 @@ async function scanClaudeCode() {
     const today = dayKey(now), checks = list.flatMap((s) => s.checks).sort((a, b) => b.ts - a.ts), ofToday = checks.filter((c) => dayKey(c.ts) === today);
     const running = list.filter((s) => now - s.lastTs < ATTENTION_MAX).flatMap((s) => s.pending).filter((p) => p.check).sort((a, b) => b.ts - a.ts)[0];
     projects.push({
-      agents: list.filter((s) => now - s.lastTs < ATTENTION_MAX).flatMap((s) => s.pending).filter((p) => SUBAGENT_TOOLS.has(p.name)).map((p) => ({ label: p.desc, ts: p.ts })).slice(0, 6),
+      agents: agents.slice(0, 6),
       resumed: resumedAt(latest),
       asking, questions: openQuestions(list, now), memory: memoryOf(latest, compacts),
       checks: { running: running ? { kind: running.check.kind, ts: running.ts } : null, last: checks[0] || null, passed: ofToday.filter((c) => c.ok).length, failed: ofToday.filter((c) => c.ok === false).length, unknown: ofToday.filter((c) => c.ok === null).length },
@@ -625,9 +639,9 @@ async function scanClaudeCode() {
       tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
       lastAction: actions[0] || null, actions,
       topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
-      tokens, attention, attentionSince, subagents, busy,
+      tokens, attention, attentionSince, subagents: agents.length, busy,
       // turno a meio sem nada pendente: o Claude devia estar a escrever (se parar aqui, encalhou)
-      turnOpen: ['prompt', 'result'].includes(latest.lastKind) && !latest.pending.length,
+      turnOpen: ['prompt', 'result'].includes(latest.lastKind) && !latest.pending.length && !agents.length,
       repeat: repeatedError(latest, now), completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
       lastError: lastError && now - lastError.ts < 10 * 60_000 ? lastError : null,
       timeline: list.map((s) => [s.firstTs, s.lastTs]),
@@ -1132,7 +1146,7 @@ function bump(force) {
 // --------------------------------------------------------------- HTTP
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.png': 'image/png',
+  '.json': 'application/json', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.webm': 'video/webm',
   '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.spz': 'application/octet-stream',
   '.ply': 'application/octet-stream', '.splat': 'application/octet-stream', '.ksplat': 'application/octet-stream', '.ico': 'image/x-icon',
 };

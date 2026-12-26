@@ -92,7 +92,7 @@ Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fa
 - **Gaivota e golfinhos:** só por graça. A gaivota pousa de vez em quando no escritório (clica nela para a assustar) e, se houver piza, leva uma fatia. Um grupo de golfinhos atravessa o rio aos saltos.
 - **Céu e rio:** o sol põe-se por trás da ponte, a lua e as estrelas saem à noite e a luz brilha na água. Os monumentos e as pontes ficam iluminados, e a torre à beira do rio tem um foco. De dia, com bom tempo, há balões de ar quente e andorinhas.
 - **Postal do dia:** imagem para guardar com o escritório, a cidade e os números de hoje, sem nomes de projetos no resumo.
-- **Telejornal:** no largo, atrás do planeamento, um ecrã gigante passa a Pombo TV. O pombo apresentador baralha os papéis e lê notícias inventadas, com diretos à chuva e uma faixa a correr em baixo. Clicar no ecrã abre a emissão em grande. É só para rir: nada ali é verdade.
+- **Telejornal:** no largo, atrás do planeamento, um ecrã gigante passa a Pombo TV. O pombo apresentador baralha os papéis e lê notícias inventadas, com diretos à chuva e uma faixa a correr em baixo. Clicar no ecrã abre a emissão em grande. Aí podes reagir: “Que riso” e “Adoro” chamam um pombo cantor numa nuvem de fumo, “Que seca” tira a notícia da emissão. É só para rir: nada ali é verdade.
 - **Dirigível:** cada commit feito e cada PR fundido num projeto passa uma vez a voar em frente à câmara, com o pombo a festejar e a mensagem pintada de lado. Clicar nele abre o projeto. O escritório só lê o que o Git já guarda na pasta do projeto, por isso também conta os commits que fazes à mão; uma fusão feita no site do GitHub só aparece depois do `git pull` (ou `fetch`) seguinte.
 - **Roda da sorte:** para quando não sabes por onde pegar. Sorteia um projeto parado e mostra a próxima tarefa dele; quanto mais perto o prazo, maior a fatia.
 - **Piza:** ao fim de 90 minutos seguidos a fazer pedidos ao Claude (sem uma pausa de meia hora), um estafeta deixa uma piza à porta da receção para te lembrar de parar. Não aparece durante o foco do pomodoro e desliga-se nas Definições.
@@ -151,5 +151,7 @@ docs/                formato de importação e exemplo
 
 - Mobiliário: [Kenney — Furniture Kit](https://kenney.nl/assets/furniture-kit), CC0
 - Personagens: [Kenney — Mini Characters](https://kenney.nl/assets/mini-characters), CC0; personagem “Cores” de [Quaternius](https://quaternius.com), CC0
+- Fotografias do telejornal: domínio público, lista em [CREDITOS.md](public/img/noticias/CREDITOS.md)
+- Pombo cantor: recortado de um [vídeo de Memeye](https://www.youtube.com/watch?v=Oc3qPLJ12-Y), que o publicou como livre para edição; não é CC0
 - [three.js](https://threejs.org) (MIT) e [Spark](https://sparkjs.dev) (MIT)
 - Fontes Space Grotesk e JetBrains Mono (SIL OFL 1.1)

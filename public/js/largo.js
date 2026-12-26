@@ -22,7 +22,7 @@ export function largo(k, tv) {
   const sw = 5.7, sh = sw * 9 / 16, sy = 1.35 + sh / 2; for (const x of [1, W - 1]) { k.box(.2, sy + sh / 2, .2, dark, x, (sy + sh / 2) / 2, .42); k.box(.7, .12, .8, dark, x, .06, .5); }
   const frame = k.box(sw + .24, sh + .24, .18, dark, W / 2, sy, .6), scr = k.screen(sw, sh, 768, 432, W / 2, sy, .7); k.light('#9cc4ff', 5, 8, W / 2, 2.2, 2.2);
   k.office.hotspots.push({ object: frame, action: 'telejornal' }, { object: scr.mesh, action: 'telejornal' });
-  let seen = 0, far = false; const mid = k.world(W / 2, .7, sy); scr.mesh.onBeforeRender = (_r, _s, cam) => { seen = 1; far = cam.position.distanceTo(mid) > 22; }; // só se desenha a emissão quando o ecrã está à vista, e mais devagar ao longe
+  const eye = new THREE.Vector3(); let seen = 0, far = false; const mid = k.world(W / 2, .7, sy); scr.mesh.onBeforeRender = (_r, _s, cam) => { seen = 1; far = cam.position.distanceTo(mid) > 22; }; // só se desenha a emissão quando o ecrã está à vista, e mais devagar ao longe
   // bancos virados para o ecrã
   for (const [x, z] of [[1.7, 4.4], [3.7, 4.4]]) { for (let i = 0; i < 3; i++) k.box(1.7, .05, .13, wood, x, .43, z - .15 + i * .15); for (let i = 0; i < 2; i++) k.box(1.7, .12, .04, wood, x, .62 + i * .17, z + .24); for (const s of [-.65, .65]) k.box(.07, .42, .42, dark, x + s, .21, z); }
   // candeeiros
@@ -34,6 +34,9 @@ export function largo(k, tv) {
   // pombos
   const [bodyG, headG] = birdGeo(), bm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8 }), rand = rng(31);
   const birds = Array.from({ length: 9 }, (_, i) => { const g = new THREE.Group(), b = new THREE.Mesh(bodyG, bm), h = new THREE.Mesh(headG, bm); b.castShadow = true; h.position.set(0, .2, .1); g.add(b, h); const perch = i < 2; k.add(g, perch ? 1.3 + i * 2.1 : .8 + rand() * 3.6, perch ? .87 : 0, perch ? 4.64 : 1.5 + rand() * 2.1, Math.PI + (rand() - .5)); return { g, h, perch, to: null, wait: rand() * 6, o: rand() * 9 }; });
+  // no banco, entre pombos de brincar, está um a sério; ninguém comenta
+  const real = new THREE.Mesh(new THREE.PlaneGeometry(.62, .963).translate(0, .43, 0), new THREE.MeshStandardMaterial({ map: new THREE.TextureLoader().load('/img/pombo.webp'), transparent: true, alphaTest: .35, roughness: 1 })); real.material.map.colorSpace = THREE.SRGBColorSpace;
+  k.add(real, 4.05, .4, 4.42); real.onBeforeRender = (_r, _s, cam) => { real.rotation.y = Math.atan2(cam.position.x - real.getWorldPosition(eye).x, cam.position.z - eye.z); }; k.office.hotspots.push({ object: real, action: 'telejornal' });
   let acc = 0, spinT = 0, spinV = 0, key = '';
   return {
     spots: [], spin(s) { spinT = s; spinV = 11; },
