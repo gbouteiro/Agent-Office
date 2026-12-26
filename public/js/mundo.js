@@ -204,7 +204,7 @@ export class World {
   viewOf(id) { const t = this.towers.get(id); if (!t) return null; const target = V(t.pos.x, t.pos.y + t.H * .7, t.pos.z); return { target, pos: target.clone().addScaledVector(t.out, 17).add(V(5, 9, 0)) }; }
 
   // o cais visto do rio: pescador, praça e estátua
-  riverView() { const x = this.cx + 12.5; return { target: V(x, VALLEY + 1.5, this.riverZ + 4), pos: V(x - 3, VALLEY + 5, this.riverZ - 12) }; }
+  riverView() { const x = this.cx + 13; return { target: V(x, VALLEY + 3, this.riverZ + 5), pos: V(x - 4, VALLEY + 5.5, this.riverZ - 13) }; }
 
   // ------------------------------------------------------------------ tempo
   makeWeather(land, rand) {

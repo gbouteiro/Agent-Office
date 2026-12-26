@@ -2,31 +2,11 @@
 // no tejadilho do elétrico, os candeeiros que se acendem um a um, os estendais e o pescador azarado do cais.
 import * as THREE from 'three';
 import { Builder, VALLEY } from './cidade.js';
+import { TOP, pedestal, plaque, plaqueGeo, statues } from './estatua.js';
 
-const V = (x, y, z) => new THREE.Vector3(x, y, z), BRONZE = '#5f8f80';
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // caixa rodada em volta do seu próprio centro
 const turned = (B, w, h, d, color, x, y, z, rx = 0, rz = 0) => B.geo(new THREE.BoxGeometry(w, h, d).applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, 0, rz))), color, x, y, z);
-
-// ---------------------------------------------------------------- estátua
-const P = 2.1; // altura do pedestal
-function horse(B, y = P, rear = 0) { // rear: empinado
-  const c = Math.cos(rear), s = Math.sin(rear), at = (yy, z) => [y + .85 + (yy - .85) * c + (z + .4) * s, -.4 + (z + .4) * c - (yy - .85) * s];
-  const part = (w, h, d, x, yy, z, rx = 0) => { const [Y, Z] = at(yy, z); turned(B, w, h, d, BRONZE, x, Y, Z, rx - rear); };
-  part(.42, .5, 1.1, 0, .85, 0); part(.24, .62, .28, 0, 1.25, .6, .35); part(.2, .22, .46, 0, 1.55, .82, .3); part(.1, .5, .1, 0, .75, -.62, .5);
-  for (const x of [-.14, .14]) { turned(B, .11, .65, .11, BRONZE, x, y + .32, -.42); if (rear) part(.11, .5, .11, x, .62, .62, -.9); else turned(B, .11, .65, .11, BRONZE, x, y + .32, .42); }
-}
-function rider(B, y, z, { sit = true, armL = 0, armR = 0, lean = 0 } = {}) { // braços: 0 = para baixo, PI = para cima
-  const h = sit ? 0 : .5; turned(B, .3, .6, .24, BRONZE, 0, y + h + .3, z, lean); B.geo(new THREE.SphereGeometry(.15, 8, 6), BRONZE, 0, y + h + .76, z + Math.sin(lean) * .3); B.box(.34, .06, .3, BRONZE, 0, y + h + .86, z + Math.sin(lean) * .3);
-  for (const [s, a] of [[-1, armL], [1, armR]]) { turned(B, .1, .52, .1, BRONZE, s * (.19 + Math.sin(a) * .22), y + h + .5 - Math.cos(a) * .22, z, 0, s * a); if (sit) turned(B, .11, .5, .13, BRONZE, s * .25, y, z + .08, -.25); else B.box(.12, .52, .13, BRONZE, s * .09, y, z); }
-}
-const POSES = [
-  (B) => { horse(B); rider(B, P + 1.1, -.05); },
-  (B) => { horse(B, P, .62); rider(B, P + 1.12, -.35, { armR: 2.6, lean: -.3 }); },
-  (B) => { horse(B); rider(B, P + 1.1, -.05, { sit: false, armL: 1.6, armR: 1.6 }); }, // de pé em cima do cavalo, a fazer equilíbrio
-  (B) => { rider(B, P, 0, { sit: false, armL: 2.9, armR: 2.9 }); horse(B, P + 1.42); }, // o cavalo às cavalitas
-  (B) => { horse(B); rider(B, P - .02, .82, { lean: .35 }); turned(B, .14, .22, .03, '#dfe9ef', 0, P + .34, 1.14, -.6); }, // sentado na beira a ver o telemóvel
-  (B) => { horse(B); rider(B, P + 1.1, -.05, { armL: 2.5, armR: 1.3 }); }, // a dançar
-];
 
 // ---------------------------------------------------------------- modelos
 function correia() { // o pivô da Pombo TV, com a gravata e a pasta
@@ -50,14 +30,15 @@ const SARDINE = 1 / 25; // “muito raramente”
 const CYCLE = { wait: [22, 40], pull: 1.8, show: 5, drop: .8 };
 
 export class Rua {
-  constructor(world) { this.w = world; this.pose = 0; this.seen = false; this.lit = -1; this.phase = 'wait'; this.left = 12; this.last = 0; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(V(0, 0, 0), 2.6); this.m = new THREE.Matrix4(); }
+  constructor(world) { this.w = world; this.pose = 0; this.seen = false; this.lit = -1; this.phase = 'wait'; this.left = 12; this.last = 0; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(V(0, 0, 0), 3.4); this.m = new THREE.Matrix4(); }
 
   // `lines`: os estendais que o casario oferece ({ x, y, z, ry, w })
   layout(land, base, lit, lines) {
     const w = this.w, add = (geo, m, p) => { const o = new THREE.Mesh(geo, m); o.position.copy(p); land.add(o); return o; };
-    // estátua: um modelo por pose, só um à vista
-    this.ball.center.set(w.praca.x, VALLEY + P + 1, w.riverZ + 9);
-    this.statues = POSES.map((f) => { const B = new Builder(); f(B); const o = add(B.build(), lit, V(w.praca.x, VALLEY, w.riverZ + 9)); o.visible = false; return o; }); this.statues[this.pose].visible = true;
+    // estátua: um modelo por pose, só um à vista; virada para o rio, como a do Terreiro do Paço
+    const at = V(w.praca.x, VALLEY + .04, w.riverZ + 9), ped = pedestal(), sign = w.mat('#ffffff', { map: plaque() }, .62); this.ball.center.copy(at).setY(VALLEY + TOP + 1);
+    const face = (o) => { o.rotation.y = Math.PI; return o; }; face(add(ped.stone, lit, at)); face(add(ped.metal, lit, at)); for (const s of [-1, 1]) add(plaqueGeo(), sign, V(at.x, at.y + 1.88, at.z + s * 1.47)).rotation.y = s < 0 ? Math.PI : 0;
+    this.statues = statues().map((g) => { const o = face(add(g, lit, at)); o.visible = false; return o; }); this.statues[this.pose].visible = true;
     this.correia = new THREE.Mesh(correia(), base); this.correia.position.set(-.55, 1.28, 0); this.correia.scale.setScalar(.95); w.tram.add(this.correia);
     this.hang(add, base, lines);
     // pescador, cana, fio e o que vem no anzol

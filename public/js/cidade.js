@@ -202,8 +202,6 @@ function square(B, N, q, w, lamps) {
   // arco
   B.place(q.x, VALLEY, z1 - 1.5); for (const s of [-1, 1]) { B.box(1.5, 3.4, 2.2, STONE, s * 1.65, 0, 0, CELL.liso, .88); for (const z of [-1.15, 1.15]) B.box(.3, 3.1, .25, WHITE, s * 1.65, 0, z); }
   B.box(4.8, 1.3, 2.2, STONE, 0, 3.4, 0); B.box(5.2, .22, 2.6, WHITE, 0, 4.7, 0); B.box(2.6, .8, 1.6, STONE, 0, 4.92, 0); for (const x of [-.7, 0, .7]) B.box(.32, x ? .8 : 1.15, .32, WHITE, x, 5.72, 0);
-  // pedestal da estátua (quem lá está em cima muda de pose: rua.js)
-  B.place(q.x, VALLEY, z0 + 7); B.box(2.2, .3, 2.2, STONE); B.box(1.2, 1.8, 1.5, WHITE, 0, .3, 0);
 }
 
 // ------------------------------------------------------------- pontes

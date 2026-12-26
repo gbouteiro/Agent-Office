@@ -60,6 +60,7 @@ public/
   js/mundo.js             cidade dos projetos, céu, o que anda e desenho do tempo   js/tempo.js  regras do tempo
   js/cidade.js            paisagem parada: casario, monumentos, pontes, miradouro   js/comum.js  zona onde a equipa trabalha
   js/rua.js               estátua que muda de pose, Correia no elétrico, candeeiros, estendais e pescador
+  js/estatua.js           modelo da estátua: cavalo, cavaleiro, seis poses, pedestal e leões
   js/gaivota.js           a gaivota que pousa no escritório e rouba piza
   js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/casca.js  paredes e tetos do passeio   js/planta.js  planta do canto e menu “Explorar”   js/conversas.js  frases com factos
   js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
@@ -136,7 +137,7 @@ public/
 - **PRs por fechar** (`readOpenPrs` → `state.prs`): os de `gh pr create` nas sessões recentes, menos os de `gh pr merge/close N` e os que `mergedNumbers` encontra nos commits soltos de `origin/<ramo principal>`. Se não conseguir ler até à data do PR (ramo em `packed-refs`, commits em pacotes), o PR sai da lista: é melhor faltar um do que mostrar um já fundido. Nunca se pergunta ao GitHub.
 - **Ramo trocado** (`branchMoved` → `p.branchMoved`): `checkout: moving` em `.git/logs/HEAD` feito por um comando de outra sessão (`info.switches`), enquanto a primeira estava nesse ramo (`info.branches`). Se foi o utilizador no terminal, não avisa. Sai quando o ramo volta, com um pedido novo nessa conversa ou ao fim de 30 min.
 - **Arquivo por ficheiro:** procura nos ficheiros editados (`info.files`) e nos nomes que aparecem em comandos (`info.mentions`, que nunca sai do servidor: só se diz que “aparece num comando”).
-- **Rua** (`rua.js`): a estátua só muda depois de ter sido vista e de estar 2 s fora do enquadramento. A sardinha hiper-realista (1 em 25) é de propósito. As cuecas ficam no estendal mesmo a chover. Os estendais usam uma contagem própria e não `rand()`, para não mudar o desenho da cidade. O pedestal continua em `square` (`cidade.js`).
+- **Rua** (`rua.js`): a estátua só muda depois de ter sido vista e de estar 2 s fora do enquadramento. A sardinha hiper-realista (1 em 25) é de propósito. As cuecas ficam no estendal mesmo a chover. Os estendais usam uma contagem própria e não `rand()`, para não mudar o desenho da cidade. O modelo está em `estatua.js`: `Sculpt.loft` faz formas redondas a partir de secções ovais, com a luz e a pátina já nas cores dos vértices; uma pose nova é mais uma função em `POSES`.
 - **Roda** (`wheelItems`): projetos que não estão a trabalhar com tarefas por fazer; a fatia desenhada é a probabilidade.
 - **Piza** (`marathon` no servidor, `pizza.js`): conta os pedidos escritos pelo utilizador, não a atividade do Claude; uma entrega por cada 90 min, guardada em `localStorage` para não repetir.
 - **Rever o dia:** os estados repetidos levam `replay: true` e nunca passam por `reactTo` (sem avisos falsos). O estado verdadeiro fica em `liveState`; `select` não abre o painel durante a repetição, porque o painel grava. Projetos sem atividade nesse dia levam `away` e mantêm o lugar.
