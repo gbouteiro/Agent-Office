@@ -163,6 +163,24 @@
     <div id="perguntas-body"></div>
   </dialog>
 
+  <dialog id="dlg-farol" class="dialog wide monu" aria-labelledby="farol-title">
+    <header><h2 id="farol-title">Por onde começo?</h2><button class="close" id="farol-close" type="button" aria-label="Fechar">×</button></header>
+    <div id="farol-body"></div>
+    <footer><button class="btn" id="farol-ver" type="button">Ver o farol</button></footer>
+  </dialog>
+
+  <dialog id="dlg-guarda" class="dialog wide monu" aria-labelledby="guarda-title">
+    <header><h2 id="guarda-title">A guarda do castelo</h2><button class="close" id="guarda-close" type="button" aria-label="Fechar">×</button></header>
+    <div id="guarda-body"></div>
+    <footer><button class="btn" id="guarda-ver" type="button">Ver o castelo</button></footer>
+  </dialog>
+
+  <dialog id="dlg-sino" class="dialog wide monu" aria-labelledby="sino-title">
+    <header><h2 id="sino-title">O sino da igreja</h2><button class="close" id="sino-close" type="button" aria-label="Fechar">×</button></header>
+    <div id="sino-body"></div>
+    <footer><button class="btn" id="sino-ouvir" type="button">Ouvir o sino</button><button class="btn" id="sino-ver" type="button">Ver a igreja</button></footer>
+  </dialog>
+
   <dialog id="dlg-tv" class="dialog wide" aria-labelledby="tv-title">
     <header><h2 id="tv-title">Pombo TV</h2><button class="close" id="tv-close" type="button" aria-label="Fechar">×</button></header>
     <canvas id="tv-canvas" width="1280" height="720" aria-hidden="true"></canvas>
@@ -240,6 +258,9 @@
       <button type="button" id="mm-roda" title="Escolhe por ti a próxima tarefa"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM12 4v16M4 12h16M6.400 6.400l11.200 11.200M17.600 6.400 6.400 17.600"/></svg><span>Roda da sorte</span></button>
       <button type="button" id="mm-radio" title="Música composta na hora, conforme o trabalho" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0ZM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0Z"/></svg><span>Rádio</span></button>
       <button type="button" id="mm-postal" title="Imagem com o resumo de hoje, para guardar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 6h18v12H3zM13 6v12M16 9.500h2.500v2.500H16zM5.500 14.500l2-2.500 2 2.500"/></svg><span>Postal</span></button>
+      <button type="button" id="mm-farol" title="O farol aponta ao projeto que merece atenção a seguir"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9 21l1-11h4l1 11M7 21h10M9.500 10V6h5v4M12 6V3.500M4 5l3 1.500M4 10l3-1M20 5l-3 1.500M20 10l-3-1"/></svg><span>Farol</span></button>
+      <button type="button" id="mm-guarda" title="O que parou o Claude à tua espera, ou foi recusado"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 21V7h3v2h3V7h4v2h3V7h3v14zM9.500 21v-5a2.500 2.500 0 0 1 5 0v5"/></svg><span>Castelo</span></button>
+      <button type="button" id="mm-sino" title="Um toque de sino quando um projeto acabar ou precisar de ti"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 17c1.500-1.500 1.500-3 1.500-6a4.500 4.500 0 0 1 9 0c0 3 0 4.500 1.500 6zM12 6.500V4M10.500 20h3"/></svg><span>Sino</span></button>
     </div></div></div>
     <button class="dock-toggle" id="dock-toggle" type="button" aria-expanded="false" aria-controls="dock-panel"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM15.500 8.500l-2 5-5 2 2-5z"/></svg><span>Explorar</span><svg class="chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M6 15l6-6 6 6"/></svg></button>
   </nav>

@@ -150,14 +150,14 @@ export function buildHouses(w, rand) {
   // povoação do outro lado do rio
   for (let i = 0; i < 80; i++) { const x = w.cx - 110 + i * 2.7 + rand(), z = w.riverZ - 49 - rand() * 9; if (Math.abs(x - (w.cx - 34)) > 3 && Math.abs(x - (w.cx + 84)) > 4) house(B, N, { x, z, y: VALLEY, ry: rand() * .4 - .2, w: 2 + rand(), d: 2.4, n: 1 + Math.floor(rand() * 3), wall: pick(WALLS), up: CELL.simples, roof: pick(TILE), hip: rand() < .5 }, rand); }
   castle(M, hills[0], groundY(w, hills[0][0], hills[0][1]) - .5, trees, w);
-  church(M, hills[1], groundY(w, hills[1][0], hills[1][1]) - .4);
+  church(M, hills[1], groundY(w, hills[1][0], hills[1][1]) - .4, w);
   square(M, N, sq, w, lamps); riverTower(M, w);
   return { houses: B.build(), monuments: M.build(), lit: N.build(), trees, lamps, lines };
 }
 
 function castle(B, [x, z], y, trees, w) {
   const c = '#dcc9a0', n = 9, R = 6.3, P = Array.from({ length: n }, (_, i) => [Math.cos(i / n * 6.2832) * R, Math.sin(i / n * 6.2832) * R * .82]);
-  B.place(x, y, z, .3);
+  w.castelo = { x, y, z, ry: .3 }; B.place(x, y, z, .3); // a porta e a grade estão em monumentos.js
   const merlons = (x0, z0, x1, z1, yy, t = .3) => { const l = Math.hypot(x1 - x0, z1 - z0), k = Math.floor(l / .62); for (let i = 0; i < k; i++) { const u = (i + .5) / k; B.box(t, .32, t, c, x0 + (x1 - x0) * u, yy, z0 + (z1 - z0) * u); } };
   P.forEach(([a, b], i) => {
     const [e, f] = P[(i + 1) % n]; B.beam(V(a, .8, b), V(e, .8, f), .45, c, 3); merlons(a, b, e, f, 2.3);
@@ -165,7 +165,7 @@ function castle(B, [x, z], y, trees, w) {
   });
   B.box(2.4, 5.2, 2.4, '#e4d3ad', -.6, 0, -.4, CELL.liso, .85); for (const s of [-1, 1]) { merlons(-1.8, -.4 + s * 1.2, .6, -.4 + s * 1.2, 5.2, .28); merlons(-.6 + s * 1.2, -1.6, -.6 + s * 1.2, .8, 5.2, .28); }
   B.box(.08, 2, .08, WHITE, -.6, 5.2, -.4); B.box(1, .55, .04, '#2f7a4f', -.08, 6.6, -.4); B.box(.6, .55, .05, '#c9392c', .2, 6.6, -.4);
-  for (let i = 0; i < 22; i++) { const a = i * 2.4, r = i % 3 ? 7.6 + (i % 4) * .5 : 3.6, X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; trees.push(V(X, groundY(w, X, Z) - .1, Z)); }
+  for (let i = 0; i < 22; i++) { const b = i * 2.4 % 6.2832, a = b > .3 && b < 1.35 ? b + 1.1 : b, r = i % 3 ? 7.6 + (i % 4) * .5 : 3.6, X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; trees.push(V(X, groundY(w, X, Z) - .1, Z)); }
 }
 
 // torre branca à beira do rio, com guaritas nos cantos e um baluarte à frente
@@ -179,8 +179,8 @@ function riverTower(B, w) {
   B.box(1.4, .14, 6, '#a5713f', 0, .1, 4.2);
 }
 
-function church(B, [x, z], y) {
-  B.place(x, y, z, -.35);
+function church(B, [x, z], y, w) {
+  w.igreja = { x, y, z, ry: -.35 }; B.place(x, y, z, -.35); // a sineira está em monumentos.js
   B.box(4, 4, 8, LIME, 0, 0, 0, CELL.liso, .88); B.face([[-2.2, 4, 4.1], [2.2, 4, 4.1], [0, 5.3, 4.1]], LIME); B.face([[2.2, 4, 4.1], [2.2, 4, -4.1], [0, 5.3, -4.1], [0, 5.3, 4.1]], TILE[0], CELL.telha); B.face([[-2.2, 4, -4.1], [-2.2, 4, 4.1], [0, 5.3, 4.1], [0, 5.3, -4.1]], TILE[0], CELL.telha);
   B.box(1.1, 2, .1, '#4a3a30', 0, 0, 4); B.box(1.2, 1.1, .1, '#55677a', 0, 2.6, 4);
   for (const s of [-1, 1]) { B.box(1.6, 6.4, 1.6, LIME, s * 2.4, 0, 3.5, CELL.liso, .88); B.box(1.85, .2, 1.85, STONE, s * 2.4, 6.4, 3.5); for (const [w, d] of [[.5, 1.64], [1.64, .5]]) B.box(w, 1, d, '#55606e', s * 2.4, 4.9, 3.5); B.geo(new THREE.ConeGeometry(.85, 1.5, 8), '#8fa3b8', s * 2.4, 7.35, 3.5); }

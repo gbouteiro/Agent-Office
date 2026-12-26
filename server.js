@@ -183,6 +183,7 @@ async function parseSession(file) {
     branches: [],            // ramos por onde a sessão passou: { name, ts, last }
     mentions: new Set(),     // ficheiros que aparecem em comandos: serve só para os encontrar no arquivo, nunca sai do servidor
     background: [],          // comandos em segundo plano que ainda não acabaram: { label, ts }
+    gate: [],                // ações que pararam à porta: { id, kind, what, cmd, ms, ts } (a guarda do castelo)
     checks: [],              // verificações acabadas: { kind, ts, ok } (ok null = não se sabe)
     sinceError: 0,           // ações bem-sucedidas desde o último erro
     context: 0, model: '',   // tokens na memória da conversa (o último pedido) e o modelo que os leu
@@ -264,7 +265,7 @@ async function parseSession(file) {
     if (o.gitBranch && o.timestamp) { const at = Date.parse(o.timestamp) || 0, b = info.branches.at(-1); if (b?.name === o.gitBranch) b.last = at; else info.branches.push({ name: o.gitBranch, ts: at, last: at }); } // last: última linha escrita nesse ramo
     if (o.sessionId) info.sessionId = o.sessionId;
     if (o.permissionMode) info.mode = o.permissionMode;
-    if (o.type === 'call-started' && o.toolUseId) { started.add(o.toolUseId); const p = pending.get(o.toolUseId); if (p) p.started = true; }
+    if (o.type === 'call-started' && o.toolUseId) { started.add(o.toolUseId); const p = pending.get(o.toolUseId); if (p) { p.started = true; p.startedAt = Date.parse(o.timestamp) || 0; } }
     let ts = 0;
     if (o.timestamp) {
       ts = Date.parse(o.timestamp) || 0;
@@ -314,6 +315,8 @@ async function parseSession(file) {
         pending.delete(c.tool_use_id);
         info.lastKind = 'result';
         const text = c.is_error ? textOf(c.content) : '', refused = REFUSED.test(text);
+        const stop = p && ts ? gateOf(p, o, c.is_error, refused, ts) : null;
+        if (stop) { info.gate.push({ id: c.tool_use_id, ts, ...stop }); if (info.gate.length > 300) info.gate.shift(); }
         if (p?.check && !refused) {
           info.checks.push({ kind: p.check.kind, ts, ok: c.is_error ? false : p.check.sure ? true : null });
           if (info.checks.length > 200) info.checks.shift();
@@ -431,6 +434,23 @@ const ATTENTION_MIN = 15_000, ATTENTION_AUTO = 3 * 60_000, ATTENTION_MAX = 2 * 3
 // ferramentas que só acabam quando o utilizador responde
 const ASKS_USER = /^(AskUserQuestion|ExitPlanMode)$|__(request_access|request_full_control|request_directory)$/;
 const NO_PROMPTS = new Set(['auto', 'bypassPermissions', 'dontAsk']);
+
+// A guarda do castelo: o que parou à porta. Só conta o que o Claude Code deixou escrito (`permissionDecision`, `toolDenialKind`, ferramentas
+// que são perguntas); nunca se deduz da demora. kind: wait = esperou por ti e passou; refused = recusaste ou mandaste parar; barred = barrado
+// pelas regras, sem te perguntar. ms: quanto esperou por ti (null = não se sabe).
+const GATE_NAMES = { AskUserQuestion: 'Perguntas com opções', ExitPlanMode: 'Aprovar um plano', request_access: 'Usar programas do computador', request_full_control: 'Controlar o computador', request_directory: 'Abrir outra pasta' };
+const GATE_KINDS = { edit: 'Mudar ficheiros', read: 'Ler ficheiros', search: 'Procurar no código', web: 'Pesquisar na web', agent: 'Lançar um subagente', plan: 'Organizar tarefas' };
+function gateOf(p, o, error, refused, ts) {
+  const d = o.permissionDecision, denial = o.toolDenialKind || '', byUser = /^user/.test(d?.source || '') || d?.reasonType === 'permissionPromptTool', asks = ASKS_USER.test(p.name), waited = p.ts ? ts - p.ts : null;
+  const own = d?.circuitBreaker === 'dangerousRemoval' ? 'Apagar ficheiros de forma perigosa' : GATE_NAMES[p.name.split('__').pop()], cmd = !own && p.kind === 'run' && p.label !== 'A correr um comando';
+  const what = own || GATE_KINDS[p.kind] || (cmd ? p.label.replace(/^A correr /, '') : p.kind === 'run' ? 'Correr um comando' : 'Usar outra ferramenta'), out = (kind, ms) => ({ kind, what, cmd, ms });
+  if ((d?.decision === 'reject' && !byUser) || /^(?:permission-rule|automode-)/.test(denial)) return out('barred', null);
+  // sem a decisão escrita não se sabe se foi um “não” ou uma paragem a meio: conta, mas sem tempo de espera
+  if (d?.decision === 'reject' || denial === 'user-rejected' || (error && refused)) return out('refused', d?.decision === 'reject' ? waited : null);
+  if (error && !byUser) return null;
+  // um comando autorizado só esperou até arrancar; o resto do tempo foi a correr
+  return asks ? out('wait', waited) : byUser ? out('wait', p.startedAt > p.ts ? p.startedAt - p.ts : null) : null;
+}
 
 // Sessões abertas agora: o Claude Code escreve o estado de cada uma em sessions/<pid>.json.
 // Só se leem estes campos; os ficheiros .key ao lado nunca são abertos.
@@ -722,6 +742,7 @@ async function scanClaudeCode() {
         }
       }
     }
+    const turnEnded = !busy && !agents.length && latest.lastKind === 'text' && latest.lastStop === 'end_turn' && !latest.pending.length ? latest.lastTs : 0; // o sino da igreja
     if (agents.length) busy = true; // com subagentes a trabalhar o projeto não está à espera de ninguém
     if (!attention && !agents.length && latest.lastKind === 'text' && !latest.pending.length && now - latest.lastTs < 10 * 60_000) attention = 'reply';
     const actions = list.flatMap((s) => s.actions).sort((a, b) => b.ts - a.ts).slice(0, 8);
@@ -745,7 +766,7 @@ async function scanClaudeCode() {
       tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
       lastAction: actions[0] || null, actions,
       topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
-      tokens, attention, attentionSince, subagents: agents.length, busy,
+      tokens, attention, attentionSince, subagents: agents.length, busy, turnEnded,
       // turno a meio sem nada pendente: o Claude devia estar a escrever (se parar aqui, encalhou)
       turnOpen: ['prompt', 'result'].includes(latest.lastKind) && !latest.pending.length && !agents.length,
       repeat: repeatedError(latest, now), completions, commands: commands.sort((a, b) => b.ts - a.ts).slice(0, 12),
@@ -766,7 +787,7 @@ function demoProjects() {
     branch: 'main', sessions: 3, lastActivity: now - (extra.ago || 0), lastPrompt: extra.prompt || '', sessionTitle: extra.description || name,
     tasks, tasksFromSession: '', lastAction: extra.action || extra.actions?.[0] || null, actions: extra.actions || (extra.action ? [extra.action] : []),
     topFiles: extra.files || [], tokens: extra.tokens || { input: 120000, output: 38000, cacheRead: 900000, cacheWrite: 60000 },
-    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', background: extra.background || [], branchMoved: extra.branchMoved || null, asking: extra.asking || '', questions: extra.questions || [], memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
+    attention: extra.attention || '', attentionSince: extra.attentionSince || 0, turnOpen: !!extra.turnOpen, turnEnded: extra.turnEnded || 0, repeat: extra.repeat || null, subagents: extra.subagents || 0, commands: extra.commands || [], completions: extra.completions || [], lastError: extra.lastError || null, agents: extra.agents || [], resumed: extra.resumed || null, clash: extra.clash || '', background: extra.background || [], branchMoved: extra.branchMoved || null, asking: extra.asking || '', questions: extra.questions || [], memory: extra.memory || { used: 96000, limit: 370000, pct: 26 }, checks: extra.checks || null,
     activeMinutes: 40 + parseInt(shortHash(id).slice(0, 4), 16) % 2600, prompts: 20,
     timeline: extra.timeline || Array.from({ length: 9 }, (_, i) => [now - i * 1.4 * day - 3600_000, now - i * 1.4 * day]),
   });
@@ -775,7 +796,7 @@ function demoProjects() {
   const stage = c < .33 ? 0 : c < .66 ? 1 : 2;
   return [
     mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
-      { description: 'Loja online de exemplo em React', branchMoved: stage === 2 ? { from: 'feat/carrinho', to: 'main', ts: now - 40_000, title: 'Carrinho de compras' } : null,
+      { description: 'Loja online de exemplo em React', turnEnded: c > .92 ? now - (c - .92) * 90_000 : 0, branchMoved: stage === 2 ? { from: 'feat/carrinho', to: 'main', ts: now - 40_000, title: 'Carrinho de compras' } : null,
         checks: { changed: { n: 2, files: ['Cart.tsx', 'api.ts'] }, running: null, last: { kind: 'testes', ts: now - 35 * min, ok: true }, passed: 3, failed: 1, unknown: 0 },
         ...(stage === 0
           ? { actions: [{ kind: 'read', label: 'A ler Cart.tsx', file: 'Cart.tsx', ts: now - 5_000 }, { kind: 'search', label: 'A procurar no código', ts: now - 25_000 }, { kind: 'web', label: 'A pesquisar na web', ts: now - 50_000 }] }
@@ -1059,6 +1080,25 @@ function buildEnergy(projects) {
   return { days, projects: [...per].map(([id, t]) => ({ id, name: visible.get(id)?.displayName, ...t })).filter((p) => p.name && p.used).sort((a, b) => b.used - a.used).slice(0, 8) };
 }
 
+// guarda: o que parou à porta nos últimos dias, junto por tipo de ação
+const GUARD_DAYS = 7;
+function buildGuard(projects) {
+  const days = Math.min(GUARD_DAYS, data.settings.activeDays), from = Date.now() - days * 86400_000, visible = new Map(projects.filter((p) => !p.hidden).map((p) => [p.id, p])), seen = new Set(), rows = new Map();
+  const list = data.settings.demo ? demoGate() : (lastScan.sessions || []).flatMap((s) => s.gate.map((g) => ({ ...g, projectId: 'cc-' + shortHash(s.cwd || s.folder) })));
+  for (const g of list) {
+    const p = visible.get(g.projectId); if (!p || g.ts < from || seen.has(g.id)) continue;
+    seen.add(g.id); // uma conversa retomada traz cópias das mesmas linhas
+    const key = g.kind + '|' + g.what; if (!rows.has(key)) rows.set(key, { kind: g.kind, what: g.what, cmd: g.cmd, n: 0, timed: 0, ms: 0, last: 0, projects: new Map() });
+    const r = rows.get(key); r.n++; if (g.ms !== null) { r.timed++; r.ms += g.ms; } r.last = Math.max(r.last, g.ts); r.projects.set(p.id, p.displayName);
+  }
+  return { days, rows: [...rows.values()].sort((a, b) => b.ms - a.ms || b.n - a.n).slice(0, 40).map((r) => ({ ...r, projects: [...r.projects].map(([id, name]) => ({ id, name })).slice(0, 4) })) };
+}
+function demoGate() {
+  const H = 3600_000, day = new Date(); day.setHours(0, 0, 0, 0);
+  return [['wait', 'git push', 1, 'loja', 14], ['wait', 'git push', 1, 'loja', 3], ['wait', 'git push', 1, 'jogo', 41], ['wait', 'npm install', 1, 'loja', 6], ['wait', 'npm install', 1, 'dados', 2], ['wait', 'Perguntas com opções', 0, 'tese', 22], ['wait', 'Aprovar um plano', 0, 'jogo', 9], ['refused', 'git reset', 1, 'loja', 1], ['refused', 'Mudar ficheiros', 0, 'tese', null], ['barred', 'rm -rf', 1, 'dados', null]]
+    .map(([kind, what, cmd, id, min], i) => ({ id: 'demo' + i, kind, what, cmd: !!cmd, projectId: 'demo-' + id, ms: min === null ? null : min * 60_000, ts: day.getTime() - i * 13 * H }));
+}
+
 // choque: duas sessões a mexer no mesmo ficheiro ao mesmo tempo (uma pode apagar o trabalho da outra) → p.clash = nome do ficheiro
 const CLASH_MS = 30 * 60_000;
 function markClashes(projects) {
@@ -1168,7 +1208,7 @@ function buildState() {
   if (!data.settings.demo) markClashes(all);
   all.sort((a, b) => order[a.status] - order[b.status] || b.lastActivity - a.lastActivity);
   return {
-    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), marathon: marathon(all), commits: recentCommits(all), merges: recentMerges(all), prs: openPrs(all),
+    rev, now: Date.now(), settings: data.settings, today: todayStats(), journal: buildJournal(all), stats: buildStats(all), energy: buildEnergy(all), archive: archiveStats(all), guard: buildGuard(all), marathon: marathon(all), commits: recentCommits(all), merges: recentMerges(all), prs: openPrs(all),
     sync: { at: lastSyncAt, ok: data.settings.demo || lastScan.ok, root: lastScan.root, error: data.settings.demo || lastScan.ok ? '' : lastScan.error, inbox: lastInbox, demo: !!data.settings.demo },
     projects: all, options: { models: WORKER_MODELS, accessories: ACCESSORIES, decor: DECOR },
   };
@@ -1251,7 +1291,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.note]), r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.turnEnded, p.note]), q: st.guard, r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { loadGLTF } from './assets.js';
-import { daysTo } from './prazos.js';
+import { daysTo, waited } from './prazos.js';
 
 const MINI = {
   scale: 1.65, head: 'head', headCenter: [0, .16, .0], headR: .19,
@@ -313,11 +313,7 @@ export class Worker {
     else this.play('idle', instant ? 0 : .3);
   }
 
-  // tempo de espera curto: "3 min", "2 h 05"
-  static waited(ts) {
-    const m = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
-    return m < 1 ? 'menos de 1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
-  }
+  static waited(ts) { return waited(ts); }
 
   updateLabel(p) {
     const el = this.labelEl; const L = this.look;

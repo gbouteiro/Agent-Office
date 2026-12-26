@@ -60,10 +60,13 @@ public/
   js/mundo.js             cidade dos projetos, céu, o que anda e desenho do tempo   js/tempo.js  regras do tempo
   js/cidade.js            paisagem parada: casario, monumentos, pontes, miradouro   js/comum.js  zona onde a equipa trabalha
   js/rua.js               estátua que muda de pose, Correia no elétrico, candeeiros, estendais e pescador
+  js/monumentos.js        o que mexe no farol, no castelo e na igreja (cata-vento, grade, sino), cliques e nomes
+  js/prioridade.js        regras de “por onde começo?” (puro, testa-se em Node)   js/farol.js, guarda.js, sino.js  diálogos dos três
   js/estatua.js           modelo da estátua: cavalo, cavaleiro, seis poses, pedestal e leões
   js/gaivota.js           a gaivota que pousa no escritório e rouba piza
   js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/casca.js  paredes e tetos do passeio   js/planta.js  planta do canto e menu “Explorar”   js/conversas.js  frases com factos
   js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
+  js/lotes.js             desenha juntas as peças com o mesmo material   js/luzes.js  salta as luzes fora de alcance   js/fluidez.js  preparação e resolução no arranque
   js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
   js/etiquetas.js         evita que balões e placas se sobreponham   js/retratos.js  fotografias das personagens (Personalizar)
   js/ambient.js           som ambiente sintetizado (WebAudio)
@@ -120,6 +123,9 @@ public/
 - **Planeamento e terraço:** o planeamento (`side:'back'`) fica à direita da coluna da direita; o terraço (`open:true`) estica até ao fim do corredor. `frontSpots` manda para o planeamento quem tem prazo ≤ `PLAN_DAYS` (7) e, à noite, parte das pausas para o terraço.
 - **Prazos:** contam-se sempre com `daysTo` (`prazos.js`), em dias de calendário. Na Agenda a data só grava ao sair do campo.
 - **Desempenho:** objetos pequenos repetidos (lâmpadas, vasos, bandeirolas) usam `instances()` ou geometria fundida; não acrescentar uma malha por peça.
+- **Lotes** (`lotes.js`): as malhas opacas da sala e da cidade são desenhadas em `BatchedMesh`, por tipo de material; as originais ficam na cena, na camada `BATCHED`, e continuam a ser elas que se animam e em que se clica (um `Raycaster` novo precisa de `layers.enable(BATCHED)`). `batches.tick` copia posição, cor e visibilidade; se outra propriedade do material mudar, a malha sai do lote para sempre. `scene.matrixWorldAutoUpdate` está desligado: quem desenhar a cena fora do ciclo chama antes `batches.tick(0)`. `perObjectFrustumCulled` fica desligado (com ele, reenviavam-se 100 texturas por imagem).
+- **Solavancos** (`fluidez.js`): `warmUp` desenha uma vez, durante o carregamento, tudo o que há, também o escondido; senão cada coisa era preparada ao aparecer e rodar a câmara parava a imagem. A resolução só se escolhe aí (`fitResolution`): mudá-la com a cena à vista custa ~400 ms. O número de luzes não pode mudar em andamento, porque obriga a recompilar todos os materiais. A sombra refaz-se imagem sim, imagem não.
+- **Câmara no passeio:** os voos (`camGoal`/`camPos`) são anulados enquanto se anda; o rato usa `unadjustedMovement` e ignora um salto isolado (`mouse` em `passeio.js`).
 - **Época:** mudar de época reconstrói a sala (entra na chave de `office.build`).
 - **Choque** (`markClashes` → `p.clash`): duas sessões mexeram no mesmo ficheiro nos últimos 30 min (`info.touches`, só edições com sucesso) **e** uma ainda estava ativa depois de a outra começar; passar o trabalho de uma para a outra não conta, nem as cópias de uma conversa retomada. O caminho completo só existe no servidor, como hash. É um aviso, não tem sala.
 - **Energia** (`buildEnergy` → `state.energy`): tokens dos últimos 7 dias e, hoje, por projeto; `used` = entrada nova (com escrita na cache) + saída, `cacheRead` à parte. É a função do terraço. Os vasos por projeto saíram a 2026-12-23: o Gonçalo achou-os iguais à cidade. **Cada sala precisa de uma função que mais nenhuma tenha.** E **não acrescentar mais salas** (decisão do Gonçalo a 2026-12-23): já custa lembrar para que serve cada uma. As ideias novas entram no que já existe.
@@ -138,6 +144,10 @@ public/
 - **Ramo trocado** (`branchMoved` → `p.branchMoved`): `checkout: moving` em `.git/logs/HEAD` feito por um comando de outra sessão (`info.switches`), enquanto a primeira estava nesse ramo (`info.branches`). Se foi o utilizador no terminal, não avisa. Sai quando o ramo volta, com um pedido novo nessa conversa ou ao fim de 30 min.
 - **Arquivo por ficheiro:** procura nos ficheiros editados (`info.files`) e nos nomes que aparecem em comandos (`info.mentions`, que nunca sai do servidor: só se diz que “aparece num comando”).
 - **Rua** (`rua.js`): a estátua só muda depois de ter sido vista e de estar 2 s fora do enquadramento. A sardinha hiper-realista (1 em 25) é de propósito. As cuecas ficam no estendal mesmo a chover. Os estendais usam uma contagem própria e não `rand()`, para não mudar o desenho da cidade. O modelo está em `estatua.js`: `Sculpt.loft` faz formas redondas a partir de secções ovais, com a luz e a pátina já nas cores dos vértices; uma pose nova é mais uma função em `POSES`.
+- **Monumentos com função** (`monumentos.js`, `world.monu`): o edifício parado está em `cidade.js`; aqui só o que mexe ou se clica (`hits`, com `userData.monument`; em main.js, `MONUMENTS`). Não funcionam durante “Rever o dia”.
+  - **Farol** (`rank` em `prioridade.js`): pedido de autorização (o mais antigo) > pergunta por responder > encalhado ou erro com a sessão parada > prazo a ≤ 3 dias com tarefas > pausa mais recente com tarefas. É diferente da roda, que sorteia. `Ceu.sweep` para o feixe uns 11 s em `monu.bearing`, dá uma volta e regressa; de dia aponta o cata-vento.
+  - **Castelo** (`gateOf` → `info.gate`, `buildGuard` → `state.guard`): só o que as sessões têm escrito: `permissionDecision` (`source` a começar por `user` ou `reasonType: permissionPromptTool` = perguntou-te), `toolDenialKind` e as ferramentas `ASKS_USER`. O tempo só conta quando se sabe: até à resposta, ou até ao `call-started` se o comando depois correu. Uma recusa sem `permissionDecision` pode ter sido uma paragem a meio, por isso o título diz “Recusaste ou mandaste parar”. Repetidos de conversas retomadas saem pelo id da chamada. A bandeira telha e a grade em baixo só com alguém à espera.
+  - **Igreja** (`checkAlarms` em `sino.js`): alarme de uma só vez em `localStorage` (`sino`). Toca com `p.turnEnded` (fim de turno escrito, `end_turn`, sem nada a correr) posterior ao alarme, com `permission`, ou ao fim de 10 min parado; não usa `reply`, que pode piscar a meio de um turno. Só vê estados verdadeiros do servidor. É um pedido expresso: toca mesmo com o som dos avisos desligado e durante o pomodoro.
 - **Roda** (`wheelItems`): projetos que não estão a trabalhar com tarefas por fazer; a fatia desenhada é a probabilidade.
 - **Piza** (`marathon` no servidor, `pizza.js`): conta os pedidos escritos pelo utilizador, não a atividade do Claude; uma entrega por cada 90 min, guardada em `localStorage` para não repetir.
 - **Rever o dia:** os estados repetidos levam `replay: true` e nunca passam por `reactTo` (sem avisos falsos). O estado verdadeiro fica em `liveState`; `select` não abre o painel durante a repetição, porque o painel grava. Projetos sem atividade nesse dia levam `away` e mantêm o lugar.
@@ -170,6 +180,8 @@ public/
 - Perguntas por responder, memória da conversa, céu, reflexos no rio, torre, moinhos e balões (2026-12-26, branch `feat/cidade-viva`).
 - Fotografias e reações no telejornal, pombo cantor, foco da torre como luz, versão para telemóvel e subagentes em segundo plano (2026-12-26, branch `feat/pombo-e-telemovel`).
 - Procura por ficheiro, mudou desde os testes, comandos em segundo plano, PRs por fechar, ramo trocado e vida de rua na cidade (2026-12-26, branch `feat/uteis-e-cidade`).
+- Farol (por onde começo), guarda do castelo e sino da igreja (2026-12-26, branch `feat/monumentos`).
+- Desempenho: lotes, luzes por alcance, preparação no arranque e câmara do passeio (2026-12-26, branch `feat/desempenho`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)
