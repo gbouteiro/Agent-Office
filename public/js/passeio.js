@@ -31,10 +31,12 @@ export function createWalk({ scene, camera, canvas, office, workers, talk, onTog
     if (!on) return; on = false; release(); hud.hidden = true; document.body.classList.remove('walking'); if (document.pointerLockElement) document.exitPointerLock(); office.setWalking(false); showTags();
     camera.rotation.order = 'XYZ'; camera.fov = saved.fov; camera.position.copy(saved.pos); camera.quaternion.copy(saved.q); camera.updateProjectionMatrix(); onToggle(false);
   };
+  // movimento cru do rato: no Windows, o browser recentra o ponteiro e às vezes conta esse salto como se fosse da mão
+  const grab = async () => { try { await canvas.requestPointerLock?.({ unadjustedMovement: true }); } catch { try { await canvas.requestPointerLock?.(); } catch { /* sem rato preso, arrasta-se */ } } };
   const start = () => {
     if (on) return; office.setWalking(true); collect(); saved = { pos: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov }; on = true; locked = false;
     const h = office.hall; camera.position.set(h.x, EYE, h.z); yaw = .75; pitch = -.06; camera.fov = lens(); camera.rotation.order = 'YXZ'; camera.updateProjectionMatrix();
-    hud.hidden = false; document.body.classList.add('walking'); onToggle(true); if (!touch.matches) canvas.requestPointerLock?.()?.catch?.(() => {});
+    hud.hidden = false; document.body.classList.add('walking'); onToggle(true); if (!touch.matches) grab();
   };
   addEventListener('keydown', (e) => {
     if (!on || e.ctrlKey || e.metaKey || document.querySelector('dialog[open]')) return;
@@ -45,9 +47,12 @@ export function createWalk({ scene, camera, canvas, office, workers, talk, onTog
   addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', release);
   addEventListener('resize', () => { if (on) camera.fov = lens(); }); // o main.js atualiza a projeção a seguir
   const look = (dx, dy) => { yaw -= dx * .0028; pitch = Math.max(-1.2, Math.min(1.1, pitch - dy * .0028)); };
+  // um salto isolado, muito maior do que o ritmo da mão, não é da mão: ignora-se (dois seguidos já contam)
+  let pace = 0, skipped = false;
+  const mouse = (dx, dy) => { const d = Math.hypot(dx, dy); if (d > 200 && d > pace * 6 + 60 && !skipped) { skipped = true; return; } skipped = false; pace += (d - pace) * .3; look(dx, dy); };
   // com o rato preso olha-se a mexer; se o browser não deixar, arrasta-se
   canvas.addEventListener('pointerdown', (e) => { if (on && !document.pointerLockElement && (!drag || drag.id === e.pointerId)) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, k: e.pointerType === 'touch' ? 1.7 : 1 }; });
-  addEventListener('pointermove', (e) => { if (!on) return; if (document.pointerLockElement) look(e.movementX, e.movementY); else if (drag?.id === e.pointerId) { look((e.clientX - drag.x) * drag.k, (e.clientY - drag.y) * drag.k); drag.x = e.clientX; drag.y = e.clientY; } });
+  addEventListener('pointermove', (e) => { if (!on) return; if (document.pointerLockElement) mouse(e.movementX, e.movementY); else if (drag?.id === e.pointerId) { look((e.clientX - drag.x) * drag.k, (e.clientY - drag.y) * drag.k); drag.x = e.clientX; drag.y = e.clientY; } });
   // manípulo: cada dedo tem o seu pointerId, por isso pode-se andar e olhar ao mesmo tempo
   const steer = (e) => {
     const r = pad.getBoundingClientRect(), x = (e.clientX - r.left - r.width / 2) / 38, z = -(e.clientY - r.top - r.height / 2) / 38, l = Math.hypot(x, z), k = l < .18 ? 0 : 1 / Math.max(1, l);
@@ -57,7 +62,7 @@ export function createWalk({ scene, camera, canvas, office, workers, talk, onTog
   addEventListener('pointermove', (e) => { if (stick?.id === e.pointerId) steer(e); });
   for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, (e) => { if (drag?.id === e.pointerId) drag = null; if (stick?.id === e.pointerId) setStick(null); });
   talkBtn.addEventListener('click', () => { const w = on && nearest(); if (w) talk.say(w); });
-  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement) locked = true; else if (locked && on) stop(); });
+  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement) { locked = true; pace = 0; skipped = false; } else if (locked && on) stop(); });
   $('#walk-exit').addEventListener('click', stop);
   return {
     start, stop, get on() { return on; },
@@ -72,7 +77,7 @@ export function createWalk({ scene, camera, canvas, office, workers, talk, onTog
       }
       p.y = EYE + Math.sin(bob) * .018; camera.rotation.set(pitch, yaw, 0);
       hideTags(performance.now()); const w = nearest();
-      if (!touch.matches) { hint.textContent = w ? `E para falar com ${w.look.name}` : 'WASD ou setas para andar · rato para olhar · Esc para sair'; return; }
+      if (!touch.matches) { const t = w ? `E para falar com ${w.look.name}` : 'WASD ou setas para andar · rato para olhar · Esc para sair'; if (hint.textContent !== t) hint.textContent = t; return; }
       const t = w ? `${w.look.name} está ao pé de ti` : 'Usa o manípulo para andar e arrasta o ecrã para olhar'; if (hint.textContent !== t) hint.textContent = t; talkBtn.disabled = !w;
     },
   };

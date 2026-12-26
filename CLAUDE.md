@@ -64,6 +64,7 @@ public/
   js/gaivota.js           a gaivota que pousa no escritório e rouba piza
   js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/casca.js  paredes e tetos do passeio   js/planta.js  planta do canto e menu “Explorar”   js/conversas.js  frases com factos
   js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
+  js/lotes.js             desenha juntas as peças com o mesmo material   js/luzes.js  salta as luzes fora de alcance   js/fluidez.js  preparação e resolução no arranque
   js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
   js/etiquetas.js         evita que balões e placas se sobreponham   js/retratos.js  fotografias das personagens (Personalizar)
   js/ambient.js           som ambiente sintetizado (WebAudio)
@@ -120,6 +121,9 @@ public/
 - **Planeamento e terraço:** o planeamento (`side:'back'`) fica à direita da coluna da direita; o terraço (`open:true`) estica até ao fim do corredor. `frontSpots` manda para o planeamento quem tem prazo ≤ `PLAN_DAYS` (7) e, à noite, parte das pausas para o terraço.
 - **Prazos:** contam-se sempre com `daysTo` (`prazos.js`), em dias de calendário. Na Agenda a data só grava ao sair do campo.
 - **Desempenho:** objetos pequenos repetidos (lâmpadas, vasos, bandeirolas) usam `instances()` ou geometria fundida; não acrescentar uma malha por peça.
+- **Lotes** (`lotes.js`): as malhas opacas da sala e da cidade são desenhadas em `BatchedMesh`, por tipo de material; as originais ficam na cena, na camada `BATCHED`, e continuam a ser elas que se animam e em que se clica (um `Raycaster` novo precisa de `layers.enable(BATCHED)`). `batches.tick` copia posição, cor e visibilidade; se outra propriedade do material mudar, a malha sai do lote para sempre. `scene.matrixWorldAutoUpdate` está desligado: quem desenhar a cena fora do ciclo chama antes `batches.tick(0)`. `perObjectFrustumCulled` fica desligado (com ele, reenviavam-se 100 texturas por imagem).
+- **Solavancos** (`fluidez.js`): `warmUp` desenha uma vez, durante o carregamento, tudo o que há, também o escondido; senão cada coisa era preparada ao aparecer e rodar a câmara parava a imagem. A resolução só se escolhe aí (`fitResolution`): mudá-la com a cena à vista custa ~400 ms. O número de luzes não pode mudar em andamento, porque obriga a recompilar todos os materiais. A sombra refaz-se imagem sim, imagem não.
+- **Câmara no passeio:** os voos (`camGoal`/`camPos`) são anulados enquanto se anda; o rato usa `unadjustedMovement` e ignora um salto isolado (`mouse` em `passeio.js`).
 - **Época:** mudar de época reconstrói a sala (entra na chave de `office.build`).
 - **Choque** (`markClashes` → `p.clash`): duas sessões mexeram no mesmo ficheiro nos últimos 30 min (`info.touches`, só edições com sucesso) **e** uma ainda estava ativa depois de a outra começar; passar o trabalho de uma para a outra não conta, nem as cópias de uma conversa retomada. O caminho completo só existe no servidor, como hash. É um aviso, não tem sala.
 - **Energia** (`buildEnergy` → `state.energy`): tokens dos últimos 7 dias e, hoje, por projeto; `used` = entrada nova (com escrita na cache) + saída, `cacheRead` à parte. É a função do terraço. Os vasos por projeto saíram a 2026-12-23: o Gonçalo achou-os iguais à cidade. **Cada sala precisa de uma função que mais nenhuma tenha.** E **não acrescentar mais salas** (decisão do Gonçalo a 2026-12-23): já custa lembrar para que serve cada uma. As ideias novas entram no que já existe.
@@ -170,6 +174,7 @@ public/
 - Perguntas por responder, memória da conversa, céu, reflexos no rio, torre, moinhos e balões (2026-12-26, branch `feat/cidade-viva`).
 - Fotografias e reações no telejornal, pombo cantor, foco da torre como luz, versão para telemóvel e subagentes em segundo plano (2026-12-26, branch `feat/pombo-e-telemovel`).
 - Procura por ficheiro, mudou desde os testes, comandos em segundo plano, PRs por fechar, ramo trocado e vida de rua na cidade (2026-12-26, branch `feat/uteis-e-cidade`).
+- Desempenho: lotes, luzes por alcance, preparação no arranque e câmara do passeio (2026-12-26, branch `feat/desempenho`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)
