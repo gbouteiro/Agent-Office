@@ -12,6 +12,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const readline = require('readline');
+const { pipeline } = require('stream');
 const zlib = require('zlib');
 const { Screen, current, brief } = require('./ecra.js');
 
@@ -58,17 +59,26 @@ function loadData() {
   try {
     const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     data = { ...structuredClone(DEFAULT_DATA), ...raw, settings: { ...DEFAULT_DATA.settings, ...(raw.settings || {}) } };
-  } catch { /* primeira execução */ }
+  } catch (e) {
+    if (e.code === 'ENOENT') return; // primeira execução
+    // ficheiro estragado: guarda-se uma cópia antes de a próxima gravação o substituir
+    const copy = DATA_FILE.replace(/\.json$/, `.estragado-${Date.now()}.json`);
+    try { fs.copyFileSync(DATA_FILE, copy); } catch { /* nem copiar se conseguiu */ }
+    console.error(`  Não consegui ler ${DATA_FILE} (${e.message}). Começo do zero; a cópia ficou em ${copy}`);
+  }
 }
-let saveTimer = null;
+let saveTimer = null, saving = Promise.resolve();
 function saveData() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    await fsp.mkdir(path.dirname(DATA_FILE), { recursive: true });
-    const tmp = DATA_FILE + '.tmp';
-    await fsp.writeFile(tmp, JSON.stringify(data, null, 2));
-    await fsp.rename(tmp, DATA_FILE);
-  }, 150);
+  saveTimer = setTimeout(() => { saving = saving.then(writeData); }, 150); // uma gravação de cada vez: usam o mesmo ficheiro temporário
+}
+// no Windows, o antivírus ou uma cópia de segurança podem prender o ficheiro um instante: insiste antes de desistir
+async function writeData() {
+  const tmp = DATA_FILE + '.tmp';
+  for (let i = 1; ; i++) {
+    try { await fsp.mkdir(path.dirname(DATA_FILE), { recursive: true }); await fsp.writeFile(tmp, JSON.stringify(data, null, 2)); return await fsp.rename(tmp, DATA_FILE); }
+    catch (e) { if (i === 5) return console.error(`  Não consegui gravar ${DATA_FILE}: ${e.message}`); await new Promise((r) => setTimeout(r, i * 200)); }
+  }
 }
 
 const claudeDir = () =>
@@ -290,7 +300,7 @@ async function parseSession(file) {
     planTurnOpen = true;
   };
   const endPlanTurn = (ts) => {
-    if (!planTurnOpen || !todoList) return;
+    if (!planTurnOpen || !todoList?.length) return;
     planTurnOpen = false;
     const last = todoList[todoList.length - 1];
     if (last.status === 'in_progress') setStatus(last, 'completed', ts);
@@ -887,11 +897,11 @@ function normalizeChatProject(input) {
   const name = clip(input.name || input.nome, 80);
   if (!name) throw new Error('Falta o campo "name"');
   const id = 'chat-' + slugify(input.id || name);
-  const tasks = (Array.isArray(input.tasks || input.tarefas) ? (input.tasks || input.tarefas) : []).slice(0, 80).map((t, i) => {
+  const tasks = (Array.isArray(input.tasks || input.tarefas) ? (input.tasks || input.tarefas) : []).slice(0, 80).filter(Boolean).map((t, i) => {
     if (typeof t === 'string') t = { title: t };
-    let status = String(t.status || 'pending').toLowerCase().replace('-', '_');
-    if (['done', 'feito', 'feita', 'concluido', 'concluída', 'concluida'].includes(status)) status = 'completed';
-    if (['doing', 'em_curso', 'a_fazer', 'em curso'].includes(status)) status = 'in_progress';
+    let status = plain(t.status || 'pending').trim().replace(/[\s-]+/g, '_');
+    if (['done', 'feito', 'feita', 'concluido', 'concluida'].includes(status)) status = 'completed';
+    if (['doing', 'em_curso', 'a_fazer'].includes(status)) status = 'in_progress';
     if (!VALID_STATUS.has(status)) status = 'pending';
     return { id: String(t.id || i + 1), title: clip(t.title || t.titulo || t.subject, 160), activeForm: clip(t.activeForm || '', 120), status };
   }).filter((t) => t.title);
@@ -900,7 +910,7 @@ function normalizeChatProject(input) {
     description: clip(input.description || input.descricao, 400),
     nextStep: clip(input.nextStep || input.proximoPasso, 200),
     notes: (Array.isArray(input.notes || input.notas) ? (input.notes || input.notas) : []).slice(0, 12).map((n) => clip(n, 240)),
-    links: (Array.isArray(input.links) ? input.links : []).slice(0, 8).filter((l) => /^https?:\/\//.test(l.url || l)).map((l) => ({ label: clip(l.label || l.url || l, 60), url: String(l.url || l).slice(0, 500) })),
+    links: (Array.isArray(input.links) ? input.links : []).slice(0, 8).filter((l) => l && /^https?:\/\//.test(l.url || l)).map((l) => ({ label: clip(l.label || l.url || l, 60), url: String(l.url || l).slice(0, 500) })),
     deadline: clip(input.deadline || input.prazo, 40),
     chatUrl: /^https:\/\/claude\.ai\//.test(input.chatUrl || '') ? input.chatUrl : '',
     tasks,
@@ -922,6 +932,13 @@ function importChatProject(input) {
   return data.chatProjects[p.id];
 }
 
+// um projeto ou uma lista: ou entram todos, ou nenhum
+function importAll(json) {
+  const list = Array.isArray(json) ? json : [json];
+  list.forEach(normalizeChatProject);
+  return list.map((x) => importChatProject(x).id);
+}
+
 async function processInbox() {
   const results = [];
   let files = [];
@@ -929,9 +946,7 @@ async function processInbox() {
   for (const f of files) {
     const full = path.join(INBOX, f);
     try {
-      const j = JSON.parse(await fsp.readFile(full, 'utf8'));
-      const list = Array.isArray(j) ? j : [j];
-      for (const item of list) results.push({ file: f, ok: true, id: importChatProject(item).id });
+      for (const id of importAll(JSON.parse((await fsp.readFile(full, 'utf8')).replace(/^\uFEFF/, '')))) results.push({ file: f, ok: true, id });
       await fsp.mkdir(PROCESSED, { recursive: true });
       await fsp.rename(full, path.join(PROCESSED, `${Date.now()}-${f}`));
     } catch (e) {
@@ -1349,7 +1364,7 @@ async function diagnostics() {
 const clients = new Set();
 function bump(force) {
   const st = buildState();
-  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.confessions, p.note]), q: st.guard, r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
+  const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.confessions, p.note, p.background, p.branchMoved, p.screen && [p.screen.id, p.screen.state]]), o: st.prs.map((x) => x.id), q: st.guard, r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
   for (const res of clients) res.write(payload);
@@ -1377,12 +1392,12 @@ function readBody(req, limit = 1_000_000) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://localhost');
+  let url; try { url = new URL(req.url, 'http://localhost'); } catch { return send(res, 400, { error: 'Endereço inválido' }); } // ex.: "//"
   const p = url.pathname;
   // Só aceita pedidos deste computador e da própria página (evita que outros sites mexam nos dados).
   // O Host tem de ser local, senão um site podia apontar o seu domínio para 127.0.0.1 e ler as conversas.
   if (!process.env.HOST && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host || '')) return send(res, 403, { error: 'Endereço não permitido' });
-  if (req.method !== 'GET' && req.headers.origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin))
+  if (req.method !== 'GET' && req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)
     return send(res, 403, { error: 'Origem não permitida' });
   try {
     if (p === '/api/state' && req.method === 'GET') return send(res, 200, { ...buildState(), rev });
@@ -1397,9 +1412,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/sync' && req.method === 'POST') { await sync(); return send(res, 200, { ...buildState(), rev }); }
     if (p === '/api/import' && req.method === 'POST') {
-      const body = await readBody(req);
-      const list = Array.isArray(body) ? body : [body];
-      const ids = list.map((b) => importChatProject(b).id);
+      const ids = importAll(await readBody(req));
       bump(); return send(res, 200, { ok: true, ids });
     }
     let m;
@@ -1407,7 +1420,7 @@ const server = http.createServer(async (req, res) => {
       const pr = (data.settings.demo ? demoProjects() : lastScan.projects).find((x) => x.id === m[1]);
       return pr ? send(res, 200, { entries: pr.screens || [], now: current(pr.screens || [])?.id || '' }) : send(res, 404, { error: 'Este projeto não tem computador' });
     }
-    if ((m = /^\/api\/workers\/([\w-]+)$/.exec(p)) && req.method === 'PUT') {
+    if ((m = /^\/api\/workers\/((?:cc|chat|demo)-[\w-]+)$/.exec(p)) && req.method === 'PUT') {
       const body = await readBody(req);
       if (body.reset) delete data.workers[m[1]];
       else data.workers[m[1]] = { ...(data.workers[m[1]] || {}), ...sanitizeWorker(body) };
@@ -1417,7 +1430,7 @@ const server = http.createServer(async (req, res) => {
       // { seats: [{ id, zone, seat }] } — usado ao arrastar trabalhadores
       const body = await readBody(req);
       for (const s of (Array.isArray(body.seats) ? body.seats : []).slice(0, 200)) {
-        if (!/^[\w-]+$/.test(s.id || '')) continue;
+        if (!/^(?:cc|chat|demo)-[\w-]+$/.test(s?.id || '')) continue;
         const cur = data.projectsMeta[s.id] || {};
         if (typeof s.zone === 'string') cur.zone = clip(s.zone, 40);
         if (Number.isInteger(s.seat) && s.seat >= 0 && s.seat < 500) cur.seat = s.seat;
@@ -1425,7 +1438,7 @@ const server = http.createServer(async (req, res) => {
       }
       saveData(); bump(); return send(res, 200, { ok: true });
     }
-    if ((m = /^\/api\/projects\/([\w-]+)$/.exec(p))) {
+    if ((m = /^\/api\/projects\/((?:cc|chat|demo)-[\w-]+)$/.exec(p))) {
       const id = m[1];
       if (req.method === 'PUT') {
         const body = await readBody(req);
@@ -1467,7 +1480,7 @@ const server = http.createServer(async (req, res) => {
       if (Number.isFinite(b.minMinutes)) s.minMinutes = Math.max(0, Math.min(600, Math.round(b.minMinutes)));
       if (Number.isFinite(b.sceneScale)) s.sceneScale = Math.max(0.01, Math.min(100, b.sceneScale));
       if (Number.isFinite(b.sceneRotY)) s.sceneRotY = Math.max(-360, Math.min(360, b.sceneRotY));
-      saveData(); restartTimer(); await sync(); return send(res, 200, { ...buildState(), rev });
+      saveData(); restartTimer(); await syncing; await sync(); return send(res, 200, { ...buildState(), rev });
     }
     if (p.startsWith('/api/')) return send(res, 404, { error: 'Não encontrado' });
 
@@ -1480,7 +1493,7 @@ const server = http.createServer(async (req, res) => {
     if (!st || !st.isFile()) return send(res, 404, 'Não encontrado', 'text/plain');
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
     if (req.method === 'HEAD') return res.end();
-    fs.createReadStream(file).pipe(res);
+    pipeline(fs.createReadStream(file), res, () => {}); // se a leitura falhar ou o browser desistir, fecha só este pedido
   } catch (e) {
     send(res, 400, { error: e.message });
   }
@@ -1494,7 +1507,7 @@ function watchInbox() {
   try {
     fs.mkdirSync(INBOX, { recursive: true });
     let t = null;
-    fs.watch(INBOX, (ev, f) => { if (f && f.endsWith('.json')) { clearTimeout(t); t = setTimeout(sync, 400); } });
+    fs.watch(INBOX, (ev, f) => { if (f && f.endsWith('.json')) { clearTimeout(t); t = setTimeout(sync, 400); } }).on('error', () => {}); // a pasta foi apagada: fica o intervalo
   } catch { /* fs.watch não disponível: fica o intervalo */ }
 }
 // sessões ativas: vigia a pasta do Claude Code para reagir em segundos (pedidos de autorização, tarefas)
@@ -1502,8 +1515,8 @@ function watchClaude() {
   try {
     let t = null;
     const soon = (ext) => (ev, f) => { if (f && String(f).endsWith(ext)) { clearTimeout(t); t = setTimeout(sync, 1500); } };
-    fs.watch(path.join(claudeDir(), 'projects'), { recursive: true }, soon('.jsonl'));
-    fs.watch(path.join(claudeDir(), 'sessions'), soon('.json')); // estado das sessões abertas
+    fs.watch(path.join(claudeDir(), 'projects'), { recursive: true }, soon('.jsonl')).on('error', () => {});
+    fs.watch(path.join(claudeDir(), 'sessions'), soon('.json')).on('error', () => {}); // estado das sessões abertas
   } catch { /* sem suporte para recursive: fica o intervalo */ }
 }
 // mantém o estado "ao vivo" correto mesmo sem novas sincronizações

@@ -191,6 +191,7 @@ public/
 - Farol (por onde começo), guarda do castelo e confessionário da igreja (2026-12-26, branch `feat/monumentos`).
 - Desempenho: lotes, luzes por alcance, preparação no arranque e câmara do passeio (2026-12-26, branch `feat/desempenho`).
 - Secretárias realistas e computador com o trabalho verdadeiro (2026-12-27, branch `feat/secretaria`).
+- Auditoria (2026-12-27, branch `fix/auditoria`): servidor que não cai com pedidos ou ficheiros estragados, mais segredos escondidos em `ecra.js`, painel que não apaga o que se está a escrever (`fillTab`), erros ao gravar sempre avisados (`save`), telemóvel deitado.
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)

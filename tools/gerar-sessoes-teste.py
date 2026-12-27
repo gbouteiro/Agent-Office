@@ -31,7 +31,7 @@ def session(cwd, start_min, end_min, prompts, tools, title=None, branch='main', 
     for pn,(pname,pinp) in enumerate(pending or []):
         o=base(); o.update(type="assistant", message={"role":"assistant","content":[{"type":"tool_use","id":f"toolu_p{pn}","name":pname,"input":pinp}]}); lines.append(o)
     if title: lines.insert(0, {"type":"summary","summary":title,"leafUuid":"x"})
-    f=os.path.join(d,sid+'.jsonl'); open(f,'w').write('\n'.join(json.dumps(l, ensure_ascii=False) for l in lines))
+    f=os.path.join(d,sid+'.jsonl'); open(f,'w',encoding='utf-8').write('\n'.join(json.dumps(l, ensure_ascii=False) for l in lines))
     mt=(now-timedelta(minutes=end_min)).timestamp(); os.utime(f,(mt,mt))
     return sid
 def creates(*subs): return [("TaskCreate",{"subject":s,"description":"","activeForm":a}) for s,a in subs]

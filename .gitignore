@@ -1,5 +1,6 @@
 # dados pessoais e locais do escritório
 data/office.json
+data/*.estragado-*.json
 data/*.tmp
 inbox/*.json
 inbox/processados/
