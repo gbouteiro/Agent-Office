@@ -501,6 +501,22 @@ body:not(.far) .city-tag, .labels-off .city-tag, .walking .city-tag { display: n
   .waiting, .asked { position: absolute; top: calc(100% + 8px); margin: 0; box-shadow: var(--shadow); } .waiting { left: 0; } .asked { right: 0; }
 }
 
+/* o computador de um trabalhador */
+.dialog.pc { width: min(1240px, 96vw); } .pc-corpo { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 14px; height: min(66vh, 680px); }
+.tela { color-scheme: dark; background: #182036; color: #d5dcea; border-radius: 8px; overflow: auto; overscroll-behavior: contain; font-size: 13px; line-height: 1.55; }
+.tela header { position: sticky; top: 0; left: 0; display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 10px 16px; background: #10172a; } .tela header strong { color: #9fb2d8; white-space: nowrap; }
+.tela .onde { flex: 1; min-width: 0; color: #fff; font-weight: 600; overflow-wrap: anywhere; } .tela header .mais { color: #7fd6a2; } .tela header .menos { color: #ff9d8f; }
+.linhas-pc.sem-num b { display: none; } .linhas-pc.sem-num > div { grid-template-columns: 16px 1fr; padding-left: 16px; } .linhas-pc .cmd span { color: #7fd6a2; }
+.linhas-pc { font-variant-ligatures: none; font-family: var(--mono); font-size: 13px; padding: 10px 0; width: max-content; min-width: 100%; } .linhas-pc > div { display: grid; grid-template-columns: 46px 16px 1fr; padding-right: 16px; }
+.linhas-pc b { font-weight: 400; color: #7584a6; text-align: right; padding-right: 10px; user-select: none; } .linhas-pc .mais { background: rgba(80, 190, 120, .18); } .linhas-pc .menos { background: rgba(235, 95, 80, .16); }
+.dialog .linhas-pc code { background: none; padding: 0; font-size: 13px; white-space: pre; } .linhas-pc .out code { color: #b9cfc2; } .linhas-pc .err code { color: #ff9d8f; } .linhas-pc > .sep { display: block; padding: 6px 16px; color: #93a0bd; min-height: 12px; }
+.tela i { font-style: normal; } .tela .key { color: #8fb8ff; } .tela .str { color: #a5d6a0; } .tela .num { color: #f0b37a; } .tela .com { color: #93a0bd; } .tela .fun { color: #f0d58a; }
+.tela .prosa { padding: 16px 20px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch; } .dialog .tela .vazio { padding: 16px 20px; color: #b4c0da; }
+.pc em { font-style: normal; font-size: 12px; font-weight: 600; } .tela em.running { color: #f3b52e; } .tela em.error { color: #ff9d8f; } .pc-list em.running { color: #8a5f00; } .pc-list em.error { color: var(--erro); }
+.pc-list { list-style: none; margin: 0; padding: 0; overflow: auto; } .pc-list button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.pc-list button:hover { background: var(--paper-2); } .pc-list button[aria-current] { background: var(--paper-2); box-shadow: inset 3px 0 var(--azul); } .pc-list time { grid-row: 1; grid-column: 2; font-size: 12px; color: var(--ink-3); } .pc-list small { grid-column: 1 / 3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) { .pc-corpo { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 150px; height: 68dvh; } }
+
 /* ao baixo */
 @media (max-height: 560px) {
   .journal h2 { font-size: 28px; } .journal > header { padding: 14px 0 8px; margin-bottom: 12px; } .dialog.wide > header { padding-top: 12px; }

@@ -219,7 +219,7 @@ export class Worker {
   placeMug() {
     if (!this.mug) return;
     if (!this.station) { this.mug.parent?.remove(this.mug); return; }
-    this.station.group.add(this.mug); this.mug.position.set(.42, this.station.deskTop, .2);
+    this.station.group.add(this.mug); this.mug.position.set(.57, this.station.deskTop, .2);
   }
 
   // modo foco: os outros ficam translúcidos

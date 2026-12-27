@@ -19,7 +19,7 @@ O servidor só aceita ligações deste computador (`127.0.0.1`).
 
 | Estado | Quando | No escritório |
 |---|---|---|
-| A trabalhar | sessão do Claude Code ativa nos últimos 4 min, ou tarefa em curso recente | sentado a escrever, ecrã com código |
+| A trabalhar | sessão do Claude Code ativa nos últimos 4 min, ou tarefa em curso recente | sentado a escrever, ecrã com o trabalho verdadeiro |
 | Em pausa | há tarefas por acabar mas nada a acontecer | vai para a zona do café/sofá |
 | Concluído | todas as tarefas feitas | de pé ao lado da secretária a celebrar |
 | Sem tarefas | sessão sem lista de tarefas | sentado, ecrã desligado |
@@ -61,6 +61,8 @@ Os projetos concluídos há mais de 3 dias (ajustável nas Definições; 0 desli
 Os monitores mostram o que cada projeto está a fazer: o nome do ficheiro em edição, um terminal com o comando ou uma pesquisa. As linhas de “código” são inventadas; o conteúdo dos ficheiros nunca é lido.
 
 Quando não há lista de tarefas, o balão mostra o que o Claude Code está a fazer (“A editar server.js”, “A correr npm test”). Dos comandos só aparecem as duas primeiras palavras, para não mostrar caminhos nem tokens.
+
+**O computador de cada um** mostra o trabalho verdadeiro: as linhas que estão a mudar, o comando e a resposta, o ficheiro que está a ser lido. Clica no monitor, ou em “Ver o computador” no painel do projeto, para o ver em grande com as últimas 12 ações. As senhas e chaves conhecidas aparecem como •••, e os ficheiros `.env` e parecidos ficam escondidos. Tudo fica no teu computador, mas tem isto em conta ao partilhar o ecrã.
 
 ## Jornal e retomar
 

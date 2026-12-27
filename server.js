@@ -13,6 +13,7 @@ const os = require('os');
 const crypto = require('crypto');
 const readline = require('readline');
 const zlib = require('zlib');
+const { Screen, current, brief } = require('./ecra.js');
 
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
@@ -295,6 +296,7 @@ async function parseSession(file) {
     if (last.status === 'in_progress') setStatus(last, 'completed', ts);
   };
 
+  const screen = new Screen(); // o que está no computador (ecra.js)
   const background = new Map(); // comandos em segundo plano por acabar
   const launched = new Map(), helpers = new Map(); // subagentes em segundo plano: todos, e os que ainda não acabaram
   const rl = readline.createInterface({ input: fs.createReadStream(file, 'utf8'), crlfDelay: Infinity });
@@ -355,6 +357,7 @@ async function parseSession(file) {
         if (c.type !== 'tool_result') continue;
         const p = pending.get(c.tool_use_id);
         pending.delete(c.tool_use_id);
+        screen.result(c.tool_use_id, tur, textOf(c.content) || (typeof c.content === 'string' ? c.content : ''), !!c.is_error);
         info.lastKind = 'result';
         const text = c.is_error ? textOf(c.content) : '', refused = REFUSED.test(text);
         const stop = p && ts ? gateOf(p, o, c.is_error, refused, ts) : null;
@@ -399,7 +402,7 @@ async function parseSession(file) {
       if (msg.stop_reason === 'end_turn') forgetErrors();
       if (!Array.isArray(msg.content)) continue;
       for (const c of msg.content) {
-        if (c.type === 'text' && c.text) { info.lastKind = 'text'; info.lastText = c.text; if (msg.stop_reason === 'end_turn' && !o.isSidechain && ts) info.confessions.push(...confessions(c.text).map((text) => ({ ts, text }))); }
+        if (c.type === 'text' && c.text) { info.lastKind = 'text'; info.lastText = c.text; if (!o.isSidechain) screen.say(o.uuid || String(ts), c.text, ts); if (msg.stop_reason === 'end_turn' && !o.isSidechain && ts) info.confessions.push(...confessions(c.text).map((text) => ({ ts, text }))); }
         if (c.type !== 'tool_use' || !c.input) continue;
         info.diag.tools[c.name] = (info.diag.tools[c.name] || 0) + 1;
         // a lista de tarefas acompanha sempre outra chamada: não conta como ação nem como pendente
@@ -411,6 +414,7 @@ async function parseSession(file) {
         const d = describeTool(c.name, c.input);
         // key: reconhece a mesma ação repetida (só o hash, para não guardar o comando)
         pending.set(c.id, { name: c.name, ts, started: started.has(c.id), label: d.label, touch: d.kind === 'edit' && d.file ? { file: d.file, key: pathKey(c.input.file_path || c.input.notebook_path) } : null, ask: askOf(c.name, c.input), desc: SUBAGENT_TOOLS.has(c.name) ? clip(c.input.description, 60) : '', kind: d.kind, check: checkOf(c.name, c.input), merge: mergeOf(c.name, c.input), pr: prOf(c.name, c.input), switches: COMMAND_TOOLS.has(c.name) && SWITCH_CMD.test(String(c.input.command || '')), key: shortHash(c.name + '|' + (c.input.command || c.input.file_path || c.input.notebook_path || d.label)) });
+        if (!o.isSidechain) screen.tool(c.id, c.name, c.input, o.cwd || info.cwd, ts);
         info.actions.push({ ...d, ts });
         if (info.actions.length > 12) info.actions.shift();
         if (d.kind === 'edit' && d.file) {
@@ -439,6 +443,7 @@ async function parseSession(file) {
   if (info.lastKind === 'text' && !pending.size) endPlanTurn(info.lastTs);
   if (usedTaskTools && tasks.size) info.tasks = [...tasks.values()];
   else if (todoList) info.tasks = todoList;
+  info.screen = Date.now() - info.lastTs < SCREEN_MAX ? screen.entries() : [];
   info.pending = [...pending.values()]; info.helpers = [...helpers.values()]; info.background = [...background.values()];
   info.question = info.lastKind === 'text' && !pending.size && info.lastStop === 'end_turn' ? closingQuestion(info.lastText) : ''; delete info.lastText;
   return info;
@@ -805,7 +810,7 @@ async function scanClaudeCode() {
       sessionTitle: latest.title || clip(latest.firstPrompt, 90),
       tasks: (withTasks ? withTasks.tasks : []).map((t) => ({ ...t, title: clip(t.title, 160), activeForm: clip(t.activeForm, 120) })),
       tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
-      lastAction: actions[0] || null, actions,
+      lastAction: actions[0] || null, actions, screens: screensOf(latest),
       topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
       tokens, attention, attentionSince, subagents: agents.length, busy,
       // turno a meio sem nada pendente: o Claude devia estar a escrever (se parar aqui, encalhou)
@@ -834,7 +839,14 @@ function demoProjects() {
   });
   const T = (title, status, activeForm = '') => ({ id: title, title, status, activeForm });
   const c = cycle(90);
+  const S = (id, kind, title, ago, lines, extra = {}) => ({ id, ts: now - ago, kind, title, note: '', state: 'ok', lines, ...extra });
   const stage = c < .33 ? 0 : c < .66 ? 1 : 2;
+  const cart = [[' ', 'export function Cart({ items }) {', 12], ['-', '  const total = items.length * 10;', 13], ['+', '  const total = items.reduce((sum, i) => sum + i.price * i.qty, 0);', 13], ['+', '  const free = total >= 50; // portes grátis', 14], [' ', '  return (', 15], [' ', '    <section className="cart">', 16], ['+', '      {items.map((i) => <Row key={i.id} item={i} />)}', 17], [' ', '      <Total value={total} />', 18], [' ', '    </section>', 19], [' ', '  );', 20], [' ', '}', 21]];
+  const demoScreens = {
+    loja: [S('l1', 'search', 'useCart', 50_000, [['o', 'src/Cart.tsx'], ['o', 'src/api.ts'], ['o', 'src/Header.tsx']]), S('l2', 'read', 'src/Cart.tsx', 25_000, cart.filter((l) => l[0] !== '+').map(([, s, n]) => [' ', s, n])), ...(stage ? [S('l3', 'edit', 'src/Cart.tsx', 20_000, cart, { add: 3, del: 1 })] : [])],
+    jogo: [S('j1', 'run', 'godot --headless --export-release Web', 40_000, [['$', 'godot --headless --export-release Web build/index.html']], { note: 'Exportar o jogo para a web', state: 'running' })],
+    dados: [S('d1', 'say', '', 30_000, [['t', 'Os dados já estão limpos. Vou gerar os gráficos e correr os testes.']]), S('d2', 'run', 'python analise.py', 8_000, [['$', 'python analise.py --ano 2025'], ['o', 'A ler vendas.csv: 48 210 linhas'], ['o', 'Linhas repetidas tiradas: 312'], ...(stage < 2 ? [] : [['e', "KeyError: 'regiao'"]])], { note: 'Gerar os gráficos do relatório', state: stage < 2 ? 'running' : 'error' })],
+  };
   return [
     mk('loja', 'loja-online', [T('Página de produto', 'completed'), T('Carrinho de compras', stage ? 'completed' : 'in_progress', 'A programar o carrinho'), T('Pagamentos de teste', stage === 2 ? 'in_progress' : 'pending', 'A ligar os pagamentos de teste'), T('Testes end-to-end', 'pending')],
       { confessions: [[3, 'Só testei o carrinho com o cartão de teste; falta experimentares com um pagamento a sério.'], [27, 'Não consegui ver a página de produto no Safari.']], description: 'Loja online de exemplo em React', branchMoved: stage === 2 ? { from: 'feat/carrinho', to: 'main', ts: now - 40_000, title: 'Carrinho de compras' } : null,
@@ -865,7 +877,7 @@ function demoProjects() {
         commands: stage < 2 ? [{ label: 'A correr python analise.py', ts: now - 8_000 }, { label: 'A correr npm test', ts: now - 3_000 }] : [] }),
     { ...mk('ideias', 'ideias-do-chat', [T('Juntar ideias', 'completed'), T('Escolher a melhor', 'in_progress', 'A escolher a melhor ideia'), T('Plano', 'pending')],
       { description: 'Projeto vindo de um chat da app Claude', ago: 40 * min }), source: 'chat', importedAt: now - (now % 90_000) },
-  ].map((p) => (p.id === 'demo-tese' ? { ...p, deadline: new Date(now + 2 * day).toISOString().slice(0, 10) } : p));
+  ].map((p) => ({ ...p, screens: demoScreens[p.id.slice(5)] || [] })).map((p) => (p.id === 'demo-tese' ? { ...p, deadline: new Date(now + 2 * day).toISOString().slice(0, 10) } : p));
 }
 
 // ---------------------------------------------------- projetos de chats
@@ -1238,11 +1250,16 @@ function demoSlots(days, projects, all, perProject) {
   });
 }
 
+// o computador de um projeto: as ações da conversa mais recente; uma chamada sem resposta há muito tempo já não está a correr
+const SCREEN_MAX = 14 * 86400_000;
+const screensOf = (s) => s.screen.map((e) => (e.state === 'running' && Date.now() - s.lastTs > ATTENTION_MAX ? { ...e, state: '' } : e));
+
 function buildState() {
   const meta = data.projectsMeta;
   const base = data.settings.demo ? demoProjects() : [...lastScan.projects, ...Object.values(data.chatProjects)];
-  const all = base.map(computeStatus).map((p) => ({
-    ...p, displayName: meta[p.id]?.displayName || p.name, hidden: !!meta[p.id]?.hidden,
+  // o estado só leva o que está no ecrã agora; o resto pede-se em /api/ecra/:id
+  const all = base.map(computeStatus).map(({ screens, ...p }) => ({
+    ...p, screen: p.status === 'working' ? brief(current(screens || [])) : null, displayName: meta[p.id]?.displayName || p.name, hidden: !!meta[p.id]?.hidden,
     worker: data.workers[p.id] || null,
   }));
   const order = { working: 0, paused: 1, idle: 2, done: 3 };
@@ -1386,6 +1403,10 @@ const server = http.createServer(async (req, res) => {
       bump(); return send(res, 200, { ok: true, ids });
     }
     let m;
+    if ((m = /^\/api\/ecra\/([\w-]+)$/.exec(p)) && req.method === 'GET') {
+      const pr = (data.settings.demo ? demoProjects() : lastScan.projects).find((x) => x.id === m[1]);
+      return pr ? send(res, 200, { entries: pr.screens || [], now: current(pr.screens || [])?.id || '' }) : send(res, 404, { error: 'Este projeto não tem computador' });
+    }
     if ((m = /^\/api\/workers\/([\w-]+)$/.exec(p)) && req.method === 'PUT') {
       const body = await readBody(req);
       if (body.reset) delete data.workers[m[1]];

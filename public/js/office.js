@@ -4,6 +4,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { piece, recolor } from './assets.js';
 import { SHADES, chevron, commonArea, rugTex, tileDado } from './comum.js';
 import { WorkScreen, workOf } from './screens.js';
+import { DESK, SCREEN, makeDesk, makeChair, makeExtra } from './secretaria.js';
 import { RIGHT_ROOMS } from './salas.js';
 import { buildShell } from './casca.js';
 import { largo } from './largo.js';
@@ -11,6 +12,7 @@ import { FRONT_ROOMS, FRONT_DEPTH, PLAN_ROOM, buildFrontRoom } from './rooms.js'
 import { decorate } from './season.js';
 import { daysTo } from './prazos.js';
 
+const SCREEN_NEAR = 9;        // a partir daqui não se distingue o que se escreve no monitor
 export const DESK_DX = 2.5;   // espaço entre secretárias (x)
 export const DESK_DZ = 3.0;   // espaço entre filas (z)
 
@@ -143,12 +145,12 @@ export class Office {
   }
 
   // anima os ecrãs de quem está a trabalhar (barato: 8 fps) e os objetos das secretárias
-  tickScreens(dt) {
+  tickScreens(dt, eye) {
     this.tickRooms(dt);
     for (const s of this.stations) if (s.decor?.userData.spin) s.decor.userData.spin.rotation.y += dt * .6;
     if ((this._acc = (this._acc || 0) + dt) < 0.12) return;
     const step = this._acc; this._acc = 0;
-    for (const st of this.stations) if (st.work && st.display.material === st.work.material) st.work.tick(step);
+    for (const st of this.stations) if (st.work && st.display.material === st.work.material) st.work.tick(step, eye.distanceToSquared(st.group.position) < SCREEN_NEAR ** 2);
     const blink = (performance.now() / 300 | 0) % 2;
     for (const s of this.stations) if (s.decor?.userData.leds) s.decor.userData.leds.forEach((l, i) => { l.visible = !!((i + blink) % 2) || i === 0; });
     // anel a piscar quando alguém precisa de ti
@@ -469,23 +471,17 @@ export class Office {
 
   makeStation(i, x, z) {
     const g = new THREE.Group(); g.position.set(x, 0, z); g.name = 'station-' + i;
-    const desk = recolor(piece('desk'), { wood: SHADES.oak, metal: '#f4f5f3' }); desk.rotation.y = Math.PI; g.add(desk);
-    const screen = recolor(piece('computerScreen'), { metalDark: '#2f3a52', metal: '#e9edf2' }); screen.position.set(0, desk.userData.size.y, -.22); g.add(screen);
-    const ss = screen.userData.size;
-    const disp = new THREE.Mesh(new THREE.PlaneGeometry(ss.x * .86, ss.y * .62), this.screenMats.off);
-    disp.position.set(0, desk.userData.size.y + ss.y * .58, -.22 + ss.z / 2 - .045);
-    g.add(disp);
-    const kb = piece('computerKeyboard'); kb.position.set(0, desk.userData.size.y, .12); g.add(kb);
-    const chair = recolor(piece('chairDesk'), { carpet: '#3f69b8', metalMedium: '#5c6675' }); chair.position.set(0, 0, .64); chair.rotation.y = Math.PI; g.add(chair);
-    const extra = ['plantSmall1', 'books', 'plantSmall2', 'speaker', 'lampSquareTable'][i % 5];
-    const ex = i % 2 ? -.55 : .55;
-    const e = piece(extra); e.position.set(ex, desk.userData.size.y, -.1); g.add(e);
+    const top = DESK.top; g.add(makeDesk());
+    const disp = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.w, SCREEN.h), this.screenMats.off); disp.position.set(0, SCREEN.y, SCREEN.z); g.add(disp);
+    const chair = makeChair(); chair.position.set(0, 0, .64); g.add(chair);
+    const ex = i % 2 ? -.62 : .62; // o objeto fica de um lado e o tema do projeto do outro
+    const e = makeExtra(i); e.position.set(ex, top, -.2); g.add(e);
     const ring = new THREE.Mesh(new THREE.RingGeometry(.52, .6, 40), new THREE.MeshBasicMaterial({ color: '#8d8a86', transparent: true, opacity: .55, depthWrite: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.set(0, .012, .66); g.add(ring);
     this.lowpoly.add(g);
     const st = {
       index: i, group: g, display: disp, ring, chairPos: new THREE.Vector3(x, 0, z + .64),
-      standPos: new THREE.Vector3(x + .95, 0, z + .55), aisleZ: z + 1.75, deskTop: desk.userData.size.y,
+      standPos: new THREE.Vector3(x + .95, 0, z + .55), aisleZ: z + 1.75, deskTop: top,
       decor: null, decorKey: '', status: null, note: null, noteText: '',
       work: null,
       setScreen: (mode, project) => {
@@ -503,14 +499,14 @@ export class Office {
         x.fillStyle = '#4a4012'; x.font = '700 21px "Space Grotesk", sans-serif';
         let line = '', y = 42; for (const w of text.split(/\s+/)) { if (line && x.measureText(line + ' ' + w).width > 112) { x.fillText(line, 8, y); y += 25; line = w; if (y > 118) break; } else line += (line ? ' ' : '') + w; } if (y <= 118) x.fillText(line, 8, y);
         const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-        st.note = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2), new THREE.MeshBasicMaterial({ map: t }));
-        st.note.position.set(ss.x * .42, desk.userData.size.y + ss.y * .86, -.22 + ss.z / 2 + .012); st.note.rotation.z = -.08; g.add(st.note);
+        st.note = new THREE.Mesh(new THREE.PlaneGeometry(.15, .15), new THREE.MeshBasicMaterial({ map: t }));
+        st.note.position.set(SCREEN.w / 2 - .03, SCREEN.y + SCREEN.h / 2 - .05, SCREEN.z + .006); st.note.rotation.z = -.08; g.add(st.note);
       },
       setDecor: (type, accent) => {
         const key = `${type}|${accent}`; if (key === st.decorKey) return; st.decorKey = key;
         if (st.decor) g.remove(st.decor); st.decor = null;
         if (!type || type === 'nenhum') return;
-        st.decor = makeDecor(type, accent); st.decor.position.set(-ex * .95, desk.userData.size.y, -.05); g.add(st.decor);
+        st.decor = makeDecor(type, accent); st.decor.position.set(-ex, top, -.12); g.add(st.decor);
       },
     };
     return st;

@@ -16,7 +16,7 @@ Website **local** que mostra um escritório 3D low-poly. Cada projeto em que o C
 2. **Pede aprovação antes** de qualquer coisa fora do projeto: mexer em `~/.claude` (escrever), configuração do Claude Code (hooks), Git remoto (push, criar repos), arrancar com o Windows, lançar programas a partir do servidor, publicar.
 3. **Nunca escrever em `~/.claude`.** O escritório só lê.
 4. Sem dependências npm no servidor (Node ≥ 18 puro). As bibliotecas do browser estão copiadas em `public/vendor` (funciona offline).
-5. Privacidade: dos comandos `Bash` só se mostram as duas primeiras palavras (sem caminhos, `=`, `:`, aspas). Prompts aparecem cortados. O servidor só escuta em `127.0.0.1` e recusa pedidos de outras origens.
+5. Privacidade: nas etiquetas, listas e avisos, dos comandos `Bash` só se mostram as duas primeiras palavras (sem caminhos, `=`, `:`, aspas). A exceção é o **computador** de cada trabalhador (`ecra.js`), que mostra o conteúdo verdadeiro a pedido do Gonçalo (2026-12-27), sempre passado por `mask`. Prompts aparecem cortados. O servidor só escuta em `127.0.0.1` e recusa pedidos de outras origens.
 
 ## Como correr
 
@@ -35,6 +35,7 @@ Website **local** que mostra um escritório 3D low-poly. Cada projeto em que o C
 
 ```
 server.js                 servidor HTTP + leitura das sessões + inbox + API (sem dependências)
+ecra.js                   o que está no computador de cada trabalhador: conteúdo das últimas ações, com senhas e chaves escondidas (`mask`)
 iniciar.bat / iniciar.sh  arranque
 data/office.json          personalizações, zonas, prazos, projetos de chats (NÃO vai para o Git)
 inbox/                    .json de chats a importar → movidos para inbox/processados/
@@ -68,7 +69,8 @@ public/
   js/rever.js             rever o dia   js/passeio.js  primeira pessoa   js/casca.js  paredes e tetos do passeio   js/planta.js  planta do canto e menu “Explorar”   js/conversas.js  frases com factos
   js/radio.js             música gerada (WebAudio)   js/postal.js  imagem do dia
   js/lotes.js             desenha juntas as peças com o mesmo material   js/folha.js  uma textura para os letreiros   js/luzes.js  salta as luzes fora de alcance   js/fluidez.js  preparação e resolução no arranque
-  js/screens.js           ecrãs das secretárias com o trabalho real (`workOf` escolhe a vista)
+  js/screens.js           monitores das secretárias com o trabalho verdadeiro (`workOf` escolhe a vista)   js/codigo.js  cores do código
+  js/computador.js        diálogo com o ecrã em grande e as últimas 12 ações   js/secretaria.js  modelo da secretária, cadeira e objetos
   js/etiquetas.js         evita que balões e placas se sobreponham   js/retratos.js  fotografias das personagens (Personalizar)
   js/ambient.js           som ambiente sintetizado (WebAudio)
   js/assets.js            carregamento/cache de GLB (Meshopt) e escala do mobiliário
@@ -92,6 +94,7 @@ public/
 | `PUT /api/settings` | definições |
 | `GET /api/conversas?q=` | arquivo: procura em todas as sessões guardadas (título, projeto e pedidos), sem acentos; devolve excertos cortados |
 | `GET /api/replay?day=today\|yesterday` | blocos de 10 min com atividade e tarefas concluídas de cada projeto (`buildReplay`) |
+| `GET /api/ecra/:id` | últimas 12 ações da conversa mais recente do projeto, com o conteúdo (`entries`), e qual está no ecrã (`now`) |
 | `GET /api/diagnostico` | tipos de linha, ferramentas e campos `toolUseResult` por projeto |
 
 ### Como os dados são interpretados (server.js)
@@ -152,6 +155,8 @@ public/
   - **Igreja, o confessionário** (`confessions`, `openConfessions` → `p.confessions`; `confessionario.js`): frases das respostas finais (`end_turn`, sem subagentes) em que o Claude diz que não testou ou não confirmou alguma coisa, dentro de `activeDays`. O que está entre aspas ou em código não conta; um cabeçalho sem conteúdo dá lugar aos pontos da lista (até 4, com “Por verificar:”); repetições parecidas na mesma sessão ficam só com a mais recente. Só saem quando o utilizador as absolve (`localStorage`, `confissoes`: id e data; nunca limpar as que faltam no estado, porque a primeira leitura pode vir vazia). Até 8 velas à porta. Não é um aviso: sem toast, notificação ou contador na barra (o alarme do sino, que era isso, saiu a 2026-12-26 por repetir os avisos). É diferente do ginásio (resultado automático de testes e builds) e das perguntas por responder (o que o Claude te perguntou).
   - **Desenho** (`monumentos-modelo.js`): a classe `Obra` faz paredes em fiadas, cornijas, arcos e cúpulas com a luz nas cores dos vértices, tudo na malha dos monumentos (sem materiais nem desenhos a mais). Usa um acaso próprio, para não mudar o resto da cidade. O que mexe (cata-vento, grade, bandeira, sino, velas) está em `monumentos.js` e depende das medidas indicadas nos comentários do modelo.
 - **Roda** (`wheelItems`): projetos que não estão a trabalhar com tarefas por fazer; a fatia desenhada é a probabilidade.
+- **Computador** (`ecra.js` → `p.screen`, `/api/ecra/:id`): o estado só leva a ação que está no monitor (`brief`), e só de quem está a trabalhar; o resto pede-se ao abrir a janela. **Nada sai de `ecra.js` sem passar por `mask`/`clean`**, e os ficheiros de `PRIVATE_FILE` (`.env`, chaves, credenciais) e os comandos que lhes tocam ficam sem conteúdo. Uma ferramenta nova sem caso próprio mostra os campos que recebeu. Os projetos de chats não têm computador: o monitor mostra as tarefas. `WorkScreen` só desenha quando há algo diferente (`shown`).
+- **Secretária** (`secretaria.js`): poucas malhas por secretária, com geometria partilhada; os pormenores (`small`) não fazem sombra. O tampo está a `DESK.top`, e o monitor tem as medidas de `SCREEN` (16:9, como o canvas).
 - **Piza** (`marathon` no servidor, `pizza.js`): conta os pedidos escritos pelo utilizador, não a atividade do Claude; uma entrega por cada 90 min, guardada em `localStorage` para não repetir.
 - **Rever o dia:** os estados repetidos levam `replay: true` e nunca passam por `reactTo` (sem avisos falsos). O estado verdadeiro fica em `liveState`; `select` não abre o painel durante a repetição, porque o painel grava. Projetos sem atividade nesse dia levam `away` e mantêm o lugar.
 - **Passeio:** os obstáculos são as caixas das malhas com sombra à altura da cintura. Nada pode ficar em frente às portas (`doorIn`/`doorOut`). A pé, `office.setWalking` mostra a casca (`buildShell`): continua até ao teto as paredes baixas (tudo o que `buildRooms` faz com `lowMat`), com janelas nas que dão para a rua; de cima fica escondida. `shell.sees` esconde os balões de quem está atrás de uma parede. O dirigível espera pelo fim do passeio.
@@ -185,6 +190,7 @@ public/
 - Procura por ficheiro, mudou desde os testes, comandos em segundo plano, PRs por fechar, ramo trocado e vida de rua na cidade (2026-12-26, branch `feat/uteis-e-cidade`).
 - Farol (por onde começo), guarda do castelo e confessionário da igreja (2026-12-26, branch `feat/monumentos`).
 - Desempenho: lotes, luzes por alcance, preparação no arranque e câmara do passeio (2026-12-26, branch `feat/desempenho`).
+- Secretárias realistas e computador com o trabalho verdadeiro (2026-12-27, branch `feat/secretaria`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)

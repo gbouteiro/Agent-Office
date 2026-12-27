@@ -37,6 +37,7 @@ import { createPostcard } from './postal.js';
 import { createFarol } from './farol.js';
 import { createGuarda } from './guarda.js';
 import { createConfessionario } from './confessionario.js';
+import { createComputador } from './computador.js';
 import { Worker, defaultWorker, MODEL_LABELS, ACCESSORY_LABELS, DECOR_LABELS, STATUS_COLORS, STATUS_LABELS } from './workers.js';
 
 function ago(ts) {
@@ -397,7 +398,7 @@ async function doApply(st) {
   if (dlgJournal.open) renderJournal();
   if (st.stats) { agenda.refresh(); ritmo.refresh(); }
   if (st.energy) energia.refresh();
-  perguntas.refresh(); showMonuments(); farol.refresh(); guarda.refresh(); igreja.refresh();
+  perguntas.refresh(); showMonuments(); farol.refresh(); guarda.refresh(); igreja.refresh(); if (!replay.on) computador.refresh();
   if (selected) { if (st.projects.find((p) => p.id === selected)) renderDrawer(); else closeDrawer(); }
   document.body.classList.toggle('labels-off', !st.settings.showLabels);
   applyFocus();
@@ -751,8 +752,10 @@ function renderDrawer() {
   // ações rápidas
   $('#d-actions').innerHTML = `${p.status !== 'done' ? '<button class="btn small primary" id="d-resume" title="Copia um resumo do projeto, pronto a colar no Claude Code">Retomar onde paraste</button>' : ''}
     ${p.source === 'claude-code' && p.path && !state.sync.demo ? `<a class="btn small" href="${esc(vscodeUrl(p.path))}" title="Abre a pasta no Visual Studio Code (o browser pede confirmação)">Abrir no VS Code</a>` : ''}
+    ${p.source === 'claude-code' ? '<button class="btn small" id="d-pc" title="O que está no ecrã deste trabalhador">Ver o computador</button>' : ''}
     <button class="btn small ${focusId === p.id ? 'on' : ''}" id="d-focus">${focusId === p.id ? 'Sair do modo foco' : 'Modo foco'}</button>
     ${world.on ? '<button class="btn small" id="d-city" title="O edifício deste projeto">Cidade</button>' : ''}`;
+  $('#d-pc')?.addEventListener('click', () => computador.open(p.id));
   $('#d-city')?.addEventListener('click', () => flyToTower(p.id));
   $('#d-resume')?.addEventListener('click', async () => {
     toast(await copyText(resumeText(p)) ? 'Resumo copiado. Cola-o no Claude Code para continuar.' : 'O browser não deixou copiar o resumo.');
@@ -1021,6 +1024,7 @@ const guarda = createGuarda({ get: () => ({ guard: state.guard, waiting: waiting
 const igreja = createConfessionario({ get: () => (state ? visibleProjects() : []), days: () => state?.settings.activeDays || 14, sound: () => soundOn, onSelect: (id) => select(id), onView: flyToMonument('igreja'), onChange: () => { if (state) { igreja.filter(state.projects); showMonuments(); } }, onRing: () => world.monu.ring() });
 function showMonuments() { if (state) world.monu.set({ goal: state.replay ? null : farol.top(), waiting: waitingNow().length, confessed: state.replay ? 0 : igreja.count() }); }
 const monument = (m) => () => (replay.on ? toast('Sai de “Rever o dia” para usar isto.') : state?.guard ? m.open() : toast('Reinicia o servidor para usares o farol, o castelo e a igreja.'));
+const computador = createComputador({ get: (id) => state?.projects.find((p) => p.id === id), onSelect: (id) => select(id) });
 const MONUMENTS = { farol: monument(farol), guarda: monument(guarda), igreja: monument(igreja) };
 const palette = createPalette({
   items: () => [
@@ -1112,6 +1116,11 @@ const setNdc = (e) => { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / 
 const hitWorker = () => ray.intersectObjects([...workers.values()].filter((w) => w.opacity >= 1).map((w) => w.hit), false)[0];
 
 const hitHotspot = () => { const h = office.hotspots.find((x) => ray.intersectObject(x.object, true).length && (x.action !== 'projeto' || x.id)); return h; };
+// monitor de uma secretária com dono (os projetos de chats não têm computador)
+const hitScreen = () => {
+  if (replay.on) return null; const s = office.stations.find((x) => ray.intersectObject(x.display, false).length); if (!s) return null;
+  const id = [...seatOf].find(([, v]) => v.zone === s.zone && v.seat === s.seat)?.[0]; return state?.projects.find((p) => p.id === id)?.source === 'claude-code' && workers.has(id) ? id : null;
+};
 const hitTower = () => (world.on ? ray.intersectObjects([...world.hits, ...world.monu.hits], false)[0] : null); // só conta se nada do escritório estiver à frente
 const officeInFront = (hit) => ray.intersectObject(office.root, true).some((x) => x.distance < hit.distance);
 const hitBlimp = () => blimp.group.visible && ray.intersectObject(blimp.group, true).length > 0;
@@ -1144,7 +1153,7 @@ addEventListener('pointermove', (e) => {
     }
     return;
   }
-  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitBlimp() || hitGull() || hitCat() || hitHotspot() || hitFisher() || hitTower() ? 'pointer' : '';
+  if (e.target === renderer.domElement) renderer.domElement.style.cursor = hitWorker() ? 'grab' : hitScreen() || hitBlimp() || hitGull() || hitCat() || hitHotspot() || hitFisher() || hitTower() ? 'pointer' : '';
 });
 // o browser ficou com o gesto: volta tudo ao sítio, sem gravar
 addEventListener('pointercancel', (e) => { if (!e.isPrimary) return; const d = dragging; endHold(); downAt = null; if (d?.started) dropWorker(d)?.teleport(); });
@@ -1173,6 +1182,7 @@ addEventListener('pointerup', async (e) => {
   setNdc(e);
   const h = hitWorker();
   if (h) return select(h.object.userData.workerId, false);
+  const pc = hitScreen(); if (pc) return computador.open(pc);
   if (hitBlimp()) return select(blimp.now.projectId);
   if (hitGull()) { gull.scare(); return; }
   if (hitCat()) { const id = cat.pet(); if (id) select(id, false); return; }
@@ -1221,7 +1231,7 @@ renderer.setAnimationLoop(() => {
   for (const w of workers.values()) w.update(dt * speed);
   cat.update(dt); pizza.update(dt); gull.update(dt);
   if (!walk.on || blimp.now) blimp.tick(dt, camera); // dentro do escritório não se via: espera pelo fim do passeio
-  office.tickScreens(dt);
+  office.tickScreens(dt, camera.position);
   if (ambient.ready) {
     const copa = office.frontRoom('copa');
     ambient.tick([...workers.values()].filter((w) => w.typing).map((w) => ({ id: w.id, pos: w.group.position })), copa?.brewing ? copa.machinePos : null);
