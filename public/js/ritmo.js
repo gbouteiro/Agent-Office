@@ -17,7 +17,7 @@ export function createRitmo({ get, onSelect }) {
       <p class="section-title">Minutos ativos por hora</p>
       <div class="heat-wrap"><table class="heat"><thead><tr><td></td>${byHour.map((_, h) => `<th scope="col">${h % 3 ? '' : h}</th>`).join('')}</tr></thead>
       <tbody>${s.days.map((d) => `<tr><th scope="row">${day(d.ts)}</th>${d.hours.map((v, h) => { const t = `${day(d.ts)}, ${h}h–${h + 1}h: ${v} min`; return `<td style="background:${HEAT[heatStep(v)]}" data-t="${t}" aria-label="${t}"></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
-      <div class="heat-legend"><span id="heat-read" aria-hidden="true">Passa o rato por uma hora para ver os minutos.</span><span class="scale">0 ${HEAT.map((c) => `<i style="background:${c}"></i>`).join('')} 60 min</span></div>
+      <div class="heat-legend"><span id="heat-read" aria-hidden="true">${matchMedia('(pointer: coarse)').matches ? 'Toca numa hora' : 'Passa o rato por uma hora'} para ver os minutos.</span><span class="scale">0 ${HEAT.map((c) => `<i style="background:${c}"></i>`).join('')} 60 min</span></div>
       <p class="section-title">Tempo por projeto, últimos 7 dias</p>
       ${s.projects.length ? `<ul class="hbars">${s.projects.map((p) => `<li><button type="button" class="linkish" data-project="${esc(p.id)}">${esc(p.name)}</button><i><span style="width:${p.minutes / max * 100}%"></span></i><b>${hm(p.minutes)}</b></li>`).join('')}</ul>` : '<p class="hint">Sem atividade esta semana.</p>'}
       <p class="hint">Contado em blocos de 10 minutos a partir das sessões do Claude Code. Projetos em paralelo contam uma vez no total e uma vez em cada projeto.</p>`;

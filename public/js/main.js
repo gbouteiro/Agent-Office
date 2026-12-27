@@ -40,6 +40,9 @@ import { createConfessionario } from './confessionario.js';
 import { createComputador } from './computador.js';
 import { Worker, defaultWorker, MODEL_LABELS, ACCESSORY_LABELS, DECOR_LABELS, STATUS_COLORS, STATUS_LABELS } from './workers.js';
 
+// grava e, se falhar, diz porquê (devolve se correu bem)
+const save = (method, url, body, done) => api(method, url, body).then(() => { if (done) toast(done); return true; }, (e) => { toast('Não consegui guardar: ' + e.message); return false; });
+
 function ago(ts) {
   if (!ts) return '—';
   const s = Math.max(0, (Date.now() - ts) / 1000);
@@ -464,13 +467,12 @@ const stuckText = (p) => p.stuck.kind === 'error'
   : `Parece encalhado: está a meio do trabalho, sem atividade nova há ${Worker.waited(p.stuck.since)}.`;
 function renderAlertButtons() {
   $('#btn-notify').classList.toggle('on', notifyOn); $('#btn-notify').title = notifyOn ? 'Notificações ligadas' : 'Ligar notificações do browser';
+  $('#btn-notify').setAttribute('aria-pressed', String(notifyOn)); $('#btn-sound').setAttribute('aria-pressed', String(soundOn));
   $('#btn-sound').classList.toggle('on', soundOn); $('#btn-sound').title = soundOn ? 'Som ligado' : 'Ligar som';
 }
 $('#btn-notify').addEventListener('click', async () => {
-  if (!notifyOn && 'Notification' in window && Notification.permission !== 'granted') {
-    const r = await Notification.requestPermission().catch(() => 'denied');
-    if (r !== 'granted') { toast('O browser não deu permissão para notificações. Os avisos continuam a aparecer aqui.'); }
-  }
+  if (!notifyOn && (!('Notification' in window) || (Notification.permission !== 'granted' && await Notification.requestPermission().catch(() => 'denied') !== 'granted')))
+    return toast('O browser não deu permissão para notificações. Os avisos continuam a aparecer aqui.');
   notifyOn = !notifyOn; store.set('notify', notifyOn); renderAlertButtons();
   toast(notifyOn ? 'Notificações ligadas (aparecem quando esta página não está à vista)' : 'Notificações desligadas');
 });
@@ -478,7 +480,7 @@ $('#btn-sound').addEventListener('click', () => { soundOn = !soundOn; store.set(
 // som ambiente: preferência à parte do som dos avisos
 function setAmbient(on) {
   ambientOn = on; ambient.setOn(on);
-  $('#btn-ambient').classList.toggle('on', on); $('#btn-ambient').title = on ? 'Som ambiente ligado' : 'Ligar som ambiente (teclados, café, pingue-pongue)';
+  $('#btn-ambient').setAttribute('aria-pressed', String(on)); $('#btn-ambient').classList.toggle('on', on); $('#btn-ambient').title = on ? 'Som ambiente ligado' : 'Ligar som ambiente (teclados, café, pingue-pongue)';
 }
 $('#btn-ambient').addEventListener('click', () => { setAmbient(!ambientOn); store.set('ambient', ambientOn); toast(ambientOn ? 'Som ambiente ligado' : 'Som ambiente desligado'); });
 setAmbient(ambientOn);
@@ -515,8 +517,10 @@ function renderTop() {
   const wx = $('#mm-wx'), [icon, name] = WEATHER[weather.kind]; wx.hidden = !world.on; $('#mm-ico').textContent = world.on ? icon : ''; wx.innerHTML = `<b>${icon} ${name}</b> ${esc(weather.why)}`;
   updateSyncBadge();
 }
+let offline = false;
 function updateSyncBadge(busy) {
   const el = $('#btn-sync');
+  if (offline && !busy) { el.className = 'sync-state err'; $('#sync-text').textContent = 'servidor desligado'; el.title = 'O escritório não responde. Volta a abrir o iniciar.bat; a página liga-se sozinha.'; return; }
   el.className = 'sync-state ' + (busy ? 'busy' : state?.sync.ok ? 'ok' : 'err');
   $('#sync-text').textContent = busy ? 'a sincronizar…' : state?.sync.demo ? 'demonstração' : state?.sync.ok ? `sincronizado ${ago(state.sync.at)}` : 'sem Claude Code';
   el.title = state?.sync.error || 'Ler agora as sessões do Claude Code e a pasta inbox';
@@ -597,17 +601,15 @@ async function removeProject(id) {
   const p = state.projects.find((x) => x.id === id); if (!p) return;
   if (p.source === 'chat') {
     if (!confirm(`Remover "${p.displayName}" do escritório? (o chat em si não é apagado)`)) return;
-    await api('DELETE', `/api/projects/${id}`);
-    toast('Projeto removido');
+    if (!await save('DELETE', `/api/projects/${id}`, null, 'Projeto removido')) return;
   } else {
-    await api('PUT', `/api/projects/${id}`, { hidden: true });
-    toast('Tirado do escritório. As sessões do Claude Code não foram apagadas; podes voltar a mostrá-lo em “escondidos”.');
+    if (!await save('PUT', `/api/projects/${id}`, { hidden: true }, 'Tirado do escritório. As sessões do Claude Code não foram apagadas; podes voltar a mostrá-lo em “escondidos”.')) return;
   }
   if (selected === id) closeDrawer();
 }
 $('#roster-list').addEventListener('click', (e) => {
   const rm = e.target.closest('[data-rm]'); if (rm) { e.stopPropagation(); removeProject(rm.dataset.rm); return; }
-  const sh = e.target.closest('[data-show]'); if (sh) { e.stopPropagation(); api('PUT', `/api/projects/${sh.dataset.show}`, { hidden: false, keep: true }).then(() => toast('De volta ao escritório')); return; }
+  const sh = e.target.closest('[data-show]'); if (sh) { e.stopPropagation(); save('PUT', `/api/projects/${sh.dataset.show}`, { hidden: false, keep: true }, 'De volta ao escritório'); return; }
   const li = e.target.closest('.card'); if (li) select(li.dataset.id, true);
 });
 $('#show-hidden').addEventListener('change', (e) => { showHidden = e.target.checked; renderRoster(); });
@@ -644,9 +646,11 @@ createPlan({
   goPoint: (p) => { camPos = null; camGoal = p; camDist = 14; },
   people: () => [...workers.values()].filter((w) => w.project).map((w) => ({ id: w.id, name: w.look.name, project: w.project.displayName, color: STATUS_COLORS[w.project.status] || '#8d8a86', urgent: w.project.attention === 'permission', pos: w.group.position })),
 });
+// o que está a ser escrito no painel grava-se ao sair do campo: sai-se dele antes de o painel mudar ou fechar
+const leaveField = () => { if ($('#drawer').contains(document.activeElement)) document.activeElement.blur(); };
 function select(id, focus) {
   if (replay.on) { const w = workers.get(id); if (w) { camPos = null; camGoal = w.group.position.clone(); } return; } // o painel mostra e grava o presente
-  if (selected !== id) $('#drawer').scrollTop = 0;
+  if (selected !== id) { leaveField(); $('#drawer').scrollTop = 0; }
   selected = id;
   for (const [wid, w] of workers) w.setSelected(wid === id);
   renderRoster(); renderDrawer(); $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
@@ -656,7 +660,7 @@ function select(id, focus) {
   else if (!w && focus !== false) flyToTower(id); // acabado há dias: só está na cidade
 }
 function closeDrawer() {
-  selected = null; $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true');
+  leaveField(); selected = null; $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true');
   for (const w of workers.values()) w.setSelected(false);
   if (focusId) { focusId = null; applyFocus(); }
   renderRoster();
@@ -680,7 +684,7 @@ function toggleFocus(id) {
 let tab = 'tasks';
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
   tab = b.dataset.tab;
-  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.tabs button').forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-selected', String(x === b)); });
   for (const t of ['tasks', 'custom', 'info']) $('#tab-' + t).hidden = t !== tab;
   renderDrawer();
   const body = $('.tab-body:not([hidden])'); $('#drawer').scrollTo({ top: body.offsetTop - b.parentElement.offsetHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); // os separadores sobem e o conteúdo fica com o painel todo
@@ -784,6 +788,14 @@ function renderNote(p) {
   noteEl.dataset.id = p.id; noteEl.value = noteWait.get(p.id)?.text ?? p.note ?? '';
 }
 
+const TASK_LABELS = { pending: 'por fazer', in_progress: 'em curso', completed: 'feita' };
+// o estado chega de poucos em poucos segundos: um separador só se refaz se mudou, e nunca por baixo de quem está a escrever nele
+function fillTab(el, p, html) {
+  const same = el.dataset.id === p.id;
+  if (same && (el._html === html || (el.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')))) return false;
+  el.dataset.id = p.id; el._html = html; el.innerHTML = html; return true;
+}
+
 function renderTasks(p) {
   const el = $('#tab-tasks');
   const order = { in_progress: 0, pending: 1, completed: 2 };
@@ -794,18 +806,20 @@ function renderTasks(p) {
   } else {
     const ts = [...p.tasks].sort((a, b) => order[a.status] - order[b.status]);
     html += (p.tasksFromSession ? `<p class="hint" style="margin-bottom:8px">Da sessão: ${esc(p.tasksFromSession)}</p>` : '')
-      + `<ul class="tasks ${editable ? 'editable' : ''}">${ts.map((t) => `<li class="${t.status}" data-tid="${esc(t.id)}"><span class="ck"></span><span class="t">${esc(t.title)}${t.status === 'in_progress' && t.activeForm ? `<span class="af">${esc(t.activeForm)}</span>` : ''}</span></li>`).join('')}</ul>`
+      + `<ul class="tasks ${editable ? 'editable' : ''}">${ts.map((t) => `<li class="${t.status}" data-tid="${esc(t.id)}"><span class="ck"></span><${editable ? `button type="button" aria-label="${esc(t.title)}, ${TASK_LABELS[t.status]}"` : 'span'} class="t">${esc(t.title)}${t.status === 'in_progress' && t.activeForm ? `<span class="af">${esc(t.activeForm)}</span>` : ''}</${editable ? 'button' : 'span'}></li>`).join('')}</ul>`
       + (editable ? '<p class="hint" style="margin-top:10px">Clica numa tarefa para mudar o estado (por fazer → em curso → feita).</p>' : '');
   }
   if (p.actions?.length) {
     html += `<p class="section-title">Atividade recente</p><ul class="activity">${p.actions.map((a) => `<li class="k-${a.kind}"><span>${esc(a.label)}</span><time>${ago(a.ts)}</time></li>`).join('')}</ul>`;
   } else if (p.lastPrompt) html += `<p class="section-title">Último pedido</p><p class="note">${esc(p.lastPrompt)}</p>`;
   if (p.completions?.length) html += `<p class="section-title">Concluídas há pouco</p><ul class="activity">${p.completions.map((c) => `<li class="k-done"><span>${esc(c.title)}</span><time>${ago(c.ts)}</time></li>`).join('')}</ul>`;
-  el.innerHTML = html;
+  const focused = el.dataset.id === p.id && el.contains(document.activeElement) ? document.activeElement.closest('[data-tid]')?.dataset.tid : null;
+  if (!fillTab(el, p, html)) return;
+  if (focused) el.querySelector(`[data-tid="${CSS.escape(focused)}"] button`)?.focus(); // quem usa o teclado fica na mesma tarefa
   if (editable) el.querySelectorAll('.tasks li').forEach((li) => li.addEventListener('click', async () => {
     const cycle = { pending: 'in_progress', in_progress: 'completed', completed: 'pending' };
     const tasks = p.tasks.map((t) => t.id === li.dataset.tid ? { ...t, status: cycle[t.status] } : t);
-    await api('PUT', `/api/projects/${p.id}`, { tasks });
+    await save('PUT', `/api/projects/${p.id}`, { tasks });
   }));
 }
 
@@ -830,7 +844,7 @@ function renderInfo(p) {
     ['Última atividade', `${new Date(p.lastActivity).toLocaleString('pt-PT')} (${ago(p.lastActivity)})`],
     p.sessionTitle && ['Sessão recente', esc(p.sessionTitle)],
   ].filter(Boolean);
-  $('#tab-info').innerHTML = `
+  const html = `
     ${p.description ? `<p class="section-title">Descrição</p><p class="note">${esc(p.description)}</p>` : ''}
     ${p.nextStep ? `<p class="section-title">Próximo passo</p><p class="note">${esc(p.nextStep)}</p>` : ''}
     <p class="section-title">Atividade nos últimos ${Math.min(30, state.settings.activeDays)} dias</p>${timelineSvg(p)}
@@ -855,23 +869,25 @@ function renderInfo(p) {
     <div class="row-actions" style="margin-top:14px">
       ${p.hidden || p.short ? '<button class="btn" id="f-show">Mostrar no escritório</button>' : `<button class="btn danger" id="f-rm">${p.source === 'chat' ? 'Remover projeto' : 'Tirar do escritório'}</button>`}
     </div>`;
-  $('#f-dname').addEventListener('change', (e) => api('PUT', `/api/projects/${p.id}`, { displayName: e.target.value }));
-  $('#f-zone').addEventListener('change', (e) => { seatOf.delete(p.id); api('PUT', `/api/projects/${p.id}`, { zone: e.target.value.trim() }).then(() => toast(e.target.value.trim() ? `Mudou para a zona “${e.target.value.trim()}”` : 'De volta à zona geral')); });
-  $('#f-deadline').addEventListener('change', (e) => api('PUT', `/api/projects/${p.id}`, { deadline: e.target.value }));
-  $('#f-show')?.addEventListener('click', () => api('PUT', `/api/projects/${p.id}`, { hidden: false, keep: true }).then(() => toast('De volta ao escritório')));
+  if (!fillTab($('#tab-info'), p, html)) return;
+  $('#f-dname').addEventListener('change', (e) => save('PUT', `/api/projects/${p.id}`, { displayName: e.target.value }));
+  $('#f-zone').addEventListener('change', (e) => { const zone = e.target.value.trim(); seatOf.delete(p.id); save('PUT', `/api/projects/${p.id}`, { zone }, zone ? `Mudou para a zona “${zone}”` : 'De volta à zona geral'); });
+  // só ao sair do campo, como na Agenda: ao escrever a data, cada tecla dispara um “change”
+  $('#f-deadline').addEventListener('blur', ({ target: i }) => { if (i.value !== i.defaultValue && !i.validity.badInput) { i.defaultValue = i.value; save('PUT', `/api/projects/${p.id}`, { deadline: i.value }, i.value ? 'Prazo marcado' : 'Prazo retirado'); } });
+  $('#f-show')?.addEventListener('click', () => save('PUT', `/api/projects/${p.id}`, { hidden: false, keep: true }, 'De volta ao escritório'));
   $('#f-rm')?.addEventListener('click', () => removeProject(p.id));
 }
 
-let saveTimer = null;
+const workerSaves = new Map(); // id -> temporizador: mudar dois seguidos não perde o primeiro
 function saveWorker(id, patch) {
   const p = state.projects.find((x) => x.id === id);
   p.worker = { ...(p.worker || {}), ...patch };
   const w = workers.get(id);
   if (w) { const lk = look(p); w.ready = w.setLook(lk).then(() => w.updateLabel(p)); }
-  if ('decor' in patch || 'accent' in patch) { const s = seatOf.get(id); const st = stationByKey.get(`${s.zone}#${s.seat}`); const lk = look(p); st?.setDecor(lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p)), lk.accent || lk.shirt); }
+  if ('decor' in patch || 'accent' in patch) { const s = seatOf.get(id), st = s && stationByKey.get(`${s.zone}#${s.seat}`); /* escondidos e arquivados não têm secretária */ const lk = look(p); st?.setDecor(lk.decor && lk.decor !== 'auto' ? lk.decor : (p.status === 'done' ? 'trofeu' : decorFor(p)), lk.accent || lk.shirt); }
   renderRoster(); renderDrawerHead(p);
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api('PUT', `/api/workers/${id}`, p.worker).catch((e) => toast(e.message)), 350);
+  clearTimeout(workerSaves.get(id));
+  workerSaves.set(id, setTimeout(() => save('PUT', `/api/workers/${id}`, p.worker), 350));
 }
 function renderDrawerHead(p) { const lk = look(p); $('#d-avatar').classList.toggle('pale', isPale(lk.accent || lk.shirt)); $('#d-avatar').style.background = lk.accent || lk.shirt; $('#d-avatar').textContent = initials(lk.name); $('#d-worker').textContent = `${lk.name}, ${lk.role}`; }
 
@@ -879,7 +895,7 @@ const portraits = createPortraits(renderer);
 function renderCustom(p, lk) {
   const el = $('#tab-custom');
   const isHuman = lk.model === 'base_human';
-  el.innerHTML = `<div class="form-grid">
+  const html = `<div class="form-grid">
     <div class="grid2"><label>Nome<input type="text" id="c-name" value="${esc(lk.name)}" maxlength="32" /></label>
     <label>Função<input type="text" id="c-role" value="${esc(lk.role)}" maxlength="40" /></label></div>
     <label>Personagem<div class="models">${models.map((m) => `<button type="button" data-m="${m}" class="${m === lk.model ? 'active' : ''}" aria-pressed="${m === lk.model}" aria-label="Personagem ${MODEL_LABELS[m] || m}">${MODEL_LABELS[m] || m}</button>`).join('')}</div></label>
@@ -892,21 +908,23 @@ function renderCustom(p, lk) {
     <label class="color"><input type="color" data-c="accent" value="${lk.accent || '#d9774b'}" />Cor de destaque (acessório, objeto, avatar)</label>
     <div class="row-actions"><button class="btn ghost" id="c-reset" type="button">Repor aparência original</button></div>
   </div>`;
+  if (!fillTab(el, p, html)) return;
+  const now = () => state.projects.find((x) => x.id === p.id) || p, again = () => renderCustom(now(), look(now())); // `p` pode já ser de um estado antigo
   portraits(el);
   $('#c-name').addEventListener('input', (e) => saveWorker(p.id, { name: e.target.value || lk.name }));
   $('#c-role').addEventListener('input', (e) => saveWorker(p.id, { role: e.target.value }));
-  el.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { model: b.dataset.m }); renderCustom(p, look(p)); }));
-  el.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { accessory: b.dataset.a }); renderCustom(p, look(p)); }));
-  el.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { decor: b.dataset.d }); renderCustom(p, look(p)); }));
+  el.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { model: b.dataset.m }); again(); }));
+  el.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { accessory: b.dataset.a }); again(); }));
+  el.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => { saveWorker(p.id, { decor: b.dataset.d }); again(); }));
   el.querySelectorAll('[data-c]').forEach((i) => i.addEventListener('input', () => {
     const patch = { [i.dataset.c]: i.value };
-    if (i.dataset.c === 'tint' && !(look(p).tintAmount > 0)) { patch.tintAmount = .6; const r = $('#c-tint'); if (r) r.value = .6; }
+    if (i.dataset.c === 'tint' && !(look(now()).tintAmount > 0)) { patch.tintAmount = .6; const r = $('#c-tint'); if (r) r.value = .6; }
     saveWorker(p.id, patch);
   }));
   $('#c-tint')?.addEventListener('input', (e) => saveWorker(p.id, { tintAmount: Number(e.target.value) }));
   $('#c-reset').addEventListener('click', async () => {
-    p.worker = null; await api('PUT', `/api/workers/${p.id}`, { reset: true });
-    const w = workers.get(p.id); if (w) { w.ready = w.setLook(look(p)); }
+    clearTimeout(workerSaves.get(p.id)); if (!await save('PUT', `/api/workers/${p.id}`, { reset: true })) return;
+    const q = now(); q.worker = null; const w = workers.get(p.id); if (w) { w.ready = w.setLook(look(q)); }
     renderDrawer();
   });
 }
@@ -925,7 +943,8 @@ function connect() {
     if (st.rev === lastRev && state) { state.sync = st.sync; updateSyncBadge(); return; }
     lastRev = st.rev; applyState(st);
   });
-  es.onerror = () => { $('#btn-sync').className = 'sync-state err'; $('#sync-text').textContent = 'servidor desligado'; };
+  es.onopen = () => { offline = false; lastRev = -1; updateSyncBadge(); }; // um servidor reiniciado volta a contar do princípio
+  es.onerror = () => { offline = true; updateSyncBadge(); };
 }
 
 // ------------------------------------------------------ jornal do dia
@@ -1082,11 +1101,11 @@ $('#btn-settings').addEventListener('click', () => {
 });
 sf.addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'save') return;
-  const el = sf.elements;
+  const el = sf.elements, num = (i) => (i.value === '' ? undefined : Number(i.value)); // um número apagado fica como estava
   try {
     const wasDemo = state.settings.demo;
     const st = await api('PUT', '/api/settings', {
-      claudeDir: el.claudeDir.value, activeDays: Number(el.activeDays.value), minMinutes: Number(el.minMinutes.value), archiveDays: Number(el.archiveDays.value), staleDays: Number(el.staleDays.value), stuckMin: Number(el.stuckMin.value), syncIntervalSec: Number(el.syncIntervalSec.value),
+      claudeDir: el.claudeDir.value, activeDays: num(el.activeDays), minMinutes: num(el.minMinutes), archiveDays: num(el.archiveDays), staleDays: num(el.staleDays), stuckMin: num(el.stuckMin), syncIntervalSec: num(el.syncIntervalSec),
       showLabels: el.showLabels.checked, sceneFile: el.sceneFile.value, sceneScale: Number(el.sceneScale.value) || 1,
       sceneRotY: Number(el.sceneRotY.value) || 0, hideLowPoly: el.hideLowPoly.checked, sceneFlip: el.sceneFlip.checked,
       demo: el.demo.checked, dayNight: el.dayNight.checked, pet: el.pet.checked, world: el.world.checked, breaks: el.breaks.checked, season: el.season.value,

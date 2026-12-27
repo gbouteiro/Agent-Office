@@ -13,6 +13,10 @@ const SECRETS = [
   [/\b(Bearer|Basic)\s+[\w.~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
   [/(\b[a-z][\w+.-]*:\/\/[^\s:/@]*:)[^\s@/]+@/gi, `$1${HIDDEN}@`],
   [/((?:api[-_]?key|access[-_]?key|private[-_]?key|secret(?:[-_]?key)?|token|passw(?:or)?d|passphrase|pwd|senha)["']?\s*(?:=>|[:=])\s*)(?:"[^"\n]{4,}"|'[^'\n]{4,}'|`[^`\n]{4,}`|[^\s"'`,;(){}[\]]{4,}(?![\w.]*\())/gi, `$1${HIDDEN}`],
+  [/\b([A-Z][A-Z0-9_]*_(?:KEY|PASS|PWD|AUTH|CREDENTIALS?)["']?\s*[:=]\s*)(?:"[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"'`,;(){}[\]]{4,}(?![\w.]*\())/g, `$1${HIDDEN}`],
+  [/(\bauthorization["']?\s*[:=]\s*["']?(?:\w+\s+)?)[^\s"'`]{8,}/gi, `$1${HIDDEN}`],
+  [/(\b(?:set-)?cookie["']?\s*:\s*["']?)[^\n"'`]{4,}/gi, `$1${HIDDEN}`],
+  [/(\s(?:-u|--user)[ =]["']?[^\s:"']+:)[^\s"']+/g, `$1${HIDDEN}`],
   [/(--?(?:api-?key|token|password|passwd|secret)[ =])(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi, `$1${HIDDEN}`],
 ];
 const home = os.homedir(), HOME = new RegExp([home, home.replace(/\\/g, '/'), home.replace(/\\/g, '\\\\'), home.replace(/^([A-Za-z]):/, (_, d) => '/' + d.toLowerCase()).replace(/\\/g, '/')]
