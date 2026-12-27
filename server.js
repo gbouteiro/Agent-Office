@@ -14,7 +14,7 @@ const crypto = require('crypto');
 const readline = require('readline');
 const { pipeline } = require('stream');
 const zlib = require('zlib');
-const { Screen, current, brief } = require('./ecra.js');
+const { Screen, current, brief, mask } = require('./ecra.js');
 
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
@@ -81,13 +81,16 @@ async function writeData() {
   }
 }
 
+// um caminho de rede (\\servidor\pasta) faz o Windows apresentar as credenciais do utilizador a esse servidor: só se aceitam pastas deste computador
+const isLocal = (p) => path.isAbsolute(p) && !/^[\\/]{2}/.test(p);
 const claudeDir = () =>
-  data.settings.claudeDir || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  (isLocal(data.settings.claudeDir || '') && data.settings.claudeDir) || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 
 const shortHash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 10);
 const slugify = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'projeto';
-const clip = (s, n = 220) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+// todo o texto que sai do servidor passa por aqui: cortado e com as senhas e chaves escondidas
+const clip = (s, n = 220) => { s = mask(String(s || '').slice(0, 20_000)).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
 
 // ------------------------------------------------------------ prazos
@@ -131,9 +134,10 @@ const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
 const PLAN_TOOL = 'mcp__ccd_turn__update_plan';
 const COMMAND_TOOLS = new Set(['Bash', 'PowerShell']);
 
+// Nestas expressões, cada opção só pode ser lida de uma maneira (`-\S+`, nunca `--?\S+`): senão o tempo duplica por opção e o servidor para.
 // Verificações: comandos que põem o código à prova (o ginásio). Só sai daqui o tipo e o resultado, nunca o comando.
-const RUNNER = '(?:(?:npx|bunx|uv run|poetry run|pnpm exec|yarn exec)\\s+(?:--?\\S+\\s+)*)?';
-const SCRIPT = '(?:npm|pnpm|yarn|bun)\\s+(?:--?\\S+\\s+)*(?:run\\s+)?';
+const RUNNER = '(?:(?:npx|bunx|uv run|poetry run|pnpm exec|yarn exec)\\s+(?:-\\S+\\s+)*)?';
+const SCRIPT = '(?:npm|pnpm|yarn|bun)\\s+(?:-\\S+\\s+)*(?:run\\s+)?';
 const CHECKS = [
   ['testes', `(?:${SCRIPT}(?:test|t|e2e)(?![\\w-])|${RUNNER}(?:pytest|jest|vitest|playwright\\s+test|cypress\\s+run|mocha)\\b|(?:python3?|py)\\s+-m\\s+(?:pytest|unittest)\\b|(?:go|cargo|dotnet|deno|make|mvn|gradle|\\./gradlew|\\./mvnw)\\s+(?:test|nextest)\\b|node\\s+--test\\b|ctest\\b|phpunit\\b|rspec\\b)`],
   ['verificação', `(?:${SCRIPT}(?:lint|typecheck|type-check|check)(?![\\w-])|${RUNNER}(?:eslint|tsc|mypy|ruff|pyright)\\b|cargo\\s+(?:check|clippy)\\b|go\\s+vet\\b|node\\s+--check\\b)`],
@@ -161,7 +165,7 @@ function describeTool(name, input = {}) {
     case 'Grep': case 'Glob': case 'LS': return { kind: 'search', label: 'A procurar no código' };
     case 'Bash': case 'PowerShell': {
       // só as duas primeiras palavras do comando: evita mostrar caminhos, tokens ou argumentos
-      const words = String(input.command || '').trim().split(/\s+/).filter((w) => !/[=:/\\@"']/.test(w)).slice(0, 2);
+      const words = String(input.command || '').slice(0, 2000).trim().split(/\s+/).filter((w) => !/[=:/\\@"'$]|^-\w{2}/.test(w)).slice(0, 2).map((w) => mask(w));
       return { kind: 'run', label: words.length ? `A correr ${words.join(' ')}` : 'A correr um comando' };
     }
     case 'WebSearch': case 'WebFetch': return { kind: 'web', label: 'A pesquisar na web' };
@@ -173,8 +177,8 @@ function describeTool(name, input = {}) {
 
 // a pergunta com que uma resposta acaba (só o último parágrafo, sem formatação); '' se não acabar numa pergunta
 function closingQuestion(text) {
-  const last = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n\n').trim().split(/\n\s*\n/).pop() || '';
-  const plain = last.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s>#*-]+/, '').replace(/[*`]+/g, '').replace(/\s+/g, ' ').trim();
+  const last = String(text || '').slice(-20_000).replace(/```[\s\S]*?(?:```|$)/g, '\n\n').trim().split(/\n\s*\n/).pop() || '';
+  const plain = last.replace(/!?\[([^\]\n]{0,300})\]\([^)\n]{0,600}\)/g, '$1').replace(/^[\s>#*-]+/, '').replace(/[*`]+/g, '').replace(/\s+/g, ' ').trim();
   return /\?[\s_)"”»]*$/.test(plain) ? clip(plain, 300) : '';
 }
 // O que o Claude admite, na resposta final, que não testou ou não conseguiu confirmar: uma frase por confissão, sem formatação.
@@ -184,9 +188,9 @@ const UNPROVEN = new RegExp([
   /(?<![\p{L}])não (?:foi|foram|ficou|ficaram|está|estão) (?:testad|verificad|confirmad)[oa]s?/, /(?<!o que (?:ainda )?|\p{L})falta(?:m|-te)? (?:só |ainda |apenas )?(?:testar|experimentar|verificar|confirmar)\p{L}*/, /(?<![\p{L}])só testei/, /(?<![\p{L}])sem (?:o |a |os |as )?testar/,
   /\bnot (?:yet )?(?:been )?(?:tested|verified)\b/, /\buntested\b/, /(?:^|\b(?:I|we)(?:['’]ve)?\s+(?:\w+\s+)?)(?:couldn['’]t|could not|didn['’]t|did not|haven['’]t|have not|wasn['’]t able to|was not able to)(?: yet| actually| fully)? (?:test|verify|verified|tested|check|checked|confirm|confirmed|run)\b/,
 ].map((x) => x.source).join('|'), 'iu');
-const plainText = (t) => t.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?/, '').replace(/^\[[ x]\]\s*/i, '').replace(/\*\*|__|`/g, '').replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|[.,;:!?]|$)/g, '$1').replace(/^\||\|$/g, '').replace(/\s*\|\s*/g, ', ').replace(/\s+/g, ' ').trim();
+const plainText = (t) => t.replace(/!?\[([^\]\n]{0,300})\]\([^)\n]{0,600}\)/g, '$1').replace(/^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?/, '').replace(/^\[[ x]\]\s*/i, '').replace(/\*\*|__|`/g, '').replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|[.,;:!?]|$)/g, '$1').replace(/^\||\|$/g, '').replace(/\s*\|\s*/g, ', ').replace(/\s+/g, ' ').trim();
 function confessions(text) {
-  const lines = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), out = [], item = (l) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(l);
+  const lines = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '').split('\n').map((l) => l.slice(0, 4000)), out = [], item = (l) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(l);
   const head = (l) => /^\s*(?:#{1,6}\s|\*\*[^*]+\*\*\s*$)/.test(l), admits = (raw) => !/\?\W*$/.test(raw) && UNPROVEN.test(raw.replace(/`[^`]*`|"[^"]*"|“[^”]*”|«[^»]*»/g, ' '));
   for (let i = 0; i < lines.length; i++) {
     // um título que o diga vale como cabeçalho de lista, mesmo sem dois pontos
@@ -221,13 +225,13 @@ const CONFESSIONS_MAX = 30;
 // o que uma ferramenta à espera do utilizador quer saber
 const askOf = (name, input) => (name === 'AskUserQuestion' ? clip(input.questions?.[0]?.question, 300) : name === 'ExitPlanMode' ? 'Aprovas este plano?' : '');
 
-const FILE_NAME = /[\w-]+(?:\.[\w-]+)*\.(?:[cm]?[jt]sx?|py|css|s[ac]ss|html?|json|md|ya?ml|toml|sql|sh|ps1|bat|java|kt|go|rs|c|h|cpp|cs|rb|php|dart|gd|tex|vue|svelte|astro|ipynb|xml|csv|txt)\b(?![\w(])/gi;
+const FILE_NAME = /[\w-]{1,80}(?:\.[\w-]{1,80}){0,6}\.(?:[cm]?[jt]sx?|py|css|s[ac]ss|html?|json|md|ya?ml|toml|sql|sh|ps1|bat|java|kt|go|rs|c|h|cpp|cs|rb|php|dart|gd|tex|vue|svelte|astro|ipynb|xml|csv|txt)\b(?![\w(])/gi;
 async function parseSession(file) {
   const info = {
     sessionId: path.basename(file, '.jsonl'), cwd: '', branch: '', title: '',
     firstPrompt: '', lastPrompt: '', prompts: [], // prompts: { ts, text } para a pesquisa do arquivo
     lastTs: 0, firstTs: 0, tasks: null, messages: 0,
-    actions: [], files: {}, touches: [], tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    actions: [], files: Object.create(null), touches: [], tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     days: {}, slots: new Set(), errors: [],
     merges: [],              // `gh pr merge` que correram bem: { number, ts }
     prs: [], closedPrs: [],  // `gh pr create` que correram bem: { repo, number, title, ts }; e os números fechados sem fundir
@@ -244,7 +248,7 @@ async function parseSession(file) {
     lastText: '',            // última resposta do assistente (só para lhe tirar a pergunta final)
     mode: '',                // modo de permissões da sessão (auto, default, …)
     pending: [], lastError: null, completions: [], lastKind: '', lastStop: '',
-    diag: { types: {}, tools: {}, resultKeys: {} },
+    diag: { types: Object.create(null), tools: Object.create(null), resultKeys: Object.create(null) },
   };
   const tasks = new Map(); let counter = 0; let usedTaskTools = false; let todoList = null;
   const pendingCreates = new Map(); // tool_use_id -> tarefa
@@ -261,12 +265,12 @@ async function parseSession(file) {
     if (p.key === info.errorKey || info.sinceError >= ERROR_PASSED) info.lastError = null;
   };
   // o que aconteceu em cada dia (para o jornal)
-  const day = (ts) => (info.days[dayKey(ts)] ||= { files: {}, tokens: { input: 0, output: 0, cacheRead: 0 } });
+  const day = (ts) => (info.days[dayKey(ts)] ||= { files: Object.create(null), tokens: { input: 0, output: 0, cacheRead: 0 } });
   const complete = (title, ts) => info.completions.push({ title: clip(title, 120), ts });
 
   const setTodos = (todos, ts) => {
     const prev = new Map((todoList || []).map((t) => [t.title, t.status]));
-    todoList = todos.map((td, i) => ({
+    todoList = todos.filter(Boolean).map((td, i) => ({
       id: String(td.id || i + 1), title: td.content || td.subject || td.title || '', activeForm: td.activeForm || '',
       status: td.status || 'pending',
     }));
@@ -285,7 +289,7 @@ async function parseSession(file) {
   const applyPlan = (input, ts) => {
     if (Array.isArray(input.items)) {
       const prev = new Map((todoList || []).map((t) => [t.title, t.status]));
-      todoList = input.items.map((it, i) => ({ id: String(i + 1), title: String(it.content || ''), activeForm: '', status: it.status || 'pending' }));
+      todoList = input.items.filter(Boolean).map((it, i) => ({ id: String(i + 1), title: String(it.content || ''), activeForm: '', status: it.status || 'pending' }));
       for (const t of todoList) if (t.status === 'completed' && prev.has(t.title) && prev.get(t.title) !== 'completed') complete(t.title, ts);
     }
     if (!todoList) return;
@@ -313,11 +317,14 @@ async function parseSession(file) {
   for await (const line of rl) {
     if (!line || line.length > 5_000_000) continue;
     let o; try { o = JSON.parse(line); } catch { continue; }
+    if (!o || typeof o !== 'object') continue; // uma linha estranha não pode deitar abaixo a leitura de tudo o resto
+    if (Array.isArray(o.message?.content)) o.message.content = o.message.content.filter((c) => c && typeof c === 'object');
+    if (typeof o.gitBranch !== 'string') o.gitBranch = '';
     info.diag.types[o.type || '?'] = (info.diag.types[o.type || '?'] || 0) + 1;
-    if (o.cwd && !info.cwd) info.cwd = o.cwd;
+    if (typeof o.cwd === 'string' && !info.cwd) info.cwd = o.cwd;
     if (o.gitBranch) info.branch = o.gitBranch;
     if (o.gitBranch && o.timestamp) { const at = Date.parse(o.timestamp) || 0, b = info.branches.at(-1); if (b?.name === o.gitBranch) b.last = at; else info.branches.push({ name: o.gitBranch, ts: at, last: at }); } // last: última linha escrita nesse ramo
-    if (o.sessionId) info.sessionId = o.sessionId;
+    if (typeof o.sessionId === 'string' && /^[\w-]+$/.test(o.sessionId)) info.sessionId = o.sessionId;
     if (o.permissionMode) info.mode = o.permissionMode;
     if (o.type === 'call-started' && o.toolUseId) { started.add(o.toolUseId); const p = pending.get(o.toolUseId); if (p) { p.started = true; p.startedAt = Date.parse(o.timestamp) || 0; } }
     let ts = 0;
@@ -330,9 +337,9 @@ async function parseSession(file) {
       if (m.trigger === 'auto' && m.preTokens > 0) info.compacts.push({ model: info.model, tokens: m.preTokens });
       info.context = Number(m.postTokens) || 0;
     }
-    if (o.type === 'summary' && o.summary) info.title = o.summary;
+    if (o.type === 'summary' && o.summary) info.title = clip(o.summary, 200);
     if ((o.type === 'custom-title' || o.type === 'ai-title' || o.type === 'title') && (o.title || o.customTitle || o.aiTitle))
-      info.title = o.title || o.customTitle || o.aiTitle;
+      info.title = clip(o.title || o.customTitle || o.aiTitle, 200);
 
     // resultados estruturados que o Claude Code guarda ao lado das mensagens
     const tur = o.toolUseResult;
@@ -361,7 +368,7 @@ async function parseSession(file) {
     if (o.type === 'user' && msg.role === 'user' && !o.isMeta) {
       const t = textOf(msg.content);
       if (t) info.lastText = '';
-      if (isRealPrompt(t)) { endPlanTurn(ts); forgetErrors(); info.messages++; info.prompts.push({ ts, text: String(t).replace(/\s+/g, ' ').trim().slice(0, 600) }); if (!info.firstPrompt) info.firstPrompt = t; info.lastPrompt = t; info.lastKind = 'prompt'; }
+      if (isRealPrompt(t)) { endPlanTurn(ts); forgetErrors(); info.messages++; info.prompts.push({ ts, text: clip(t, 600) }); if (!info.firstPrompt) info.firstPrompt = t; info.lastPrompt = t; info.lastKind = 'prompt'; }
       else if (/^\s*\[Request interrupted/.test(t)) info.lastKind = 'stop'; // parado pelo utilizador: ninguém está à espera
       if (Array.isArray(msg.content)) for (const c of msg.content) {
         if (c.type !== 'tool_result') continue;
@@ -399,7 +406,7 @@ async function parseSession(file) {
     if (o.type === 'assistant') {
       if (msg.usage && !seenMsg.has(msg.id || o.uuid)) {
         seenMsg.add(msg.id || o.uuid);
-        const u = msg.usage, size = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+        const u = Object.fromEntries(Object.entries(msg.usage).filter(([, n]) => Number.isFinite(n))), size = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
         if (size && !o.isSidechain) { info.context = size; info.model = msg.model || ''; }
         info.tokens.input += u.input_tokens || 0; info.tokens.output += u.output_tokens || 0;
         info.tokens.cacheRead += u.cache_read_input_tokens || 0; info.tokens.cacheWrite += u.cache_creation_input_tokens || 0;
@@ -585,14 +592,17 @@ function resumedAt(s) {
 // Commits acabados de fazer, lidos do registo que o próprio Git mantém (.git/logs/HEAD). Só leitura: nunca se corre o git.
 // Do registo só saem a mensagem cortada, a hora e o início do hash; o nome e o email ficam por ler.
 const COMMIT_SHOW = 15 * 60_000, REFLOG_TAIL = 16 * 1024;
+// o repositório pode ter sido feito por outra pessoa: ficheiros pequenos, objetos com limite e nada fora deste computador
+const GIT_MAX = 1 << 20;
+const readSmall = async (f, enc = 'utf8') => { if ((await fsp.stat(f)).size > GIT_MAX) throw new Error('ficheiro demasiado grande'); return fsp.readFile(f, enc); };
 async function gitDirOf(cwd) {
-  if (!path.isAbsolute(cwd)) return '';
+  if (!isLocal(cwd)) return '';
   for (let dir = cwd; ; dir = path.dirname(dir)) {
     const git = path.join(dir, '.git');
     try {
       if ((await fsp.stat(git)).isDirectory()) return git;
-      const m = /^gitdir:\s*(.+)$/m.exec(await fsp.readFile(git, 'utf8')); // worktree
-      return m ? path.resolve(dir, m[1].trim()) : '';
+      const m = /^gitdir:\s*(.+)$/m.exec(await readSmall(git)), to = m && path.resolve(dir, m[1].trim()); // worktree
+      return to && isLocal(to) ? to : '';
     } catch { if (path.dirname(dir) === dir) return ''; }
   }
 }
@@ -621,7 +631,7 @@ const WALK_MAX = 300, mergeCache = new Map();
 // um commit guardado solto (é como chegam num pull pequeno); null se estiver num pacote
 async function readCommitObject(common, hash) {
   try {
-    const text = zlib.inflateSync(await fsp.readFile(path.join(common, 'objects', hash.slice(0, 2), hash.slice(2)))).toString('utf8'), body = text.slice(text.indexOf('\0') + 1), cut = body.indexOf('\n\n');
+    const text = zlib.inflateSync(await readSmall(path.join(common, 'objects', hash.slice(0, 2), hash.slice(2)), null), { maxOutputLength: GIT_MAX }).toString('utf8'), body = text.slice(text.indexOf('\0') + 1), cut = body.indexOf('\n\n');
     return { ts: Number(/^committer .*> (\d+) /m.exec(body.slice(0, cut))?.[1]) * 1000 || 0, parents: [...body.slice(0, cut).matchAll(/^parent ([0-9a-f]+)$/gm)].map((m) => m[1]), byGitHub: /^committer GitHub </m.test(body.slice(0, cut)), message: body.slice(cut + 2) };
   } catch { return null; }
 }
@@ -639,9 +649,9 @@ async function mergedBetween(common, from, to) {
   mergeCache.set(key, out); return out;
 }
 // a pasta do Git partilhada por todos os worktrees, e o nome do ramo principal do GitHub (ou os dois habituais)
-const commonDirOf = (git) => fsp.readFile(path.join(git, 'commondir'), 'utf8').then((t) => path.resolve(git, t.trim()), () => git);
+const commonDirOf = (git) => readSmall(path.join(git, 'commondir')).then((t) => { const to = path.resolve(git, t.trim()); return isLocal(to) ? to : git; }, () => git);
 async function mainBranches(common) {
-  const head = await fsp.readFile(path.join(common, 'refs', 'remotes', 'origin', 'HEAD'), 'utf8').catch(() => ''), known = /^ref: refs\/remotes\/origin\/([\w./-]+)$/.exec(head.trim())?.[1];
+  const head = await readSmall(path.join(common, 'refs', 'remotes', 'origin', 'HEAD')).catch(() => ''), known = /^ref: refs\/remotes\/origin\/([\w./-]+)$/.exec(head.trim())?.[1];
   return known && !known.includes('..') ? [known] : ['main', 'master'];
 }
 // PRs por fechar: os que o Claude abriu nas sessões recentes, menos os que se sabe que fecharam. Nunca se pergunta ao GitHub:
@@ -650,7 +660,7 @@ const mergedCache = new Map();
 async function mergedNumbers(common, since) {
   const numbers = new Set(); let sure = false;
   for (const branch of await mainBranches(common)) {
-    const tip = (await fsp.readFile(path.join(common, 'refs', 'remotes', 'origin', branch), 'utf8').catch(() => '')).trim(); if (!/^[0-9a-f]{40,64}$/.test(tip)) continue;
+    const tip = (await readSmall(path.join(common, 'refs', 'remotes', 'origin', branch)).catch(() => '')).trim(); if (!/^[0-9a-f]{40,64}$/.test(tip)) continue;
     const key = `${tip}:${since}`; let got = mergedCache.get(key);
     if (!got) {
       got = { numbers: [], sure: false };
@@ -691,7 +701,7 @@ const BRANCH_MS = 30 * 60_000;
 async function branchMoved(cwd, list, open, now) {
   const near = list.filter((s) => now - s.lastTs < 2 * BRANCH_MS); if (near.length < 2 || !near.some((s) => s.switches.length)) return null;
   const git = await gitDirOf(cwd); if (!git) return null;
-  const head = /^ref: refs\/heads\/(.+)$/.exec((await fsp.readFile(path.join(git, 'HEAD'), 'utf8').catch(() => '')).trim())?.[1];
+  const head = /^ref: refs\/heads\/(.+)$/.exec((await readSmall(path.join(git, 'HEAD')).catch(() => '')).trim())?.[1];
   const moves = (await readReflog(path.join(git, 'logs', 'HEAD'), BRANCH_MS)).flatMap((l) => { const m = /^checkout: moving from (\S+) to (\S+)$/.exec(l.what); return m ? [{ from: m[1], to: m[2], ts: l.ts }] : []; });
   const did = (s, ts) => s.switches.some((w) => ts >= w.from - 2000 && ts <= w.to + 2000);
   for (const m of moves.reverse()) {
@@ -719,11 +729,11 @@ async function readMerges(projects, sessions) {
   return [...out.values()].sort((a, b) => a.ts - b.ts);
 }
 // número do PR que um comando funde; "" se não for uma fusão certa neste repositório
-const MERGE_CMD = /(?:^|[;&|({\n])\s*gh pr merge((?:\s+--?[\w-]+)*)\s+#?(\d+)\b([^;&|\n]*)/;
+const MERGE_CMD = /(?:^|[;&|({\n])[^\S\n]*gh pr merge((?:\s+-[\w-]+)*)\s+#?(\d+)\b([^;&|\n]*)/;
 const mergeOf = (name, input) => { const m = COMMAND_TOOLS.has(name) && MERGE_CMD.exec(String(input.command || '')); return m && !/--(?:auto|disable-auto|repo|help)\b|\s-R\b/.test(m[1] + m[3]) ? +m[2] : 0; };
 
 // abrir ou fechar um PR: { title } ou { close: número }; null se for noutra coisa
-const PR_CMD = /(?:^|[;&|({\n])\s*gh pr (create|close)\b([^\n]*)/, SWITCH_CMD = /(?:^|[;&|({\n])\s*(?:git\s+(?:-\S+\s+)*(?:switch|checkout)|gh pr checkout)\b/;
+const PR_CMD = /(?:^|[;&|({\n])[^\S\n]*gh pr (create|close)\b([^\n]*)/, SWITCH_CMD = /(?:^|[;&|({\n])[^\S\n]*(?:git\s+(?:-\S+\s+)*(?:switch|checkout)|gh pr checkout)\b/;
 function prOf(name, input) {
   const cmd = String(input.command || ''), m = COMMAND_TOOLS.has(name) && PR_CMD.exec(cmd); if (!m) return null;
   if (m[1] === 'close') { const n = /\s#?(\d+)\b/.exec(m[2]); return n ? { close: +n[1] } : null; }
@@ -733,14 +743,14 @@ function prOf(name, input) {
 
 // sessões guardadas, a partir de `cutoff` (0 = todas); as já lidas vêm da cache
 async function readSessions(root, cutoff) {
-  const projDir = path.join(root, 'projects'), sessions = [];
+  const projDir = path.join(root, 'projects'), sessions = [], present = new Set();
   for (const d of await fsp.readdir(projDir, { withFileTypes: true })) {
     if (!d.isDirectory()) continue;
     const dir = path.join(projDir, d.name);
     let files = [];
     try { files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
     for (const f of files) {
-      const file = path.join(dir, f);
+      const file = path.join(dir, f); present.add(file);
       let st; try { st = await fsp.stat(file); } catch { continue; }
       if (st.mtimeMs < cutoff) continue;
       const key = `${st.mtimeMs}:${st.size}`;
@@ -756,6 +766,7 @@ async function readSessions(root, cutoff) {
       if (info.messages || info.tasks || info.actions.length) sessions.push(info);
     }
   }
+  for (const f of sessionCache.keys()) if (!present.has(f)) sessionCache.delete(f); // sessões apagadas não ficam em memória
   return sessions;
 }
 async function scanClaudeCode() {
@@ -779,7 +790,7 @@ async function scanClaudeCode() {
     const latest = list[0];
     const withTasks = list.find((s) => s.tasks && s.tasks.length);
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    const files = {};
+    const files = Object.create(null);
     let busy = list.some((s) => open.get(s.sessionId)?.status === 'busy');
     const background = [], agents = []; let attention = ''; let attentionSince = 0; let asking = ''; let activeMs = 0; let prompts = 0; const commands = [];
     for (const s of list) {
@@ -818,7 +829,7 @@ async function scanClaudeCode() {
       branch: latest.branch, sessions: list.length,
       lastActivity: latest.lastTs, lastPrompt: clip(latest.lastPrompt),
       sessionTitle: latest.title || clip(latest.firstPrompt, 90),
-      tasks: (withTasks ? withTasks.tasks : []).map((t) => ({ ...t, title: clip(t.title, 160), activeForm: clip(t.activeForm, 120) })),
+      tasks: (withTasks ? withTasks.tasks : []).map((t) => ({ ...t, status: VALID_STATUS.has(t.status) ? t.status : 'pending', title: clip(t.title, 160), activeForm: clip(t.activeForm, 120) })),
       tasksFromSession: withTasks ? (withTasks.title || clip(withTasks.firstPrompt, 80)) : '',
       lastAction: actions[0] || null, actions, screens: screensOf(latest),
       topFiles: Object.entries(files).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([f, n]) => ({ file: f, edits: n })),
@@ -912,7 +923,7 @@ function normalizeChatProject(input) {
     notes: (Array.isArray(input.notes || input.notas) ? (input.notes || input.notas) : []).slice(0, 12).map((n) => clip(n, 240)),
     links: (Array.isArray(input.links) ? input.links : []).slice(0, 8).filter((l) => l && /^https?:\/\//.test(l.url || l)).map((l) => ({ label: clip(l.label || l.url || l, 60), url: String(l.url || l).slice(0, 500) })),
     deadline: clip(input.deadline || input.prazo, 40),
-    chatUrl: /^https:\/\/claude\.ai\//.test(input.chatUrl || '') ? input.chatUrl : '',
+    chatUrl: typeof input.chatUrl === 'string' && /^https:\/\/claude\.ai\//.test(input.chatUrl) ? input.chatUrl.slice(0, 500) : '',
     tasks,
     lastActivity: Date.parse(input.updatedAt || '') || Date.now(),
     importedAt: Date.now(),
@@ -933,8 +944,10 @@ function importChatProject(input) {
 }
 
 // um projeto ou uma lista: ou entram todos, ou nenhum
+const IMPORT_MAX = 200, IMPORT_BYTES = 1_000_000;
 function importAll(json) {
   const list = Array.isArray(json) ? json : [json];
+  if (list.length > IMPORT_MAX) throw new Error(`São projetos a mais de uma vez (o máximo é ${IMPORT_MAX})`);
   list.forEach(normalizeChatProject);
   return list.map((x) => importChatProject(x).id);
 }
@@ -944,15 +957,17 @@ async function processInbox() {
   let files = [];
   try { files = (await fsp.readdir(INBOX)).filter((f) => f.toLowerCase().endsWith('.json')); } catch { return results; }
   for (const f of files) {
-    const full = path.join(INBOX, f);
+    const full = path.join(INBOX, f), kept = f.slice(-120); // com um nome muito comprido não se conseguia mover e voltava a entrar sempre
     try {
-      for (const id of importAll(JSON.parse((await fsp.readFile(full, 'utf8')).replace(/^\uFEFF/, '')))) results.push({ file: f, ok: true, id });
+      if ((await fsp.stat(full)).size > IMPORT_BYTES) throw new Error('Ficheiro demasiado grande');
+      let json; try { json = JSON.parse((await fsp.readFile(full, 'utf8')).replace(/^\uFEFF/, '')); } catch { throw new Error('JSON inválido'); } // o erro do JSON.parse cita o ficheiro
+      for (const id of importAll(json)) results.push({ file: f, ok: true, id });
       await fsp.mkdir(PROCESSED, { recursive: true });
-      await fsp.rename(full, path.join(PROCESSED, `${Date.now()}-${f}`));
+      await fsp.rename(full, path.join(PROCESSED, `${Date.now()}-${kept}`));
     } catch (e) {
       results.push({ file: f, ok: false, error: e.message });
       await fsp.mkdir(PROCESSED, { recursive: true });
-      await fsp.rename(full, path.join(PROCESSED, `ERRO-${Date.now()}-${f}`)).catch(() => {});
+      await fsp.rename(full, path.join(PROCESSED, `ERRO-${Date.now()}-${kept}`)).catch(() => {});
     }
   }
   return results;
@@ -1013,7 +1028,7 @@ function sanitizeWorker(w = {}) {
   if (WORKER_MODELS.includes(w.model)) out.model = w.model;
   if (ACCESSORIES.includes(w.accessory)) out.accessory = w.accessory;
   if (DECOR.includes(w.decor)) out.decor = w.decor;
-  for (const k of ['skin', 'hair', 'shirt', 'pants', 'tint', 'accent']) if (HEX.test(w[k] || '')) out[k] = w[k];
+  for (const k of ['skin', 'hair', 'shirt', 'pants', 'tint', 'accent']) if (typeof w[k] === 'string' && HEX.test(w[k])) out[k] = w[k];
   if (typeof w.tintAmount === 'number') out.tintAmount = Math.max(0, Math.min(1, w.tintAmount));
   return out;
 }
@@ -1305,9 +1320,11 @@ async function sync() {
 // Só sai um excerto cortado de cada pedido.
 const plain = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const ARCHIVE_MAX = 60;
+let archive = null; // ler tudo demora: pedidos ao mesmo tempo esperam pela mesma leitura
+const readArchive = () => (archive ||= readSessions(claudeDir(), 0).finally(() => { archive = null; }));
 async function searchArchive(q) {
   const hidden = new Set(Object.entries(data.projectsMeta).filter(([, m]) => m.hidden).map(([id]) => id)), words = plain(q).split(/\s+/).filter(Boolean).slice(0, 8);
-  const list = data.settings.demo ? demoArchive() : (await readSessions(claudeDir(), 0)).filter((s) => s.prompts.length).map((s) => {
+  const list = data.settings.demo ? demoArchive() : (await readArchive()).filter((s) => s.prompts.length).map((s) => {
     const cwd = s.cwd || s.folder, id = 'cc-' + shortHash(cwd);
     return { id: s.fileId, projectId: id, project: data.projectsMeta[id]?.displayName || baseName(cwd) || cwd, path: s.cwd, title: s.title || s.firstPrompt, start: s.firstTs, end: s.lastTs, prompts: s.prompts, files: s.files, mentions: s.mentions };
   });
@@ -1362,12 +1379,15 @@ async function diagnostics() {
 }
 
 const clients = new Set();
-function bump(force) {
+function bump(force) { try { publish(force); } catch (e) { console.error(`  Não consegui preparar o estado: ${e.message}`); } } // corre em temporizadores: um erro aqui não pode fechar o servidor
+// uma página parada que não lê acumulava estados em memória sem fim
+function push(text) { for (const res of clients) if (res.writableLength > 8_000_000) { clients.delete(res); res.destroy(); } else res.write(text); }
+function publish(force) {
   const st = buildState();
   const h = shortHash(JSON.stringify({ p: st.projects.map((p) => [p.id, p.status, p.lastActivity, p.tasks, p.worker, p.displayName, p.hidden, p.attention, p.subagents, p.zone, p.seat, p.deadline, p.lastError, p.clash, p.asking, p.questions, p.memory?.pct, p.checks, p.agents, p.resumed, p.activity, p.short, p.keep, p.archived, p.commands, p.stale, p.importedAt, p.stuck, p.attentionSince, p.confessions, p.note, p.background, p.branchMoved, p.screen && [p.screen.id, p.screen.state]]), o: st.prs.map((x) => x.id), q: st.guard, r: st.stats, n: st.energy, a: st.archive, m: st.marathon, g: [...st.commits, ...st.merges].map((c) => c.id), t: st.today, j: st.journal, s: st.settings, e: st.sync.error }));
   if (h !== lastHash || force) { lastHash = h; rev++; }
   const payload = `event: state\ndata: ${JSON.stringify({ ...st, rev })}\n\n`;
-  for (const res of clients) res.write(payload);
+  push(payload);
 }
 
 // --------------------------------------------------------------- HTTP
@@ -1379,8 +1399,9 @@ const MIME = {
 };
 
 function send(res, code, body, type = 'application/json') {
+  const out = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body); // antes do cabeçalho: se falhar, ainda se pode responder com o erro
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
-  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+  res.end(out);
 }
 function readBody(req, limit = 1_000_000) {
   return new Promise((resolve, reject) => {
@@ -1391,14 +1412,32 @@ function readBody(req, limit = 1_000_000) {
   });
 }
 
+// Nomes por que o escritório responde: os deste computador e, com HOST definido, esse nome ou (se for “todas as redes”) um endereço IP.
+// Nunca um domínio qualquer: um site podia apontar o seu para aqui e ler as conversas.
+const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/i, ANY = /^(0\.0\.0\.0|::)$/, IP = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])$/i;
+function knownHost(header) {
+  const name = String(header || '').replace(/:\d+$/, '').toLowerCase();
+  return LOOPBACK.test(name) || (ANY.test(HOST) ? IP.test(name) : name === HOST.toLowerCase() || name === `[${HOST.toLowerCase()}]`);
+}
+// A página só corre os seus ficheiros e só fala com este servidor: se algum texto conseguisse passar por HTML, não corria nem mandava nada para fora.
+// O importmap é o único script escrito no HTML, por isso vai pela impressão digital. wasm e blob: modelos 3D e cena 3DGS.
+function pagePolicy(html) {
+  const map = /<script type="importmap">([\s\S]*?)<\/script>/.exec(html.replace(/\r\n/g, '\n'))?.[1] || '';
+  return `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-${crypto.createHash('sha256').update(map).digest('base64')}'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
+}
+
 const server = http.createServer(async (req, res) => {
+  // nenhum outro site pode mostrar esta página numa moldura (cliques enganados) nem carregar os seus ficheiros
+  for (const [k, v] of [['X-Content-Type-Options', 'nosniff'], ['X-Frame-Options', 'DENY'], ['Referrer-Policy', 'no-referrer'], ['Cross-Origin-Resource-Policy', 'same-origin']]) res.setHeader(k, v);
   let url; try { url = new URL(req.url, 'http://localhost'); } catch { return send(res, 400, { error: 'Endereço inválido' }); } // ex.: "//"
   const p = url.pathname;
   // Só aceita pedidos deste computador e da própria página (evita que outros sites mexam nos dados).
   // O Host tem de ser local, senão um site podia apontar o seu domínio para 127.0.0.1 e ler as conversas.
-  if (!process.env.HOST && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host || '')) return send(res, 403, { error: 'Endereço não permitido' });
+  if (!knownHost(req.headers.host)) return send(res, 403, { error: 'Endereço não permitido' });
   if (req.method !== 'GET' && req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)
     return send(res, 403, { error: 'Origem não permitida' });
+  // um site não consegue ler a resposta de um GET, mas podia pedir pesquisas pesadas sem parar
+  if (p.startsWith('/api/') && /^(?:cross|same)-site$/.test(req.headers['sec-fetch-site'] || '')) return send(res, 403, { error: 'Origem não permitida' });
   try {
     if (p === '/api/state' && req.method === 'GET') return send(res, 200, { ...buildState(), rev });
     if (p === '/api/conversas' && req.method === 'GET') return send(res, 200, await searchArchive((url.searchParams.get('q') || '').slice(0, 200)));
@@ -1447,7 +1486,7 @@ const server = http.createServer(async (req, res) => {
         if ('keep' in body) cur.keep = !!body.keep;
         if ('displayName' in body) cur.displayName = clip(body.displayName, 80);
         if ('zone' in body) { cur.zone = clip(body.zone, 40); delete cur.seat; }
-        if ('deadline' in body) cur.deadline = /^\d{4}-\d{2}-\d{2}$/.test(body.deadline || '') ? body.deadline : '';
+        if ('deadline' in body) cur.deadline = typeof body.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.deadline) ? body.deadline : '';
         if (typeof body.note === 'string') cur.note = body.note.trim().slice(0, 500);
         data.projectsMeta[id] = cur;
         if (data.chatProjects[id] && Array.isArray(body.tasks)) {
@@ -1468,10 +1507,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/settings' && req.method === 'PUT') {
       const b = await readBody(req); const s = data.settings;
+      if (typeof b.claudeDir === 'string' && b.claudeDir.trim() && !isLocal(b.claudeDir.trim())) throw new Error('A pasta do Claude Code tem de ser um caminho completo neste computador');
+      const scene = typeof b.sceneFile === 'string' ? b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '') : '';
+      if (scene && !/^scenes\/[\p{L}\w ()-][\p{L}\w .()-]{0,180}\.(?:spz|ply|splat|ksplat)$/iu.test(scene)) throw new Error('A cena tem de ser um ficheiro .spz, .ply, .splat ou .ksplat em scenes/');
       if (Number.isFinite(b.activeDays)) s.activeDays = Math.max(1, Math.min(365, Math.round(b.activeDays)));
       if (Number.isFinite(b.syncIntervalSec)) s.syncIntervalSec = Math.max(5, Math.min(3600, Math.round(b.syncIntervalSec)));
       if (typeof b.claudeDir === 'string') s.claudeDir = b.claudeDir.trim().slice(0, 500);
-      if (typeof b.sceneFile === 'string') s.sceneFile = b.sceneFile.trim().replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 200);
+      if (typeof b.sceneFile === 'string') s.sceneFile = scene;
       for (const k of ['showLabels', 'hideLowPoly', 'sceneFlip', 'demo', 'dayNight', 'pet', 'world', 'breaks']) if (typeof b[k] === 'boolean') s[k] = b[k];
       if (SEASONS.includes(b.season)) s.season = b.season;
       if (Number.isFinite(b.staleDays)) s.staleDays = Math.max(0, Math.min(365, Math.round(b.staleDays)));
@@ -1491,10 +1533,12 @@ const server = http.createServer(async (req, res) => {
     if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'Proibido', 'text/plain');
     const st = await fsp.stat(file).catch(() => null);
     if (!st || !st.isFile()) return send(res, 404, 'Não encontrado', 'text/plain');
+    if (/\.html$/i.test(file)) res.setHeader('Content-Security-Policy', pagePolicy(await fsp.readFile(file, 'utf8')));
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
     if (req.method === 'HEAD') return res.end();
     pipeline(fs.createReadStream(file), res, () => {}); // se a leitura falhar ou o browser desistir, fecha só este pedido
   } catch (e) {
+    if (res.headersSent) return res.destroy();
     send(res, 400, { error: e.message });
   }
 });
@@ -1522,11 +1566,12 @@ function watchClaude() {
 // mantém o estado "ao vivo" correto mesmo sem novas sincronizações
 setInterval(() => bump(), 15_000);
 // keep-alive para o SSE
-setInterval(() => { for (const r of clients) r.write(': ping\n\n'); }, 25_000);
+setInterval(() => { push(': ping\n\n'); }, 25_000);
 
 loadData();
 server.listen(PORT, HOST, async () => {
   console.log(`\n  Escritório Claude a correr em  http://localhost:${PORT}\n`);
+  if (!LOOPBACK.test(HOST)) console.log('  ATENÇÃO: com HOST definido, qualquer aparelho da tua rede pode ler as conversas e mexer no escritório (não há senha).\n');
   console.log(`  A ler sessões do Claude Code em ${claudeDir()}`);
   console.log(`  Pasta para projetos de chats: ${INBOX}\n`);
   await sync();

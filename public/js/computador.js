@@ -15,7 +15,7 @@ export function createComputador({ get, onSelect }) {
     const first = k === '$' && !i;
     if (k === '@') return `<div class="sep">${esc(s)}</div>`;
     const cls = { '+': 'mais', '-': 'menos', $: 'cmd', o: 'out', e: 'err' }[k] || '';
-    return `<div class="${cls}"><b>${n || ''}</b><span aria-hidden="true">${k === '+' ? '+' : k === '-' ? '−' : first ? '$' : ''}</span><code>${'oe'.includes(k) ? esc(s) : code(s)}</code></div>`;
+    return `<div class="${cls}"><b>${esc(n || '')}</b><span aria-hidden="true">${k === '+' ? '+' : k === '-' ? '−' : first ? '$' : ''}</span><code>${'oe'.includes(k) ? esc(s) : code(s)}</code></div>`;
   };
   const render = () => {
     const p = get(id); $('#pc-title').textContent = p ? `Computador de ${p.displayName}` : 'Computador';

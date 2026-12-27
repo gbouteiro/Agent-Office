@@ -11,6 +11,11 @@ public/scenes/*.splat
 public/scenes/*.ksplat
 # outros
 *.zip
+.claude/
+.env*
+*.log
+*.pem
+*.key
 node_modules/
 .DS_Store
 Thumbs.db

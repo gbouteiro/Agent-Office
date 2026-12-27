@@ -806,7 +806,7 @@ function renderTasks(p) {
   } else {
     const ts = [...p.tasks].sort((a, b) => order[a.status] - order[b.status]);
     html += (p.tasksFromSession ? `<p class="hint" style="margin-bottom:8px">Da sessão: ${esc(p.tasksFromSession)}</p>` : '')
-      + `<ul class="tasks ${editable ? 'editable' : ''}">${ts.map((t) => `<li class="${t.status}" data-tid="${esc(t.id)}"><span class="ck"></span><${editable ? `button type="button" aria-label="${esc(t.title)}, ${TASK_LABELS[t.status]}"` : 'span'} class="t">${esc(t.title)}${t.status === 'in_progress' && t.activeForm ? `<span class="af">${esc(t.activeForm)}</span>` : ''}</${editable ? 'button' : 'span'}></li>`).join('')}</ul>`
+      + `<ul class="tasks ${editable ? 'editable' : ''}">${ts.map((t) => `<li class="${esc(t.status)}" data-tid="${esc(t.id)}"><span class="ck"></span><${editable ? `button type="button" aria-label="${esc(t.title)}, ${TASK_LABELS[t.status]}"` : 'span'} class="t">${esc(t.title)}${t.status === 'in_progress' && t.activeForm ? `<span class="af">${esc(t.activeForm)}</span>` : ''}</${editable ? 'button' : 'span'}></li>`).join('')}</ul>`
       + (editable ? '<p class="hint" style="margin-top:10px">Clica numa tarefa para mudar o estado (por fazer → em curso → feita).</p>' : '');
   }
   if (p.actions?.length) {
