@@ -21,7 +21,7 @@ Website **local** que mostra um escritório 3D low-poly. Cada projeto em que o C
 ## Como correr
 
 - Windows: `iniciar.bat` (abre o browser em http://localhost:4321). Ou `node server.js`.
-- Variáveis: `PORT`, `HOST` (abre o escritório à rede de casa **sem senha**: quem lá estiver lê as conversas), `CLAUDE_CONFIG_DIR` (para apontar para outra pasta do Claude Code).
+- Variáveis: `PORT`, `HOST` (com `0.0.0.0`, abre o escritório à rede de casa; os outros aparelhos entram com o código que aparece na janela do servidor), `CLAUDE_CONFIG_DIR` (para apontar para outra pasta do Claude Code).
 - **Mudanças em `server.js` exigem reiniciar o servidor**; mudanças em `public/` só precisam de F5.
 - Diagnóstico do formato das sessões (sem conteúdo das conversas): http://localhost:4321/api/diagnostico
 
@@ -128,7 +128,8 @@ public/
   - `pagePolicy` (CSP): nada de scripts nem `on…=` escritos no HTML, nem pedidos para fora. Uma biblioteca nova pode precisar de uma exceção aí.
   - Expressões regulares sobre comandos ou respostas: nunca `--?\S+` dentro de `(...)*`, nem repetições sem limite; uma linha maliciosa parava o servidor em cada arranque.
   - Caminhos vindos de sessões ou do Git passam por `isLocal` (um caminho de rede entrega credenciais do Windows) e por `readSmall`.
-  - `mask` não apanha tudo: senhas sem rótulo, com espaços ou com menos de 4 caracteres continuam a ver-se.
+  - `mask` esconde também a linha inteira a seguir a “password:” e as chaves sem rótulo que baralham letras e números (`random`). Uma senha sem rótulo que pareça uma palavra normal continua a ver-se.
+  - Entrada pela rede (`enter`, `signedIn`, `public/entrar.html`): só com `HOST` definido e só para outros aparelhos. O código fica em `accessKey` no `office.json` (apagá-lo gera outro e termina as sessões) e nunca sai na API. A ligação não é cifrada.
 - **Fila da frente** (`public/js/rooms.js`): receção, biblioteca, copa, sala de jogos, ginásio, ao longo de um corredor horizontal à frente do open space (que tem profundidade mínima igual à coluna da direita). Cada sala é construída em coordenadas locais pela classe `Kit` e devolve `{spots, tick(dt,t,occ,near), update(data)}`; `office.tickRooms` calcula a ocupação a partir de `office.actors()` e `office.updateRooms` passa chats, `today`, parados e verificações (ginásio). `frontSpots` (main.js) dá prioridade: reunião > ginásio > arquivo > biblioteca > receção > planeamento > terraço (noite) > jogos > pausas. Lugares com `mode:'act'` tocam uma animação em ciclo (`act = {clip, rest, period, on, sync, phase}`; `sync` usa o relógio para dois jogadores de pingue-pongue ficarem certos). A cozinha passou para a copa; os lugares da copa entram em `loungeSpots`. A receção tem porta para a rua (`isOutside`, `entranceOut/In`); um chat novo nasce lá fora (`w.spawn`).
 - **Planeamento e terraço:** o planeamento (`side:'back'`) fica à direita da coluna da direita; o terraço (`open:true`) estica até ao fim do corredor. `frontSpots` manda para o planeamento quem tem prazo ≤ `PLAN_DAYS` (7) e, à noite, parte das pausas para o terraço.
 - **Prazos:** contam-se sempre com `daysTo` (`prazos.js`), em dias de calendário. Na Agenda a data só grava ao sair do campo.
@@ -198,7 +199,7 @@ public/
 - Desempenho: lotes, luzes por alcance, preparação no arranque e câmara do passeio (2026-12-26, branch `feat/desempenho`).
 - Secretárias realistas e computador com o trabalho verdadeiro (2026-12-27, branch `feat/secretaria`).
 - Auditoria (2026-12-27, branch `fix/auditoria`): servidor que não cai com pedidos ou ficheiros estragados, mais segredos escondidos em `ecra.js`, painel que não apaga o que se está a escrever (`fillTab`), erros ao gravar sempre avisados (`save`), telemóvel deitado.
-- Auditoria de segurança (2026-12-27, branch `fix/seguranca`).
+- Auditoria de segurança (2026-12-27, branches `fix/seguranca` e `fix/seguranca-2`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)

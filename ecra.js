@@ -11,10 +11,25 @@ const Q = String.raw`(?:\\+"[^"\\\n]{4,}|"(?:[^"\\\n]|\\.){4,}"|'(?:[^'\\\n]|\\.
 const NOT_VALUE = String.raw`(?!(?:string|str|number|boolean|bool|any|unknown|undefined|null|none|true|false|required|optional)\b|(?:process\.env|import\.meta|os\.environ|req|request|this|self|props|body|user|config|settings|options)\b[.[?])`;
 const WORDS = String.raw`(?:api[-_]?key|access[-_]?key|account[-_]?key|private[-_]?key|secret(?:[-_]?key)?(?:_base)?|token|passw(?:or)?d|passphrase|pwd|senha|palavra[- ]passe|(?:\b|_)pass)`;
 const UPPER = String.raw`\b[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS(?:WORD|WD)?|PWD|AUTH|CREDENTIALS?)`;
+const PASS = String.raw`(?:password|passwd|passphrase|pwd|senha|palavra[- ]passe)`;
+// fim de linha que é código (tipo, chamada, variável) e não uma senha escrita sem aspas
+const CODE = String.raw`(?!["'\x60•]|\w+\??\s*[,;]\s*$|[\w.$]+\([^\n]*\)[,;]?\s*$|[\w.$]+(?:\[[^\n]*\])?[,;]\s*$|[A-Z]\w*[<\[])`;
 const SECRETS = [
+  // YAML e notas: a linha inteira, porque a senha pode ter espaços e símbolos; e os blocos “password: |”
+  [new RegExp(String.raw`^([ \t+-]*["']?[\w.-]{0,60}${PASS}["']?[ \t]*:[ \t]*[|>][-+\d]?[ \t]*\n)(?:[ \t+-]+[^\n]*(?:\n|$))+`, 'gim'), `$1  ${HIDDEN}\n`],
+  [new RegExp(String.raw`^([ \t+*>-]*["']?[\w.-]{0,60}${PASS}["']?[ \t]*:[ \t]+)${NOT_VALUE}${CODE}(?![|>][-+\d]?[ \t]*$)[^\s{\[][^\n]*`, 'gim'), `$1${HIDDEN}`],
+  [/(\bpin\s*[:=]\s*["']?)\d{4,8}\b/gi, `$1${HIDDEN}`],
+  [/(:\/\/[^\s:/@"'<>]{1,100}:)(?!\d+[/?#])[^\s@"'<>]{1,200}@/g, `$1${HIDDEN}@`],
+  [/(["'\s][\w.-]{1,40}:)[^\s"'|]{1,200}(?=["']?\s{0,5}\|\s{0,5}(?:sudo\s+)?chpasswd)/g, `$1${HIDDEN}`],
+  [/(\bnet1?\s+user\s+(?:"[^"\n]*"|[^\s/]\S*)[ \t]+)(?!\/)(?:"[^"\n]*"|\S+)/gi, `$1${HIDDEN}`],
+  [/(\bopenssl\b[^\n|;&]{0,200}?\s-k\s+)\S+/g, `$1${HIDDEN}`],
+  // chave partida em duas linhas pelo terminal
+  [/\b(?:gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|AKIA|AIza|sk-ant-|sk-proj-)[\w-]{4,}\n[\w-]{6,}/g, HIDDEN],
+  // miolo de uma chave sem o princípio nem o fim
+  [/(?:^[ +-]?(?=[^\n]{0,63}[G-Z])(?=[^\n]{0,63}[g-z])[A-Za-z0-9+/]{64}\n){3,}/gm, HIDDEN + '\n'],
   [/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*-----|$)/g, HIDDEN],
   [/(\bPrivate-Lines: \d+\n)[\s\S]*?(?=\nPrivate-MAC|$)/g, `$1${HIDDEN}`],
-  [/\b(?:sk|pk|rk)[-_](?=[\w-]*\d)[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bgl(?:pat|dt|rt|ptt|cbt|soat|ft|agent)-[\w-]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bxox[abeprs]-[\w-]{10,}|\bxapp-[\w-]{10,}|\bAIza[\w-]{30,}|\bya29\.[\w.-]{20,}|\bGOCSPX-[\w-]{16,}|\bnpm_\w{30,}|\bhf_\w{20,}|\bwhsec_\w{16,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|\b\d{8,10}:AA[\w-]{30,}|\bdo[opr]_v1_\w{20,}|\bpypi-[\w-]{30,}|\bvc[pkira]_\w{20,}|\bsbp_\w{20,}|\bshp(?:at|ca|pa|ss)_\w{16,}|\bAGE-SECRET-KEY-1\w+|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g, HIDDEN],
+  [/\bsk-(?=[A-Za-z]*\d)\w{12,}|\b(?:sk|pk|rk)[-_](?=[\w-]*\d)[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bgl(?:pat|dt|rt|ptt|cbt|soat|ft|agent)-[\w-]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bxox[abeprs]-[\w-]{10,}|\bxapp-[\w-]{10,}|\bAIza[\w-]{30,}|\bya29\.[\w.-]{20,}|\bGOCSPX-[\w-]{16,}|\bnpm_\w{30,}|\bhf_\w{20,}|\bwhsec_\w{16,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|\b\d{8,10}:AA[\w-]{30,}|\bdo[opr]_v1_\w{20,}|\bpypi-[\w-]{30,}|\bvc[pkira]_\w{20,}|\bsbp_\w{20,}|\bshp(?:at|ca|pa|ss)_\w{16,}|\bAGE-SECRET-KEY-1\w+|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g, HIDDEN],
   [/(\bhooks\.slack\.com\/(?:services|workflows)\/|\bdiscord(?:app)?\.com\/api\/webhooks\/\d+\/)[\w/-]+/g, `$1${HIDDEN}`],
   [/\b(Bearer|Basic)\s+(?=[\w.~+/-]*[\d=])[\w.~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
   [/((?<![\w+.-])[a-z][\w+.-]{0,30}:\/\/[^\s:/@]*:)[^\s/]+@/gi, `$1${HIDDEN}@`],
@@ -45,9 +60,16 @@ const home = os.homedir(), HOME = new RegExp([home, home.replace(/\\/g, '/'), ho
   .map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
 const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)|[\x00-\x08\x0b\x0c\x0e-\x1f]/g;
 
+// sem nada que a identifique, uma chave ainda se reconhece por ser comprida e baralhar maiúsculas, minúsculas e números
+function random(w) {
+  let digits = 0, turns = 0, last = '', kinds = new Set();
+  for (const c of w) { const k = c >= '0' && c <= '9' ? 'd' : c >= 'a' && c <= 'z' ? 'a' : c >= 'A' && c <= 'Z' ? 'A' : ''; if (!k) continue; if (k === 'd') digits++; if (last && k !== last) turns++; last = k; kinds.add(k); }
+  return kinds.size === 3 && digits >= 3 && w.split('-').length < 2 + w.length / 12 && turns > w.length * .3;
+}
 function mask(text) {
   let t = String(text ?? '');
   for (const [re, to] of SECRETS) t = t.replace(re, to);
+  t = t.replace(/[\w-]{28,}/g, (w) => (random(w) ? HIDDEN : w));
   if (/-----END [^-\n]*PRIVATE KEY/.test(t)) t = t.replace(ORPHAN, HIDDEN);
   return t.replace(HOME, '~');
 }
@@ -89,9 +111,13 @@ const counts = (hunks) => { let add = 0, del = 0; for (const h of hunks || []) f
 
 // texto que uma ferramenta de browser ou outra recebeu, em pares “campo: valor”
 function plainInput(input) {
+  // o que se escreve num campo pode ser uma senha, e o campo raramente o diz: esconde-se o que tem cara disso (sem espaços, com letras e números)
+  const typed = (v) => (typeof v === 'string' && /^(?=.*\d)(?=.*[A-Za-z])[^\s/\\]{6,64}$/.test(v) && !/^[\w.+-]+@[\w-]+\.[\w.]+$/.test(v) ? HIDDEN : v);
+  const secretName = (o) => ['name', 'key', 'variable', 'field'].some((k) => typeof o[k] === 'string' && /pass|senha|secret|token|key\b|_key|pwd/i.test(o[k]));
+  const field = (o, k, v) => (/pass|senha|secret|token|key$/i.test(k) || (k === 'value' && secretName(o)) ? HIDDEN : k === 'value' || (k === 'text' && (!o.action || o.action === 'type')) ? show(typed(v)) : show(v));
   const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
-  if (Array.isArray(input.actions)) return input.actions.map((a) => { const x = a?.input || a || {}; return `${a?.name || a?.action || 'ação'} ${Object.entries(x).filter(([k]) => !/^(?:tabId|action_summary)$/.test(k)).map(([k, v]) => (/pass|senha|secret|token|key$/i.test(k) ? HIDDEN : show(v))).join(' ')}`; }).join('\n');
-  return Object.entries(input).filter(([k]) => k !== 'tabId').map(([k, v]) => `${k}: ${show(v)}`).join('\n');
+  if (Array.isArray(input.actions)) return input.actions.map((a) => { const x = a?.input || a || {}; return `${a?.name || a?.action || 'ação'} ${Object.entries(x).filter(([k]) => !/^(?:tabId|action_summary)$/.test(k)).map(([k, v]) => field(x, k, v)).join(' ')}`; }).join('\n');
+  return Object.entries(input).filter(([k]) => k !== 'tabId').map(([k, v]) => `${k}: ${k === 'key' && !secretName(input) ? show(v) : k === 'name' || k === 'key' ? show(v) : field(input, k, v)}`).join('\n');
 }
 const nice = (name) => name.replace(/^mcp__(.+?)__/, (_, s) => (/^[0-9a-f-]{30,}$/.test(s) ? '' : s.replace(/_/g, ' ') + ': ')).replace(/_/g, ' ');
 
@@ -118,14 +144,17 @@ function begin(id, name, input, cwd, ts) {
     case 'Grep': case 'Glob': case 'LS': e.kind = 'search'; e.title = cut(mask(input.pattern || input.path)); e.note = shortPath(input.path, cwd) || cut(mask(input.glob)); e.hidden = PRIVATE_FILE.test(String(input.path || '')) || PRIVATE_FILE.test(String(input.glob || '')); break;
     case 'WebSearch': case 'WebFetch': e.kind = 'web'; e.title = cut(mask(input.query || input.url)); e.note = cut(mask(input.prompt)); break;
     case 'Task': case 'Agent': e.kind = 'agent'; e.title = cut(mask(input.description)); e.lines = head('t', input.prompt); break;
-    default: e.title = cut(mask(nice(name))); e.lines = head('$', plainInput(input)).slice(0, 14);
+    default: {
+      e.title = cut(mask(nice(name)));
+      if (Object.values(input).flat().some((v) => typeof v === 'string' && v.length < 1000 && PRIVATE_FILE.test(v))) hide(); else e.lines = head('$', plainInput(input)).slice(0, 14);
+    }
   }
   return e;
 }
 
 // a mesma ferramenta, já com a resposta
 function finish(e, result, text, isError) {
-  const found = (t) => String(t ?? '').replace(/^((?:[A-Za-z]:)?[^\n:]+):(\d+:)?.*$/gm, (l, f, n) => (PRIVATE_FILE.test(f) ? `${f}:${n || ''}${HIDDEN}` : l));
+  const found = (t) => String(t ?? '').replace(/^diff --git ([^\n]*)\n(?:(?!diff --git )[^\n]*(?:\n|$))*/gm, (d, f) => (PRIVATE_FILE.test(f) ? `diff --git ${f}\n${HIDDEN}\n` : d)).replace(/^((?:[A-Za-z]:)?[^\n:]+):(\d+:)?.*$/gm, (l, f, n) => (PRIVATE_FILE.test(f) ? `${f}:${n || ''}${HIDDEN}` : l));
   const r = result && typeof result === 'object' && !Array.isArray(result) ? result : {};
   e.state = isError ? 'error' : 'ok';
   if (e.kind === 'agent') { if (isError) e.lines.push(...tail('e', text)); else if (r.isAsync) e.state = ''; return; }
