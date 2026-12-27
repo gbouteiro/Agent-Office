@@ -175,6 +175,15 @@
     <footer><button class="btn" id="guarda-ver" type="button">Ver o castelo</button></footer>
   </dialog>
 
+  <dialog id="dlg-computador" class="dialog wide pc" aria-labelledby="pc-title">
+    <header><h2 id="pc-title">Computador</h2><button class="close" id="pc-close" type="button" aria-label="Fechar">×</button></header>
+    <div class="pc-corpo">
+      <section id="pc-screen" class="tela" tabindex="0" aria-label="Ecrã"></section>
+      <ol id="pc-list" class="pc-list" aria-label="Últimas ações"></ol>
+    </div>
+    <footer><button class="btn primary" id="pc-live" type="button" hidden>Voltar ao que está a fazer</button><button class="btn" id="pc-project" type="button">Abrir o projeto</button></footer>
+  </dialog>
+
   <dialog id="dlg-confissoes" class="dialog wide monu" aria-labelledby="confissoes-title">
     <header><h2 id="confissoes-title">O confessionário</h2><button class="close" id="confissoes-close" type="button" aria-label="Fechar">×</button></header>
     <div id="confissoes-body"></div>

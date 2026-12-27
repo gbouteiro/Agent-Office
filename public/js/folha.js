@@ -14,7 +14,7 @@ function fits(geo) {
 export class Sheet {
   constructor(renderer) { this.renderer = renderer; this.at = new Map(); this.busy = new WeakMap(); this.tex = null; this.key = ''; }
   accepts(o) {
-    const t = o.material.map; if (!t?.isCanvasTexture || !t.flipY || t.version === 0 || t.wrapS !== THREE.ClampToEdgeWrapping || t.wrapT !== THREE.ClampToEdgeWrapping || t.colorSpace !== THREE.SRGBColorSpace) return false;
+    const t = o.material.map; if (!t?.isCanvasTexture || t.userData.alone || !t.flipY || t.version === 0 || t.wrapS !== THREE.ClampToEdgeWrapping || t.wrapT !== THREE.ClampToEdgeWrapping || t.colorSpace !== THREE.SRGBColorSpace) return false;
     return t.repeat.x === 1 && t.repeat.y === 1 && !t.offset.x && !t.offset.y && !t.rotation && t.image.width <= 1280 && t.image.height <= 1024 && !(this.busy.get(t) > performance.now()) && fits(o.geometry);
   }
   // arruma as imagens em prateleiras; devolve true se a folha mudou (as peças têm de ser refeitas)
