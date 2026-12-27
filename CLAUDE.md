@@ -21,7 +21,7 @@ Website **local** que mostra um escritório 3D low-poly. Cada projeto em que o C
 ## Como correr
 
 - Windows: `iniciar.bat` (abre o browser em http://localhost:4321). Ou `node server.js`.
-- Variáveis: `PORT`, `HOST`, `CLAUDE_CONFIG_DIR` (para apontar para outra pasta do Claude Code).
+- Variáveis: `PORT`, `HOST` (abre o escritório à rede de casa **sem senha**: quem lá estiver lê as conversas), `CLAUDE_CONFIG_DIR` (para apontar para outra pasta do Claude Code).
 - **Mudanças em `server.js` exigem reiniciar o servidor**; mudanças em `public/` só precisam de F5.
 - Diagnóstico do formato das sessões (sem conteúdo das conversas): http://localhost:4321/api/diagnostico
 
@@ -122,7 +122,13 @@ public/
 - **Divisões** (`office.buildRooms`): corredor + salas à direita do open space, empilhadas desde a parede do fundo; existem sempre (lugares mínimos: reuniões 2 mesas, servidores 4) e crescem com a ocupação (decisão do Gonçalo a 2026-12-21). `roomsFor` (main.js) decide quem vai para onde; a chave de reconstrução separa zonas e divisões: se só as divisões mudam, os trabalhadores não são teletransportados, vão a pé pelo `office.route` (corredor e portas). Projetos arquivados (`archived`) não têm trabalhador: só existem na cidade, e `select` voa até ao edifício. Em reunião, os estagiários vão para `office.meetingInterns(i)`.
 - **Coluna da direita** (`public/js/salas.js`): arquivo, reuniões e servidores, com o mesmo contrato das outras salas (`RIGHT_ROOMS`, `depth(cap)`). Os ecrãs ficam baixos para não taparem a sala de trás. O arquivo eram os troféus dos concluídos até 2026-12-23; o Gonçalo achou-os iguais à bandeira na cidade.
 - **Arquivo de conversas** (`searchArchive`, `arquivo.js`): lê também as sessões mais antigas do que `activeDays`, só quando se abre. `state.archive` = as recentes, por projeto (gavetas). `p.resumed` (`resumedAt`) = a última sessão recomeçou depois de ≥ 6 h parada. O comando `claude --resume` é só copiado, nunca executado.
-- **`Host` local:** o servidor recusa pedidos cujo `Host` não seja localhost (exceto com `HOST` definido); é o que impede um site de ler as conversas por DNS.
+- **`Host` local:** o servidor recusa pedidos cujo `Host` não seja localhost; com `HOST` definido aceita também esse nome, ou qualquer IP se for `0.0.0.0`, mas nunca um domínio (`knownHost`). É o que impede um site de ler as conversas por DNS.
+- **Segurança** (auditoria de 2026-12-27): o texto das sessões, dos repositórios e dos chats é de desconhecidos.
+  - Todo o texto que sai do servidor passa por `clip`, que chama `mask`. No cliente, tudo o que entra em `innerHTML` passa por `esc`, mesmo o que parece fixo (`status`).
+  - `pagePolicy` (CSP): nada de scripts nem `on…=` escritos no HTML, nem pedidos para fora. Uma biblioteca nova pode precisar de uma exceção aí.
+  - Expressões regulares sobre comandos ou respostas: nunca `--?\S+` dentro de `(...)*`, nem repetições sem limite; uma linha maliciosa parava o servidor em cada arranque.
+  - Caminhos vindos de sessões ou do Git passam por `isLocal` (um caminho de rede entrega credenciais do Windows) e por `readSmall`.
+  - `mask` não apanha tudo: senhas sem rótulo, com espaços ou com menos de 4 caracteres continuam a ver-se.
 - **Fila da frente** (`public/js/rooms.js`): receção, biblioteca, copa, sala de jogos, ginásio, ao longo de um corredor horizontal à frente do open space (que tem profundidade mínima igual à coluna da direita). Cada sala é construída em coordenadas locais pela classe `Kit` e devolve `{spots, tick(dt,t,occ,near), update(data)}`; `office.tickRooms` calcula a ocupação a partir de `office.actors()` e `office.updateRooms` passa chats, `today`, parados e verificações (ginásio). `frontSpots` (main.js) dá prioridade: reunião > ginásio > arquivo > biblioteca > receção > planeamento > terraço (noite) > jogos > pausas. Lugares com `mode:'act'` tocam uma animação em ciclo (`act = {clip, rest, period, on, sync, phase}`; `sync` usa o relógio para dois jogadores de pingue-pongue ficarem certos). A cozinha passou para a copa; os lugares da copa entram em `loungeSpots`. A receção tem porta para a rua (`isOutside`, `entranceOut/In`); um chat novo nasce lá fora (`w.spawn`).
 - **Planeamento e terraço:** o planeamento (`side:'back'`) fica à direita da coluna da direita; o terraço (`open:true`) estica até ao fim do corredor. `frontSpots` manda para o planeamento quem tem prazo ≤ `PLAN_DAYS` (7) e, à noite, parte das pausas para o terraço.
 - **Prazos:** contam-se sempre com `daysTo` (`prazos.js`), em dias de calendário. Na Agenda a data só grava ao sair do campo.
@@ -192,6 +198,7 @@ public/
 - Desempenho: lotes, luzes por alcance, preparação no arranque e câmara do passeio (2026-12-26, branch `feat/desempenho`).
 - Secretárias realistas e computador com o trabalho verdadeiro (2026-12-27, branch `feat/secretaria`).
 - Auditoria (2026-12-27, branch `fix/auditoria`): servidor que não cai com pedidos ou ficheiros estragados, mais segredos escondidos em `ecra.js`, painel que não apaga o que se está a escrever (`fillTab`), erros ao gravar sempre avisados (`save`), telemóvel deitado.
+- Auditoria de segurança (2026-12-27, branch `fix/seguranca`).
 - Modo demonstração, cena 3DGS opcional (Spark), importação de chats (pasta `inbox/`, arrastar `.json`, colar).
 
 ## Novas divisões (suspenso: a 2026-12-23 o Gonçalo pediu para não haver mais salas)

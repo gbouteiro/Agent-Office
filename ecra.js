@@ -5,20 +5,42 @@ const os = require('os');
 const path = require('path');
 
 const MAX = 12, LINES = 60, WIDE = 220; // ações guardadas por sessão, linhas por ação e letras por linha
-const PRIVATE_FILE = /(?:^|[\\/\s"'=])(?:\.env(?!\.example|\.sample)[\w.-]*|\.netrc|\.npmrc|\.pgpass|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.\w+)?|[\w.-]*secrets?\.(?:json|ya?ml|toml|txt)|[\w.-]+\.(?:pem|key|p12|pfx|kdbx))(?=$|[\s"';|&)<>])/i;
+const PRIVATE_FILE = /(?:^|[\\/\s"'=<>:(])(?:\.env(?!\.(?:example|sample|template)(?![\w.-]))[\w.*-]*|(?!process\.env)[\w*-]+\.env|\.en\*|[._]netrc|\.npmrc|\.yarnrc\.yml|\.pypirc|\.pgpass|\.my\.cnf|\.git-credentials|\.htpasswd|\.dev\.vars|\.vault-token|\.(?:bash|zsh)_history|ConsoleHost_history\.txt|\.(?:ssh|aws|kube|docker|gnupg)[\\/][\w.-]+|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)[\w.-]*|\.?credentials(?:\.\w+)?|kubeconfig|(?:passwords?|senhas)\.\w+|client_secret[\w.-]*\.json|service-?account[\w.-]*\.json|[\w.-]*firebase-adminsdk[\w.-]*\.json|(?:local\.)?settings\.local\.json|local\.settings\.json|appsettings[\w.]*\.json|wp-config\.php|[\w.-]*secrets?\.(?:json|ya?ml|toml|txt|env|py|ps1|sh)|[\w.*-]+\.(?:pem|key|p12|pfx|kdbx|jks|keystore|ppk|tfvars|tfstate))(?=$|[\s"';|&)<>:,}])/i;
 const HIDDEN = '•••';
+const Q = String.raw`(?:\\+"[^"\\\n]{4,}|"(?:[^"\\\n]|\\.){4,}"|'(?:[^'\\\n]|\\.){4,}'|` + '`[^`\\n]{4,}`)'; // valor entre aspas (também dentro de JSON em texto)
+const NOT_VALUE = String.raw`(?!(?:string|str|number|boolean|bool|any|unknown|undefined|null|none|true|false|required|optional)\b|(?:process\.env|import\.meta|os\.environ|req|request|this|self|props|body|user|config|settings|options)\b[.[?])`;
+const WORDS = String.raw`(?:api[-_]?key|access[-_]?key|account[-_]?key|private[-_]?key|secret(?:[-_]?key)?(?:_base)?|token|passw(?:or)?d|passphrase|pwd|senha|palavra[- ]passe|(?:\b|_)pass)`;
+const UPPER = String.raw`\b[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS(?:WORD|WD)?|PWD|AUTH|CREDENTIALS?)`;
 const SECRETS = [
   [/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*-----|$)/g, HIDDEN],
-  [/\b(?:sk|pk|rk)[-_][\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bxox[abeprs]-[\w-]{10,}|\bAIza[\w-]{30,}|\bnpm_\w{30,}|\bhf_\w{20,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g, HIDDEN],
-  [/\b(Bearer|Basic)\s+[\w.~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
-  [/(\b[a-z][\w+.-]*:\/\/[^\s:/@]*:)[^\s@/]+@/gi, `$1${HIDDEN}@`],
-  [/((?:api[-_]?key|access[-_]?key|private[-_]?key|secret(?:[-_]?key)?|token|passw(?:or)?d|passphrase|pwd|senha)["']?\s*(?:=>|[:=])\s*)(?:"[^"\n]{4,}"|'[^'\n]{4,}'|`[^`\n]{4,}`|[^\s"'`,;(){}[\]]{4,}(?![\w.]*\())/gi, `$1${HIDDEN}`],
-  [/\b([A-Z][A-Z0-9_]*_(?:KEY|PASS|PWD|AUTH|CREDENTIALS?)["']?\s*[:=]\s*)(?:"[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"'`,;(){}[\]]{4,}(?![\w.]*\())/g, `$1${HIDDEN}`],
+  [/(\bPrivate-Lines: \d+\n)[\s\S]*?(?=\nPrivate-MAC|$)/g, `$1${HIDDEN}`],
+  [/\b(?:sk|pk|rk)[-_](?=[\w-]*\d)[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bgl(?:pat|dt|rt|ptt|cbt|soat|ft|agent)-[\w-]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bxox[abeprs]-[\w-]{10,}|\bxapp-[\w-]{10,}|\bAIza[\w-]{30,}|\bya29\.[\w.-]{20,}|\bGOCSPX-[\w-]{16,}|\bnpm_\w{30,}|\bhf_\w{20,}|\bwhsec_\w{16,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|\b\d{8,10}:AA[\w-]{30,}|\bdo[opr]_v1_\w{20,}|\bpypi-[\w-]{30,}|\bvc[pkira]_\w{20,}|\bsbp_\w{20,}|\bshp(?:at|ca|pa|ss)_\w{16,}|\bAGE-SECRET-KEY-1\w+|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*/g, HIDDEN],
+  [/(\bhooks\.slack\.com\/(?:services|workflows)\/|\bdiscord(?:app)?\.com\/api\/webhooks\/\d+\/)[\w/-]+/g, `$1${HIDDEN}`],
+  [/\b(Bearer|Basic)\s+(?=[\w.~+/-]*[\d=])[\w.~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
+  [/((?<![\w+.-])[a-z][\w+.-]{0,30}:\/\/[^\s:/@]*:)[^\s/]+@/gi, `$1${HIDDEN}@`],
+  [/(:\/\/)[\w-]{16,}@/g, `$1${HIDDEN}@`],
+  [new RegExp(String.raw`(${WORDS}(?:\\*["'])?\]?\s*(?::\s*\w+(?:\s*\|\s*\w+)*\s*=|=>|[:=])\s*)${NOT_VALUE}(?:${Q}|[^\s"'` + '`' + String.raw`,;(){}[\]\\]{4,}(?![\w.]*\())`, 'gi'), `$1${HIDDEN}`],
+  [new RegExp(String.raw`(${UPPER}["']?\]?\s*[:=]\s*)${NOT_VALUE}(?:${Q}|[^\s"'` + '`' + String.raw`,;(){}[\]\\]{4,}(?![\w.]*\())`, 'g'), `$1${HIDDEN}`],
+  [new RegExp(String.raw`(\b(?:[A-Z0-9]+_)*(?:TOKEN|SECRET|PASSWORD|SECRET_KEY)_[A-Z0-9_]+\s*=\s*)(?!\d+\b)${NOT_VALUE}(?:${Q}|[^\s"'` + '`' + String.raw`,;(){}[\]\\]{4,}(?![\w.]*\())`, 'g'), `$1${HIDDEN}`],
+  [new RegExp(String.raw`(${UPPER}["']?\)?\s*(?:,|\|\||\?\?)\s*)${Q}`, 'g'), `$1${HIDDEN}`], // valor por omissão, SetEnvironmentVariable
+  [/((?:password|senha|palavra-passe|token)\s+(?:é|is)\s+)(?=\S*\d)\S{6,}/gi, `$1${HIDDEN}`],
+  [/(\blogin\s+\S+\s+password\s+)\S+/gi, `$1${HIDDEN}`],
+  [/(<(?:\w+:)?(?:password|passwd|secret|token|api-?key)>)[^<\n]+/gi, `$1${HIDDEN}`],
+  [/(\b(?:key|name)["']?\s*[:=]\s*["'][^"'\n]{0,60}(?:key|token|secret|password)["']\s*,?\s*["']?value["']?\s*[:=]\s*["'])[^"'\n]+/gi, `$1${HIDDEN}`],
   [/(\bauthorization["']?\s*[:=]\s*["']?(?:\w+\s+)?)[^\s"'`]{8,}/gi, `$1${HIDDEN}`],
   [/(\b(?:set-)?cookie["']?\s*:\s*["']?)[^\n"'`]{4,}/gi, `$1${HIDDEN}`],
-  [/(\s(?:-u|--user)[ =]["']?[^\s:"']+:)[^\s"']+/g, `$1${HIDDEN}`],
-  [/(--?(?:api-?key|token|password|passwd|secret)[ =])(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi, `$1${HIDDEN}`],
+  [/(\bx-[\w-]{0,40}(?:key|token|secret)["']?\s*:\s*["']?)[^\s"'`]{4,}/gi, `$1${HIDDEN}`],
+  [/(\b_auth(?:Token)?\s*=\s*)\S+/g, `$1${HIDDEN}`],
+  [/([?&](?:key|code|sig|signature|auth)=)[^\s&"'#<>]{6,}|((?:token|key|secret|password|sig)%3D)[^\s&%"']{4,}/gi, (_, a, b) => (a || b) + HIDDEN],
+  [/(\s(?:-u[ =]?|--user[ =])["'][^\s:"']+:)[^"'\n]+|(\s(?:-u[ =]?|--user[ =])[^\s:"']+:)[^\s"']+/g, (_, a, b) => (a || b) + HIDDEN],
+  [/(\scurl\b[^\n|;&]{0,300}?\s(?:-b|--cookie)[ =]["']?[^\s"'=]+=|^curl\b[^\n|;&]{0,300}?\s(?:-b|--cookie)[ =]["']?[^\s"'=]+=)[^\n"']+/gm, `$1${HIDDEN}`],
+  [/((?<![\w-])--?(?:[a-z]+-){0,3}(?:api-?key|access-?key|(?:access|auth)?token|password|passwd|passphrase|pass|secret)(?:\s+|=))(?:"[^"\n]*"|'[^'\n]*'|[^\s-]\S*)/gi, `$1${HIDDEN}`],
+  [/(\bpass:)(?=\S*\d)\S{4,}/g, `$1${HIDDEN}`],
+  [/(\b(?:setx|set\s+-\w+)\s+["']?\w*(?:KEY|TOKEN|SECRET|PASS\w*|PWD)\w*["']?\s+)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi, `$1${HIDDEN}`],
+  [/(\bConvertTo-SecureString\s+(?:-String\s+)?)(?:"[^"\n]*"|'[^'\n]*'|[^\s$()-][^\s)]*)/gi, `$1${HIDDEN}`],
+  [/(\bsshpass\s+-p\s*|\b(?:mysql|mariadb)(?:dump|admin)?\b[^\n|;&]{0,200}?\s-p(?=\S)|\b(?:docker|podman|helm|az)\b[^\n|;&]{0,80}?\blogin\b[^\n|;&]{0,200}?\s-p[ =]?|\bredis-cli\b[^\n|;&]{0,200}?\s-a\s+)(?:"[^"\n]*"|'[^'\n]*'|\S+)/g, `$1${HIDDEN}`],
 ];
+const ORPHAN = /(?:^[ \t]*[A-Za-z0-9+/=]{16,}[ \t]*\r?\n)+[ \t]*-----END [^-\n]*PRIVATE KEY-----/gm; // fim de uma chave cujo início ficou de fora
 const home = os.homedir(), HOME = new RegExp([home, home.replace(/\\/g, '/'), home.replace(/\\/g, '\\\\'), home.replace(/^([A-Za-z]):/, (_, d) => '/' + d.toLowerCase()).replace(/\\/g, '/')]
   .map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
 const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)|[\x00-\x08\x0b\x0c\x0e-\x1f]/g;
@@ -26,9 +48,11 @@ const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)|[\x00
 function mask(text) {
   let t = String(text ?? '');
   for (const [re, to] of SECRETS) t = t.replace(re, to);
+  if (/-----END [^-\n]*PRIVATE KEY/.test(t)) t = t.replace(ORPHAN, HIDDEN);
   return t.replace(HOME, '~');
 }
-const clean = (text) => mask(String(text ?? '').slice(0, 200_000).replace(ANSI, '')).replace(/\r\n?/g, '\n').replace(/\t/g, '  ');
+const whole = (s) => (s.length > 200_000 ? s.slice(0, Math.max(s.lastIndexOf('\n', 200_000), 0) || 199_000) : s); // corta numa mudança de linha, para não partir uma chave ao meio
+const clean = (text) => mask(whole(String(text ?? '')).replace(ANSI, '')).replace(/\r\n?/g, '\n').replace(/\t/g, '  ');
 const cut = (s) => (s.length > WIDE ? s.slice(0, WIDE) + '…' : s);
 const split = (text) => { const l = clean(text).split('\n'); while (l.length && !l.at(-1).trim()) l.pop(); return l; };
 // cada linha é [tipo, texto, número?]: ' ' igual, '+' nova, '-' tirada, '@' separador, '$' comando, 'o' resposta, 'e' erro, 't' texto
@@ -66,7 +90,7 @@ const counts = (hunks) => { let add = 0, del = 0; for (const h of hunks || []) f
 // texto que uma ferramenta de browser ou outra recebeu, em pares “campo: valor”
 function plainInput(input) {
   const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
-  if (Array.isArray(input.actions)) return input.actions.map((a) => { const x = a?.input || a || {}; return `${a?.name || a?.action || 'ação'} ${Object.entries(x).filter(([k]) => !/^(?:tabId|action_summary)$/.test(k)).map(([, v]) => show(v)).join(' ')}`; }).join('\n');
+  if (Array.isArray(input.actions)) return input.actions.map((a) => { const x = a?.input || a || {}; return `${a?.name || a?.action || 'ação'} ${Object.entries(x).filter(([k]) => !/^(?:tabId|action_summary)$/.test(k)).map(([k, v]) => (/pass|senha|secret|token|key$/i.test(k) ? HIDDEN : show(v))).join(' ')}`; }).join('\n');
   return Object.entries(input).filter(([k]) => k !== 'tabId').map(([k, v]) => `${k}: ${show(v)}`).join('\n');
 }
 const nice = (name) => name.replace(/^mcp__(.+?)__/, (_, s) => (/^[0-9a-f-]{30,}$/.test(s) ? '' : s.replace(/_/g, ' ') + ': ')).replace(/_/g, ' ');
@@ -87,10 +111,11 @@ function begin(id, name, input, cwd, ts) {
     case 'Read': e.kind = 'read'; e.title = shortPath(file, cwd); if (PRIVATE_FILE.test(file || '')) hide(); break;
     case 'Bash': case 'PowerShell': {
       const cmd = String(input.command || ''); e.kind = 'run'; e.note = cut(mask(input.description)); e.lines = head('$', cmd); e.title = e.lines[0]?.[1] || 'comando';
-      e.hidden = PRIVATE_FILE.test(cmd) || /(?:^|[;&|\n])\s*(?:printenv|env|set|export -p)\s*(?:$|[|;&\n])|\bGet-ChildItem\s+env:/i.test(cmd);
+      e.hidden = PRIVATE_FILE.test(cmd) || /(?:^|[;&|\n(])[ \t]*(?:sudo[ \t]+|(?:ba|z)?sh[ \t]+-c[ \t]+["']|cmd[ \t]+\/c[ \t]+)?(?:printenv\b[^|;&\n]*|(?:env|set|export(?:[ \t]+-p)?|declare[ \t]+-x)[ \t]*(?=$|[|;&\n)"']))|\benv:(?!\w+\s*=)|\b(?:process\.env|os\.environ)\b(?!\s*[.[])|\bgh\s+auth\s+token\b|\bget-access-token\b|\bprint-access-token\b|\bdocker[ -]compose\s+config\b|\bkubectl\b[^\n|;&]{0,80}\bsecrets?\b|\becho\s+["']?\$\{?\w*(?:KEY|TOKEN|SECRET|PASS|PWD)/i.test(cmd);
+      if (PRIVATE_FILE.test(cmd)) { e.title = (/^[\w.-]+(?=\s)/.exec(cmd.trim())?.[0] || 'comando') + ' …'; e.lines = [['$', e.title]]; }
       break;
     }
-    case 'Grep': case 'Glob': case 'LS': e.kind = 'search'; e.title = cut(mask(input.pattern || input.path)); e.note = shortPath(input.path, cwd) || input.glob || ''; e.hidden = PRIVATE_FILE.test(String(input.path || '')) || PRIVATE_FILE.test(String(input.glob || '')); break;
+    case 'Grep': case 'Glob': case 'LS': e.kind = 'search'; e.title = cut(mask(input.pattern || input.path)); e.note = shortPath(input.path, cwd) || cut(mask(input.glob)); e.hidden = PRIVATE_FILE.test(String(input.path || '')) || PRIVATE_FILE.test(String(input.glob || '')); break;
     case 'WebSearch': case 'WebFetch': e.kind = 'web'; e.title = cut(mask(input.query || input.url)); e.note = cut(mask(input.prompt)); break;
     case 'Task': case 'Agent': e.kind = 'agent'; e.title = cut(mask(input.description)); e.lines = head('t', input.prompt); break;
     default: e.title = cut(mask(nice(name))); e.lines = head('$', plainInput(input)).slice(0, 14);
@@ -100,6 +125,7 @@ function begin(id, name, input, cwd, ts) {
 
 // a mesma ferramenta, já com a resposta
 function finish(e, result, text, isError) {
+  const found = (t) => String(t ?? '').replace(/^((?:[A-Za-z]:)?[^\n:]+):(\d+:)?.*$/gm, (l, f, n) => (PRIVATE_FILE.test(f) ? `${f}:${n || ''}${HIDDEN}` : l));
   const r = result && typeof result === 'object' && !Array.isArray(result) ? result : {};
   e.state = isError ? 'error' : 'ok';
   if (e.kind === 'agent') { if (isError) e.lines.push(...tail('e', text)); else if (r.isAsync) e.state = ''; return; }
@@ -109,17 +135,17 @@ function finish(e, result, text, isError) {
     if (r.structuredPatch?.length) { e.lines = patch(r.structuredPatch); Object.assign(e, counts(r.structuredPatch)); }
     else if (r.type === 'create') e.add = split(r.content).length;
   } else if (e.kind === 'read') {
-    if (r.file?.content !== undefined) e.lines = head(' ', r.file.content, r.file.startLine || 1);
+    if (r.file?.content !== undefined) e.lines = head(' ', r.file.content, Number(r.file.startLine) || 1);
     else e.lines = r.type && r.type !== 'text' ? [['@', r.type === 'image' ? 'Está a ver uma imagem.' : 'Este ficheiro não é de texto.']] : [['@', 'O ficheiro não mudou desde a última leitura.']];
   } else if (e.kind === 'run') {
-    e.lines.push(...tail('o', r.stdout ?? text), ...(r.stderr ? tail('e', r.stderr) : []));
+    e.lines.push(...tail('o', found(r.stdout ?? text)), ...(r.stderr ? tail('e', r.stderr) : []));
     if (r.backgroundTaskId) { e.state = ''; e.lines.push(['@', 'Ficou a correr em segundo plano.']); }
     // ficheiros mudados pelo próprio comando
     for (const f of (Array.isArray(r.bashEditDiff?.files) ? r.bashEditDiff.files : []).slice(0, 3)) {
       const c = counts(f.hunks); e.lines.push(['@', `${shortPath(f.filePath, e.cwd)}  +${c.add} −${c.del}`]);
       if (!PRIVATE_FILE.test(f.filePath || '')) e.lines.push(...patch(f.hunks).slice(0, 24));
     }
-  } else e.lines.push(...head('o', text).slice(0, 40));
+  } else e.lines.push(...head('o', found(text)).slice(0, 40));
 }
 
 const say = (id, text, ts) => ({ id, ts, kind: 'say', title: '', note: '', state: '', lines: head('t', text) });

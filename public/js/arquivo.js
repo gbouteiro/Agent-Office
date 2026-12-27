@@ -1,6 +1,8 @@
 // Arquivo de conversas: procura em tudo o que já se pediu ao Claude, e nos ficheiros em que ele mexeu, e copia o comando para retomar uma conversa.
 import { $, esc, api } from './ui.js';
 
+// o PowerShell também trata as aspas curvas como aspas: uma pasta com um nome destes podia acrescentar comandos ao que se cola
+const UNSAFE = /['\u2018-\u201b\x00-\x1f&|<>^%"]/;
 export function createArquivo({ copy, toast, colorOf, onProject }) {
   const dlg = $('#dlg-arquivo'), input = $('#arq-q'), list = $('#arq-list'), info = $('#arq-info'); let timer = 0, seq = 0, items = [];
   const when = (ts) => new Date(ts).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -26,7 +28,7 @@ export function createArquivo({ copy, toast, colorOf, onProject }) {
   list.addEventListener('click', async (e) => {
     const c = e.target.closest('[data-c]'), p = e.target.closest('[data-p]');
     if (p) { dlg.close(); onProject(items[p.dataset.p].projectId); }
-    if (!c) return; const s = items[c.dataset.c], cd = s.path && !s.path.includes("'") ? `cd '${s.path}'; ` : '';
+    if (!c) return; const s = items[c.dataset.c], cd = s.path && !UNSAFE.test(s.path) ? `cd '${s.path}'; ` : '';
     toast(await copy(`${cd}claude --resume ${s.id}`, dlg) ? 'Comando copiado. Cola-o no terminal para continuar a conversa.' : 'O browser não deixou copiar o comando.');
   });
   $('#arq-close').addEventListener('click', () => dlg.close());

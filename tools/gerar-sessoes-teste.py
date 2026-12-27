@@ -1,12 +1,17 @@
 # Gera sessões falsas do Claude Code para testar o escritório.
 # Uso: python tools/gerar-sessoes-teste.py <pasta>   e depois  CLAUDE_CONFIG_DIR=<pasta> node server.js
-# ATENÇÃO: apaga e recria a <pasta> indicada. Nunca apontes para o teu ~/.claude verdadeiro.
+# Só apaga uma pasta que este programa tenha criado (tem lá dentro o ficheiro MARCA); qualquer outra com conteúdo é recusada.
 import json, os, time, uuid, sys, shutil
 from datetime import datetime, timezone, timedelta
-root = sys.argv[1]
-if os.path.abspath(root).rstrip('\\/').endswith('.claude'):
+MARCA = '.sessoes-de-teste'
+root = os.path.abspath(sys.argv[1])
+if '.claude' in os.path.realpath(root).lower().replace('\\', '/').split('/'):
     sys.exit('Recusado: isto parece a tua pasta .claude verdadeira.')
-shutil.rmtree(root, ignore_errors=True)
+if os.path.exists(root) and (not os.path.isdir(root) or os.listdir(root)):
+    if not os.path.isfile(os.path.join(root, MARCA)):
+        sys.exit('Recusado: a pasta já existe, tem conteúdo e não foi criada por este programa. Escolhe outra.')
+    shutil.rmtree(root)
+os.makedirs(root, exist_ok=True); open(os.path.join(root, MARCA), 'w').close()
 now = datetime.now(timezone.utc)
 def ts(mins): return (now - timedelta(minutes=mins)).isoformat().replace('+00:00','Z')
 def session(cwd, start_min, end_min, prompts, tools, title=None, branch='main', pending=None, error=False, tur=None, final_text=True):
@@ -42,20 +47,20 @@ tools = [("TaskCreate",{"subject":"Configurar cena A-Frame base","activeForm":"A
  ("TaskCreate",{"subject":"Gesto de pinça para agarrar planeta","activeForm":"A programar o gesto de pinça"}),
  ("TaskCreate",{"subject":"Narração por voz sintetizada","activeForm":"A gravar a narração"}),
  ("TaskUpdate",{"taskId":"1","status":"completed"}),("TaskUpdate",{"taskId":"2","status":"completed"}),
- ("TaskUpdate",{"taskId":"3","status":"in_progress"}), ("Edit",{"file_path":"C:/x/sistema-solar-vr/src/maos.js"}), ("Edit",{"file_path":"C:/x/src/maos.js"})]
-session(r"C:\Users\gbout\Desktop\EI\Mestrado\IEU\sistema-solar-vr", 50, 1, ["Começa a fase 1 do PLANO.md","Agora liga a webcam"], tools, title="Fase 1 — cena e planetas", pending=[("Task",{"description":"rever"}),("Bash",{"command":"npm install mediapipe"})], final_text=False)
-# 2 pr-buddy (pausa, TodoWrite)
-session(r"C:\Users\gbout\Projects\pr-buddy", 300, 140, ["Cria o esqueleto do PR Buddy a partir do artifact"], [("TodoWrite",{"todos":[
+ ("TaskUpdate",{"taskId":"3","status":"in_progress"}), ("Edit",{"file_path":"C:/x/planetas-vr/src/maos.js"}), ("Edit",{"file_path":"C:/x/src/maos.js"})]
+session(r"C:\Users\teste\Projects\planetas-vr", 50, 1, ["Começa a fase 1 do PLANO.md","Agora liga a webcam"], tools, title="Fase 1 — cena e planetas", pending=[("Task",{"description":"rever"}),("Bash",{"command":"npm install mediapipe"})], final_text=False)
+# 2 resumo-prs (pausa, TodoWrite)
+session(r"C:\Users\teste\Projects\resumo-prs", 300, 140, ["Cria o esqueleto do resumo de PRs a partir do artifact"], [("TodoWrite",{"todos":[
  {"content":"Migrar o artifact para Vite + React","status":"completed","activeForm":"A migrar o artifact"},
  {"content":"Ligar à API do GitHub","status":"completed","activeForm":"A ligar à API do GitHub"},
  {"content":"Resumo automático de PRs","status":"in_progress","activeForm":"A gerar resumos de PRs"},
  {"content":"Testes e README","status":"pending","activeForm":"A escrever testes"}]})], branch="feat/resumos")
-# 3 riftbound (done)
-session(r"C:\Users\gbout\Projects\riftbound-tabletop", 2000, 1500, ["Escreve os .md das fases e o AGENTS.md"], creates(("Fase 0 — visão e âmbito","A escrever a fase 0"),("Fase 1 — lobby e salas","A escrever a fase 1"),("AGENTS.md","A escrever o AGENTS.md")) + [("TaskUpdate",{"taskId":str(i),"status":"completed"}) for i in (1,2,3)], title="Planeamento da plataforma de cartas")
-# 4 leetcode (idle)
-session(r"C:\Users\gbout\Projects\leetcode-neetcode", 3, 0.5, ["Explica-me sliding window com o problema 3"], [("Read",{"file_path":"C:/a/solucao.py"}),("Bash",{"command":"python solucao.py --token=abc"})], error=True, final_text=False)
-# 5 do campo a mesa (paused, older session with tasks + newer w/o)
-session(r"C:\Users\gbout\Desktop\EI\Mestrado\DWC\do-campo-a-mesa", 6000, 5800, ["Implementa os leilões em tempo real"], creates(("Modelo de leilão em MongoDB","A modelar o leilão"),("Socket.io para licitações","A ligar o Socket.io"),("Deploy no Azure","A fazer deploy no Azure"))+[("TaskUpdate",{"taskId":"1","status":"completed"}),("TaskUpdate",{"taskId":"2","status":"in_progress"})])
+# 3 cartas (done)
+session(r"C:\Users\teste\Projects\cartas-tabletop", 2000, 1500, ["Escreve os .md das fases e o AGENTS.md"], creates(("Fase 0 — visão e âmbito","A escrever a fase 0"),("Fase 1 — lobby e salas","A escrever a fase 1"),("AGENTS.md","A escrever o AGENTS.md")) + [("TaskUpdate",{"taskId":str(i),"status":"completed"}) for i in (1,2,3)], title="Planeamento da plataforma de cartas")
+# 4 algoritmos (idle)
+session(r"C:\Users\teste\Projects\treino-algoritmos", 3, 0.5, ["Explica-me sliding window com o problema 3"], [("Read",{"file_path":"C:/a/solucao.py"}),("Bash",{"command":"python solucao.py --token=abc"})], error=True, final_text=False)
+# 5 leilões (paused, older session with tasks + newer w/o)
+session(r"C:\Users\teste\Projects\leiloes-online", 6000, 5800, ["Implementa os leilões em tempo real"], creates(("Modelo de leilão em MongoDB","A modelar o leilão"),("Socket.io para licitações","A ligar o Socket.io"),("Deploy no Azure","A fazer deploy no Azure"))+[("TaskUpdate",{"taskId":"1","status":"completed"}),("TaskUpdate",{"taskId":"2","status":"in_progress"})])
 # 6 api (ao vivo, a correr testes: vai para o ginásio)
-session(r"C:\Users\gbout\Projects\api-testes", 30, 0.05, ["Corrige os testes"], [("Bash",{"command":"npm run lint"}),("Edit",{"file_path":"C:/a/api.js"}),("Bash",{"command":"npm test"})], error=True, pending=[("Bash",{"command":"npm test"})], final_text=False)
+session(r"C:\Users\teste\Projects\api-testes", 30, 0.05, ["Corrige os testes"], [("Bash",{"command":"npm run lint"}),("Edit",{"file_path":"C:/a/api.js"}),("Bash",{"command":"npm test"})], error=True, pending=[("Bash",{"command":"npm test"})], final_text=False)
 print("ok")
