@@ -12,8 +12,9 @@ Precisas do [Node.js](https://nodejs.org) 18 ou mais recente. Não há nada para
 - **Windows:** duplo clique em `iniciar.bat`
 - **macOS / Linux:** `./iniciar.sh`
 - ou, em qualquer sistema: `node server.js` e abre <http://localhost:4321>
+- para o ver no telemóvel, na mesma rede: arranca com a variável `HOST=0.0.0.0`, abre no telemóvel o endereço que aparece na janela e escreve o código que está por baixo (só em redes de confiança, porque a ligação não é cifrada)
 
-O servidor só aceita ligações deste computador (`127.0.0.1`).
+Sem `HOST`, o servidor só aceita ligações deste computador (`127.0.0.1`).
 
 ## O que os trabalhadores fazem
 

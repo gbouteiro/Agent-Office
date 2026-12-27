@@ -51,6 +51,7 @@ const DEFAULT_DATA = {
   workers: {},     // personalização por projeto
   projectsMeta: {},// { hidden, displayName, zone, seat, deadline, note }
   chatProjects: {},// projetos importados de chats
+  accessKey: '',   // código para entrar a partir de outro aparelho (só usado com HOST; apagá-lo gera outro)
 };
 
 let data = structuredClone(DEFAULT_DATA);
@@ -1426,6 +1427,40 @@ function pagePolicy(html) {
   return `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-${crypto.createHash('sha256').update(map).digest('base64')}'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
 }
 
+// Entrar a partir de outro aparelho da rede (só com HOST definido): pede o código que aparece na janela do servidor.
+// Este computador entra sempre sem código. O cookie leva um resumo do código, por isso mudar o código termina as sessões.
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', COOKIE = 'escritorio';
+const OPEN_FILES = /^\/(?:entrar\.html|css\/entrar\.css|fonts\/[\w-]+\.woff2)$/;
+const TRIES = 10, REST = 60_000; let wrong = 0, blockedUntil = 0;
+const digest = (s) => crypto.createHash('sha256').update('escritorio:' + s).digest('hex');
+const same = (a, b) => crypto.timingSafeEqual(Buffer.from(digest(a)), Buffer.from(digest(b)));
+function accessKey() {
+  if (!/^[A-Z2-9]{12}$/.test(data.accessKey)) { data.accessKey = Array.from({ length: 12 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join(''); saveData(); }
+  return data.accessKey;
+}
+const fromHere = (req) => /^(?:::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress || '');
+const signedIn = (req) => { const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})`).exec(req.headers.cookie || ''); return !!m && same(m[1], digest(accessKey())); };
+async function entryPage(res, code, notice) {
+  const html = (await fsp.readFile(path.join(PUBLIC, 'entrar.html'), 'utf8')).replace('<!--aviso-->', notice);
+  res.setHeader('Content-Security-Policy', ENTRY_POLICY); res.setHeader('Referrer-Policy', 'same-origin'); // sem isto, o browser manda “Origin: null” no formulário
+  return send(res, code, html, MIME['.html']);
+}
+const ENTRY_POLICY = "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+function readText(req, limit) {
+  return new Promise((resolve, reject) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > limit) { reject(new Error('Pedido demasiado grande')); req.destroy(); } }).on('end', () => resolve(s)).on('error', reject); });
+}
+async function enter(req, res) {
+  if (Date.now() < blockedUntil) return entryPage(res, 429, 'Demasiadas tentativas. Espera um minuto e volta a tentar.');
+  const typed = (new URLSearchParams(await readText(req, 1000)).get('codigo') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!same(typed, accessKey())) {
+    if (++wrong >= TRIES) { wrong = 0; blockedUntil = Date.now() + REST; }
+    return entryPage(res, 401, 'O código não está certo. Confirma-o na janela do servidor.');
+  }
+  wrong = 0;
+  res.writeHead(303, { Location: '/', 'Cache-Control': 'no-store', 'Set-Cookie': `${COOKIE}=${digest(accessKey())}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${90 * 86400}` });
+  res.end();
+}
+
 const server = http.createServer(async (req, res) => {
   // nenhum outro site pode mostrar esta página numa moldura (cliques enganados) nem carregar os seus ficheiros
   for (const [k, v] of [['X-Content-Type-Options', 'nosniff'], ['X-Frame-Options', 'DENY'], ['Referrer-Policy', 'no-referrer'], ['Cross-Origin-Resource-Policy', 'same-origin']]) res.setHeader(k, v);
@@ -1439,6 +1474,13 @@ const server = http.createServer(async (req, res) => {
   // um site não consegue ler a resposta de um GET, mas podia pedir pesquisas pesadas sem parar
   if (p.startsWith('/api/') && /^(?:cross|same)-site$/.test(req.headers['sec-fetch-site'] || '')) return send(res, 403, { error: 'Origem não permitida' });
   try {
+    if (!LOOPBACK.test(HOST) && !fromHere(req)) {
+      if (p === '/entrar' && req.method === 'POST') return await enter(req, res);
+      if (!signedIn(req)) {
+        if (p === '/' || p === '/index.html' || p === '/entrar.html') return await entryPage(res, 401, '');
+        if (req.method !== 'GET' || !OPEN_FILES.test(p)) return send(res, 401, { error: 'Falta entrar com o código' });
+      }
+    }
     if (p === '/api/state' && req.method === 'GET') return send(res, 200, { ...buildState(), rev });
     if (p === '/api/conversas' && req.method === 'GET') return send(res, 200, await searchArchive((url.searchParams.get('q') || '').slice(0, 200)));
     if (p === '/api/replay' && req.method === 'GET') return send(res, 200, buildReplay(url.searchParams.get('day') === 'yesterday' ? 'yesterday' : 'today'));
@@ -1571,7 +1613,12 @@ setInterval(() => { push(': ping\n\n'); }, 25_000);
 loadData();
 server.listen(PORT, HOST, async () => {
   console.log(`\n  Escritório Claude a correr em  http://localhost:${PORT}\n`);
-  if (!LOOPBACK.test(HOST)) console.log('  ATENÇÃO: com HOST definido, qualquer aparelho da tua rede pode ler as conversas e mexer no escritório (não há senha).\n');
+  if (!LOOPBACK.test(HOST)) {
+    const at = ANY.test(HOST) ? Object.values(os.networkInterfaces()).flat().filter((n) => n.family === 'IPv4' && !n.internal).map((n) => n.address) : [HOST];
+    console.log(`  Noutro aparelho da tua rede:  ${at.map((a) => `http://${a}:${PORT}`).join('  ou  ')}`);
+    console.log(`  Código para entrar:           ${accessKey().match(/.{4}/g).join('-')}`);
+    console.log('  Usa isto só numa rede de confiança: a ligação não é cifrada.\n');
+  }
   console.log(`  A ler sessões do Claude Code em ${claudeDir()}`);
   console.log(`  Pasta para projetos de chats: ${INBOX}\n`);
   await sync();

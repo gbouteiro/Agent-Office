@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Entrar no Escritório Claude</title>
+  <link rel="stylesheet" href="/css/entrar.css" />
+</head>
+<body>
+  <main>
+    <h1>Escritório Claude</h1>
+    <p>Escreve o código que aparece na janela do servidor, no computador onde o escritório está a correr.</p>
+    <form method="post" action="/entrar">
+      <label for="codigo">Código</label>
+      <input id="codigo" name="codigo" required maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" autofocus />
+      <p class="aviso" role="alert"><!--aviso--></p>
+      <button type="submit">Entrar</button>
+    </form>
+  </main>
+</body>
+</html>
